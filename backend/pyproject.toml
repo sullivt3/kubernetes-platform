@@ -16,6 +16,7 @@ dependencies = [
     "cryptography>=43",
     "paramiko>=3.5",
     "pyyaml>=6.0",
+    "tzdata>=2024.1",
     "websockets>=13",
     "docker>=7.1",
     "pyvmomi>=8.0.3,<10",

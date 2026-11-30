@@ -1,6 +1,6 @@
 # Phase 8 remaining work
 
-Updated 2026-11-30 with GitOps integrations and typed custom workflow inputs.
+Updated 2026-11-30 with GitOps integrations, typed custom workflow inputs, branching and scheduling.
 This is the implementation backlog for
 the remaining Phase 8 capabilities discussed with the user. Items below are
 planned unless their status states otherwise. Implement one feature at a time; finish
@@ -29,8 +29,8 @@ Do not reopen these as unfinished preload-only work.
 The user intends to finish the remaining capabilities one feature at a time.
 The three interactive features and GitOps extensions through Flux are implemented
 and validated within the documented supported scope. Typed custom workflow inputs
-are also implemented. The next listed extension is workflow branching; wait for the
-user's instruction before starting it.
+branching and daily/weekly scheduling are also implemented. The next listed extension
+is additional workflow actions; choose actions with the user before starting them.
 The user can steer the proposed sequence below.
 
 | Order | Feature | Status |
@@ -45,8 +45,8 @@ The user can steer the proposed sequence below.
 | 8 | Argo CD integration | Implemented; existing scoped Application registration, status and reviewed controls; real v3.6.3 delivery/drift/failure/suspension/release verified |
 | 9 | Flux integration | Implemented; existing scoped Kustomization/GitRepository registration, status and reviewed controls; real v2.9.6 delivery/drift/failure/suspension/release verified |
 | 10 | Custom workflow typed variables | Implemented; strict scalar schemas/defaults/bounds, safe parameter references, encrypted frozen plans and dynamic UI; live Fedora/OIDC run and access checks passed |
-| 11 | Custom workflow branching | Planned |
-| 12 | Custom workflow scheduling | Planned |
+| 11 | Custom workflow branching | Implemented; bounded typed predicates, reviewed correlated paths, durable decisions/skips and retry; both live Fedora paths and failed-wait recovery verified |
+| 12 | Custom workflow scheduling | Implemented; administrator-approved timezone/day/time rules, frozen inputs/target identities, fresh per-run reviews, pause/reapproval and skip-on-missed/busy policy; 31 final scheduling/schema checks and real Fedora beat/worker/OIDC validation passed |
 | 13 | Additional workflow actions | Planned; choose actions individually |
 | 14 | Additional remediation actions | Planned; choose runbooks individually |
 | 15 | Generate/package/deploy CRD conversion services | Planned; conversion semantics required |
@@ -151,9 +151,12 @@ the user adds it; it needs a separate reviewed write/branch/PR design.
 
 ## 10–13. Custom workflow extensions
 
-Typed variables are implemented. See [typed run variables](custom-workflows.md#typed-run-variables)
-for schema/reference syntax, non-secret input limits, encrypted review binding and
-validation evidence. Branching, schedules and additional actions remain planned.
+Typed variables, branching and daily/weekly scheduling are implemented. See [typed run variables](custom-workflows.md#typed-run-variables)
+and [conditional branches](custom-workflows.md#conditional-branches) for syntax,
+non-secret input limits, encrypted review binding, durable recovery and validation
+evidence. [Recurring schedules](custom-workflows.md#recurring-schedules) documents
+explicit recurring authority, DST, missed runs and recovery. Additional actions
+remain planned.
 The acceptance criteria below are retained for future regressions/extensions.
 
 - **Variables:** typed schemas, defaults, required/range/enum validation and bounded

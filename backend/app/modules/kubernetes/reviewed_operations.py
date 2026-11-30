@@ -21,7 +21,7 @@ from app.modules.organizations.identity import resolve_principal
 from app.modules.organizations.models import User
 from app.modules.organizations.policy import require
 from app.orchestration.models import Operation
-from app.orchestration.workflow import OperationCancelledError, StepFailedError
+from app.orchestration.workflow import OperationCancelledError, StepFailedError, StepSkipped
 
 CATEGORIES = {"custom_workflow", "storage_migration", "conversion_webhook", "command_center"}
 
@@ -148,7 +148,7 @@ def safe_step(fn):
     def run(ctx):
         try:
             return fn(ctx)
-        except OperationCancelledError:
+        except (OperationCancelledError, StepSkipped):
             raise
         except Exception:
             raise StepFailedError(

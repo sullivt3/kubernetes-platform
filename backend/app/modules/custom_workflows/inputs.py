@@ -4,21 +4,16 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Annotated, Literal
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, ValidationError, model_validator
 
 from app.core.errors import ValidationFailedError
+from app.modules.custom_workflows.conditions import Condition, InputName, Primitive, StepId, validate_condition
 from app.modules.helm.catalog import values as validate_mapping
 from app.modules.kubernetes.custom_resources import DNS, NAME
 
-InputName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
-Primitive = (
-    Annotated[StrictStr, Field(max_length=253)]
-    | Annotated[StrictInt, Field(ge=-1000000000, le=1000000000)]
-    | StrictBool
-)
 REFERENCE = re.compile(r"\$\{\{\s*inputs\.([a-z][a-z0-9_]{0,31})\s*\}\}")
 FIELDS = {"namespace": "string", "name": "string", "replicas": "integer", "timeout_seconds": "integer"}
 ACTION_FIELDS = {
@@ -124,6 +119,8 @@ class Step(BaseModel):
 
 class TemplateStep(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    id: StepId | None = None
+    when: Condition | None = None
     action: Literal["cluster.check", "resource.scale", "resource.restart", "resource.wait"]
     kind: Literal["Deployment", "StatefulSet", "DaemonSet", "Pod", "Job"] = "Deployment"
     namespace: StrictStr = "default"
@@ -151,8 +148,15 @@ class Document(BaseModel):
     @model_validator(mode="after")
     def valid(self):
         used = set()
-        for step in self.steps:
-            probe = step.model_dump()
+        previous: dict[str, str] = {}
+        for index, step in enumerate(self.steps):
+            identifier = step.id or "step-" + str(index + 1)
+            if identifier in previous:
+                raise ValueError("Workflow step identifiers must be unique")
+            if step.when is not None:
+                used.update(validate_condition(step.when, self.variables, previous))
+            previous[identifier] = step.action
+            probe = step.model_dump(exclude={"id", "when"})
             for field, expected in FIELDS.items():
                 value = probe[field]
                 if not isinstance(value, str):
@@ -206,7 +210,9 @@ def resolve(doc, supplied):
         resolved[name] = value
     try:
         concrete = [
-            Step.model_validate({k: substitute(v, resolved) for k, v in step.model_dump().items()})
+            Step.model_validate(
+                {k: substitute(v, resolved) for k, v in step.model_dump(exclude={"id", "when"}).items()}
+            )
             for step in doc.steps
         ]
     except (ValidationError, KeyError):

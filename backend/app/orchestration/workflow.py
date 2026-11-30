@@ -56,6 +56,14 @@ class StepFailedError(Exception):
         self.details = details or {}
 
 
+class StepSkipped(Exception):
+    """A durable no-action outcome with safe output for dependent steps."""
+
+    def __init__(self, output: dict[str, Any] | None = None):
+        super().__init__("Step condition was false; no action was requested")
+        self.output = output or {"status": "skipped"}
+
+
 class OperationCancelledError(Exception):
     """Raised inside a step when cancellation has been requested."""
 

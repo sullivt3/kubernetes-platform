@@ -10,11 +10,13 @@ from app.api.auth import get_principal
 from app.api.deps import get_kubernetes_service
 from app.api.routes.operations import OperationDetail
 from app.core.principal import Principal
+from app.modules.custom_workflows import branching, scheduling
 from app.modules.custom_workflows import service as workflows
 from app.modules.custom_workflows.models import CustomWorkflow
 from app.modules.kubernetes import reviewed_operations as tasks
 from app.modules.kubernetes.custom_resource_models import CustomResourceReview
 from app.modules.kubernetes.service import KubernetesService
+from app.orchestration.models import Operation
 
 router = APIRouter(prefix="/clusters/{cluster_id}/custom-workflows", tags=["custom workflows"])
 
@@ -153,14 +155,22 @@ def history(
         .order_by(CustomResourceReview.created_at.desc())
         .limit(20)
     )
+    reviews = list(rows)
+    identifiers = [uuid.UUID(r.specification["operation_id"]) for r in reviews if r.specification.get("operation_id")]
+    statuses = (
+        {str(o.id): o.status for o in service.session.scalars(select(Operation).where(Operation.id.in_(identifiers)))}
+        if identifiers
+        else {}
+    )
     return [
         {
             "id": r.id,
             "created_at": r.created_at,
             "summary": r.specification["summary"],
             "operation_id": r.specification.get("operation_id"),
+            "execution": branching.public_execution(r, statuses.get(str(r.specification.get("operation_id") or ""))),
         }
-        for r in rows
+        for r in reviews
     ]
 
 
@@ -174,3 +184,37 @@ def inputs(
 ):
     response.headers["Cache-Control"] = "no-store"
     return workflows.input_schema(service, principal, cluster_id, workflow_id)
+
+
+@router.get("/{workflow_id}/schedule")
+def schedule_state(
+    cluster_id: uuid.UUID,
+    workflow_id: uuid.UUID,
+    response: Response,
+    principal: Principal = Depends(get_principal),
+    service: KubernetesService = Depends(get_kubernetes_service),
+):
+    response.headers["Cache-Control"] = "no-store"
+    return scheduling.get(service, principal, cluster_id, workflow_id)
+
+
+@router.post("/{workflow_id}/schedule")
+def approve_schedule(
+    cluster_id: uuid.UUID,
+    workflow_id: uuid.UUID,
+    body: scheduling.Approval,
+    principal: Principal = Depends(get_principal),
+    service: KubernetesService = Depends(get_kubernetes_service),
+):
+    return scheduling.configure(service, principal, cluster_id, workflow_id, body)
+
+
+@router.post("/{workflow_id}/schedule/pause")
+def pause_schedule(
+    cluster_id: uuid.UUID,
+    workflow_id: uuid.UUID,
+    body: scheduling.Pause,
+    principal: Principal = Depends(get_principal),
+    service: KubernetesService = Depends(get_kubernetes_service),
+):
+    return scheduling.pause(service, principal, cluster_id, workflow_id, body)

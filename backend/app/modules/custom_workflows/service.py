@@ -22,6 +22,7 @@ from app.core.errors import (
 )
 from app.core.secrets import SealedSecret
 from app.modules.auditing import service as audit
+from app.modules.custom_workflows import branching
 from app.modules.custom_workflows.inputs import Document, ReviewInput, Step, parse_document, resolve
 from app.modules.custom_workflows.models import CustomWorkflow
 from app.modules.gitops.pruning import ready
@@ -236,9 +237,11 @@ def apply_mutation(api, item, reauthorize):
     return live
 
 
-def preview(service, principal, cluster_id, workflow_id, body: ReviewInput | None = None):
+def build_review(service, principal, cluster_id, workflow_id, body: ReviewInput | None = None, *, api=None):
     require(principal, "clusters.write")
-    cluster, api = service.api(principal, cluster_id)
+    cluster = service.cluster(principal, cluster_id)
+    if api is None:
+        _, api = service.api(principal, cluster_id)
     row = find(service, principal, cluster_id, workflow_id)
     generation = row.generation
     doc = Document.model_validate_json(service.secret_store.unseal(SealedSecret(row.key_id, row.ciphertext)))
@@ -246,24 +249,30 @@ def preview(service, principal, cluster_id, workflow_id, body: ReviewInput | Non
     if (doc.variables or body.generation is not None) and body.generation != generation:
         raise ConflictError("Workflow changed or inputs were not loaded; reload inputs before reviewing")
     resolved, concrete_steps = resolve(doc, body.inputs)
-    snapshots: dict[str, Any] = {}
-    steps = []
-    nonce = uuid.uuid4().hex
-    for index, step in enumerate(concrete_steps):
-        item: dict[str, Any] = {"step": step.model_dump()}
-        if step.action == "cluster.check":
-            check_cluster(api)
-        else:
-            path = path_for(step)
-            live = snapshots.get(path) or request(api, "GET", path)
-            if live["metadata"].get("deletionTimestamp"):
-                raise InvalidStateError("A workflow target is being deleted")
-            item.update(path=path, uid=live["metadata"]["uid"], before=fingerprint(live))
-            if step.action in {"resource.scale", "resource.restart"}:
-                prepared, planned = prepare_mutation(api, step, live, nonce + ":" + str(index))
-                item.update(prepared)
-                snapshots[path] = planned
-        steps.append(item)
+    branched = any(step.when is not None for step in doc.steps)
+    if branched:
+        steps, step_summary, possible_paths = branching.plan(api, doc, concrete_steps, resolved)
+    else:
+        snapshots: dict[str, Any] = {}
+        steps = []
+        nonce = uuid.uuid4().hex
+        for index, step in enumerate(concrete_steps):
+            item: dict[str, Any] = {"step": step.model_dump()}
+            if step.action == "cluster.check":
+                check_cluster(api)
+            else:
+                path = path_for(step)
+                live = snapshots.get(path) or request(api, "GET", path)
+                if live["metadata"].get("deletionTimestamp"):
+                    raise InvalidStateError("A workflow target is being deleted")
+                item.update(path=path, uid=live["metadata"]["uid"], before=fingerprint(live))
+                if step.action in {"resource.scale", "resource.restart"}:
+                    prepared, planned = prepare_mutation(api, step, live, nonce + ":" + str(index))
+                    item.update(prepared)
+                    snapshots[path] = planned
+            steps.append(item)
+        step_summary = [{"position": i + 1, **v["step"]} for i, v in enumerate(steps)]
+        possible_paths = 1
     service.session.refresh(row)
     if row.generation != generation:
         raise ConflictError("Workflow changed during review")
@@ -271,20 +280,32 @@ def preview(service, principal, cluster_id, workflow_id, body: ReviewInput | Non
         "workflow_id": str(row.id),
         "generation": generation,
         "input_names": list(resolved),
-        "steps": [{"position": i + 1, **v["step"]} for i, v in enumerate(steps)],
+        "steps": step_summary,
+        "branching": branched,
+        "possible_paths": possible_paths,
     }
-    return tasks.persist(
-        service,
-        principal,
-        cluster,
-        "custom_workflow",
-        row.name,
-        {"workflow_id": str(row.id), "generation": generation, "inputs": resolved, "steps": steps},
-        summary,
-    )
+    payload = {
+        "workflow_id": str(row.id),
+        "generation": generation,
+        "inputs": resolved,
+        "steps": steps,
+        "branch_plan": 2 if branched else 1,
+    }
+    if branched and len(json.dumps(payload).encode()) > branching.MAX_PLAN_BYTES:
+        raise InvalidStateError("Branch review payload exceeds 4 MiB; simplify the workflow")
+    return cluster, row.name, payload, summary
+
+
+def preview(service, principal, cluster_id, workflow_id, body: ReviewInput | None = None):
+    cluster, name, payload, summary = build_review(service, principal, cluster_id, workflow_id, body)
+    return tasks.persist(service, principal, cluster, "custom_workflow", name, payload, summary)
 
 
 def guard(ctx, payload):
+    if payload.get("schedule"):
+        from app.modules.custom_workflows.scheduling import guard as schedule_guard
+
+        schedule_guard(ctx, payload["schedule"])
     with ctx.db() as session:
         row = session.get(CustomWorkflow, uuid.UUID(payload["workflow_id"]))
         if not row or row.cluster_id != ctx.params.cluster_id or row.generation != payload["generation"]:
@@ -297,8 +318,18 @@ def execute_step(ctx):
     if len(payload["steps"]) != ctx.params.step_count:
         raise InvalidStateError("Workflow plan changed")
     index = int(ctx.step_key.split("-")[1])
+    if payload.get("branch_plan") == 2:
+        return branching.execute(ctx, api, payload, spec, index)
     item = payload["steps"][index]
     step = Step.model_validate(item["step"])
+    result = perform_step(ctx, api, payload, spec, item, step)
+    tasks.progress(ctx, **{ctx.step_key: "complete"})
+    if index == ctx.params.step_count - 1:
+        ctx.set_result({"completed_steps": ctx.params.step_count, "status": "Completed"})
+    return result
+
+
+def perform_step(ctx, api, payload, spec, item, step):
     if step.action == "cluster.check":
         result = check_cluster(api)
     else:
@@ -326,9 +357,6 @@ def execute_step(ctx):
 
             live = apply_mutation(api, item, reauthorize)
             result = {"uid": live["metadata"]["uid"], "accepted": True}
-    tasks.progress(ctx, **{ctx.step_key: "complete"})
-    if index == ctx.params.step_count - 1:
-        ctx.set_result({"completed_steps": ctx.params.step_count, "status": "Completed"})
     return result
 
 
@@ -338,6 +366,7 @@ workflow_registry.register(
         title="Custom workflow",
         description="Run a reviewed sequence of bounded Kubernetes actions and checks.",
         params_model=tasks.ReviewedParams,
+        on_status=branching.on_status,
         destructive=True,
         target=lambda p: OperationTarget("cluster", str(p.cluster_id), p.cluster_name),
         plan=lambda p: [

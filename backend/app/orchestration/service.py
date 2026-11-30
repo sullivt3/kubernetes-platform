@@ -85,7 +85,9 @@ class OperationService:
         if workflow_type in {"cluster.command", "cluster.command.mutate"}:
             require(principal, "terminal.exec")
             require(principal, "clusters.write")
-        if workflow_type == "cluster.custom_workflow" or workflow_type.startswith("cluster.crd."):
+        if workflow_type == "cluster.custom_workflow.scheduled":
+            require(principal, "organization.manage")
+        if workflow_type.startswith("cluster.custom_workflow") or workflow_type.startswith("cluster.crd."):
             require(principal, "clusters.write")
         workflow = self.registry.get(workflow_type)
         validated = workflow.validate_params(params)
@@ -259,9 +261,9 @@ class OperationService:
             raise InvalidStateError("Only failed or cancelled operations can be retried")
         self.registry.get(op.type)  # the workflow must still exist
 
-        completed = sum(1 for s in op.steps if s.status is StepStatus.SUCCEEDED)
+        completed = sum(1 for s in op.steps if s.status in (StepStatus.SUCCEEDED, StepStatus.SKIPPED))
         for step in op.steps:
-            if step.status is not StepStatus.SUCCEEDED:
+            if step.status not in (StepStatus.SUCCEEDED, StepStatus.SKIPPED):
                 step.status = StepStatus.PENDING
                 step.attempts = 0
                 step.error = None

@@ -28,7 +28,7 @@ Target environments include existing physical Linux servers over SSH, local Dock
 - **Domain modules:** `backend/app/modules/` contains organizations/identity, credentials, auditing, providers, infrastructure, cluster lifecycle, Kubernetes access and workloads. Networking/storage functionality currently shares the Kubernetes/workload modules; do not create parallel modules just to match a suggested directory tree.
 - **Orchestration:** `backend/app/orchestration/` uses Celery and Redis with PostgreSQL-backed operations, steps, checkpoints, logs and recovery. API, worker and scheduler are separate process roles from the same backend codebase. SSE supplies operation/log updates; WebSockets bridge pod terminals.
 - **Infrastructure:** provider implementations live in `modules/providers/implementations/`; SSH execution and inventory live in `modules/infrastructure/`. Distribution plans and installers live in `modules/cluster_lifecycle/distributions/`.
-- **Persistence:** Alembic migrations live in `backend/migrations/`. Current migration head is `0019` (GitOps hooks/replay receipts/controller reservations): `0016` added interactive session leases, `0017` explicit user/namespace grants and `0018` encrypted transcript chunks.
+- **Persistence:** Alembic migrations live in `backend/migrations/`. Current migration head is `0020` (recurring workflow schedules); `0019` added GitOps hooks/replay receipts/controller reservations: `0016` added interactive session leases, `0017` explicit user/namespace grants and `0018` encrypted transcript chunks.
 - **Deployment:** `infrastructure/deployment/docker-compose.yml` supplies PostgreSQL/Redis and optional backend API/worker/scheduler services. The frontend runs separately. `infrastructure/containers/backend.Dockerfile` packages the backend.
 
 Keep infrastructure provisioning, host execution, and Kubernetes distribution installation separate. Add capabilities through the existing provider/distribution contracts and registries instead of scattering provider conditionals through services or UI.
@@ -137,7 +137,7 @@ Context reviewed **2026-11-24**. The monitoring/logging milestone is implemented
 | 5 — Lifecycle | Node add/remove, HA, load balancing, upgrades/deletion, cloud VM provisioning, managed EKS/AKS/GKE lifecycle and additional distribution paths implemented, with preview boundaries. |
 | 6 — Networking/storage | Services, Ingress, Gateway API, NetworkPolicies, DNS diagnostics, PV/PVC/StorageClasses/attachments/CSI inventory, NFS CSI lifecycle, quotas and limits implemented. Dedicated CSI integrations beyond NFS are absent. |
 | 7 — Enterprise | **In progress.** OIDC, browser sessions, database-controlled organization/project memberships, application permissions, tenant scoping and administration UI implemented. Validation and further features remain pending. |
-| 8 — Advanced operations | **In progress.** Monitoring/logging, approval-controlled stateless pod remediation and Helm release management implemented. Helm covers public/private HTTPS repositories and OCI registries, encrypted authentication, chart/version browsing, editable values reviews and install/upgrade/rollback/uninstall. GitOps HTTPS/SSH sources, manual sync, opt-in automatic reconciliation and guarded pruning are implemented; installed CRD discovery and reviewed instance CRUD are implemented; guarded lifecycle of platform-installed definitions is implemented; reviewed custom workflows with typed run inputs, native/manual storage migration and Service-backed conversion configuration are implemented; a focused Command Center summary runner is implemented; selected reviewed command mutations are implemented; interactive administrator and namespace-scoped read-only operator sessions, opt-in approved public HTTPS/OCI access and encrypted output recording are implemented; GitOps Helm/Kustomize rendering, signed webhooks and scoped existing Argo CD/Flux controls are implemented; write-capable scoped profiles and broader workflow actions remain planned. External alert notifications and observability host-loss recovery are scheduled towards the end of Phase 8. |
+| 8 — Advanced operations | **In progress.** Monitoring/logging, approval-controlled stateless pod remediation and Helm release management implemented. Helm covers public/private HTTPS repositories and OCI registries, encrypted authentication, chart/version browsing, editable values reviews and install/upgrade/rollback/uninstall. GitOps HTTPS/SSH sources, manual sync, opt-in automatic reconciliation and guarded pruning are implemented; installed CRD discovery and reviewed instance CRUD are implemented; guarded lifecycle of platform-installed definitions is implemented; reviewed custom workflows with typed run inputs, durable conditional branches and approved daily/weekly schedules, native/manual storage migration and Service-backed conversion configuration are implemented; a focused Command Center summary runner is implemented; selected reviewed command mutations are implemented; interactive administrator and namespace-scoped read-only operator sessions, opt-in approved public HTTPS/OCI access and encrypted output recording are implemented; GitOps Helm/Kustomize rendering, signed webhooks and scoped existing Argo CD/Flux controls are implemented; write-capable scoped profiles and broader workflow actions remain planned. External alert notifications and observability host-loss recovery are scheduled towards the end of Phase 8. |
 
 Preview integrations perform real operations; they are not demonstrations. Documentation records live local Docker/kubeadm validation, including HA failover. Cloud providers, Proxmox, vSphere, newer distribution paths and NFS CSI still require relevant live validation. Simulator tests do not establish production readiness.
 
@@ -928,7 +928,7 @@ Implemented: native Helm/Kustomize rendering; signed GitHub/GitLab/generic hooks
 registration, observation and reviewed refresh/sync/suspend/resume for existing Argo CD
 Applications and Flux Kustomizations/GitRepositories. Installation remains separate;
 Git write-back remains deferred. Typed workflow variables were added subsequently;
-branching/schedules and other Phase 8 extensions still require direction. Full setup, examples and limits:
+branching was implemented subsequently; schedules and other Phase 8 extensions still require direction. Full setup, examples and limits:
 `documentation/gitops-integrations.md`; backlog `documentation/phase-8-remaining.md`.
 
 Migration `0019` adds encrypted hook secrets, seven-day replay receipts and tenant/project
@@ -977,7 +977,8 @@ locally before the user authorized publishing this milestone.
 ## Typed custom workflow inputs — current handoff (2026-11-30)
 
 The user requested the next feature after the GitOps milestone: typed variables only.
-Do not start branching, schedules, extra actions or secret inputs until directed.
+Branching was subsequently authorized and implemented; see its handoff below.
+Schedules, extra actions and secret inputs still require direction.
 The user subsequently authorized committing and pushing this completed feature.
 
 `custom_workflows/inputs.py` now owns concrete Step validation, bounded template steps,
@@ -1026,7 +1027,111 @@ Local API PID 7937 and worker 7938 run the new code; beat 5500 is unchanged. UI 
 backend verification images use tag `phase8-workflow-inputs` (local only). Test definitions
 and the dedicated UID-bound namespace are removed after live checks; final readiness
 and cleanup evidence are in the ignored result directory. No user workloads or host
-configuration were changed. Next listed feature is workflow branching; await direction.
+configuration were changed. Branching was subsequently implemented as recorded below.
+
+## Custom workflow branching — current handoff (2026-11-30)
+
+The user authorized completing workflow branching. It is implemented and validated;
+the user subsequently authorized committing and pushing it with scheduling.
+Workflow scheduling was subsequently implemented (see below).
+Additional actions and secret inputs still require direction.
+
+`custom_workflows/conditions.py` defines strict nonrecursive input/earlier-result
+predicates (`eq/ne`, integer ordering, flat all/any up to eight). Explicit or generated
+step IDs are unique and backwards-only. Result fields are allowlisted; skipped
+sources have only status and missing comparisons are false even for ne. Failures
+halt the run rather than selecting a failure fallback. All inputs are checked upfront.
+
+`branching.py` reviews feasible correlated paths using bounded integer regions,
+separate simulated snapshots and existing mutation dry runs/identity guards. Limits:
+32 paths, 128 regions, 128 dry runs, 4 MiB clear plan, 30 seconds between API calls.
+Encrypted branch_plan=2 payloads freeze conditions/inputs/variants; linear old plans
+remain compatible. Decisions are locked/journaled before action and never reevaluated
+on retry. Terminal outputs and final counts survive checkpoint/recovery gaps.
+No database migration; head stays 0019. Restart API/worker and replace UI to deploy.
+
+The common executor supports explicit StepSkipped outputs/checkpoints; retry retains
+skips and their outputs. Existing cancellation, revocation, generation/target/content
+checks and accepted-write recovery remain. Reviews show predicates/path counts;
+history shows safe decisions/results. No full workload or raw input map is exposed.
+Condition constants/results are public non-secret metadata. See the full condition
+syntax, recovery rules and limits in `documentation/custom-workflows.md`.
+
+Validation: 178 combined backend tests (including 28 branching cases), 43 frontend
+tests, type/lint, Ruff/format, full Mypy 188 files and strict checks 10 files passed.
+Both production images built and packaged source matched. Live OIDC/Fedora tested
+both branch paths, an alternative mutation and common join, failed fixture wait
+then successful retry with earlier checkpoints unchanged, frozen inputs despite
+form edits, and viewer history/schema/run boundaries. Disposable definitions and
+UID-owned namespace were removed normally; both nodes and all 17 original active
+pods Ready. No user workloads or host settings changed. Local evidence is in ignored
+`.tools/branching-validation/`; broader providers/HA still require their own checks.
+
+Native API/worker/beat PIDs are 1928/1929/1930 after the interruption reboot recovery.
+Current UI and backend verification images use `phase8-workflow-branches` (local only).
+Local PostgreSQL/Redis/Keycloak and site are healthy. Prior typed-variable process
+IDs/image tags above are historical. Source hashes and cleanup evidence are saved
+in the ignored validation directory.
+
+## Workflow scheduling — current handoff (2026-11-30)
+
+The user authorized workflow scheduling after branching. It is implemented in
+`custom_workflows/scheduling.py`, the shared workflow service, schedule API routes,
+Celery beat/task wiring and `frontend/features/custom-workflows/schedule.tsx`.
+Migration 0020 adds a scoped unique schedule per workflow, encrypted approved inputs
+and target identities, explicit approving user, revision and durable UTC cursor.
+Daily/weekly rules choose HH:MM, IANA timezone and ISO weekdays. Spring gaps skip;
+autumn folds run once. Python tzdata is packaged for hosts without zoneinfo files.
+
+Enabling/replacing/resuming requires current organization.manage and clusters.write,
+a fresh unused administrator-authored workflow review, matching generation/revision,
+explicit recurring-action acknowledgement and typed workflow name. Recurring
+policy is separate from the 15-minute manual review. Inputs and target UIDs stay
+frozen. Each occurrence first rechecks current administrator authority and builds
+a fresh bounded dry-run plan against current content, refusing recreated targets.
+The original generation and narrow action catalog remain authoritative.
+
+`cluster.custom_workflow.scheduled` prepends a durable review step, then uses the
+same action executor, branch journal and checkpoint recovery. A retried preparation
+reuses its already persisted review. Pause/replacement invalidates old revisions;
+permission loss, disabled users, edits/deletion stop further actions. Accepted
+changes remain. Existing reviewed expiry/content/admission checks still apply.
+A failed/cancelled run does not revoke otherwise-valid future recurring authority;
+pause before troubleshooting if desired. Retrying runs is explicit via Operations.
+
+Beat `workflows.schedule` scans every 30 seconds. Cursor update and operation
+submission commit together; row locks, slot idempotency and cluster exclusivity
+prevent duplicate/overlapping runs. Busy slots and occurrences over two minutes
+late skip without catch-up. An unprepared queued run also has a two-minute start
+window; persisted prepared runs can recover with their original reviewed plan.
+Broker failures retain pending operations for normal recovery, without duplication.
+Public schedule metadata/history contains no frozen input map or target payloads.
+Scheduling does not authorize arbitrary cron, parallel execution, secret inputs
+or more action types. See `documentation/custom-workflows.md#recurring-schedules`.
+
+The user authorized committing and pushing branching and scheduling after validation.
+Next backlog item is
+additional workflow actions: select actions with the user before implementation.
+
+Scheduling validation: 31 final scheduling/schema checks passed; all 178 shared
+workflow/input/branching/Command Center/orchestration/schema regressions also
+passed in the combined run. One new test initially lacked an import and passed
+in the corrected final suite. All 43 frontend tests, type/lint, Ruff/format, full
+Mypy 189 files and scheduling Mypy with untyped bodies checked passed. Both final
+production images built and source hashes matched. Real Keycloak/UI/Fedora waited
+for Celery beat to submit a timed occurrence: fresh review, selected scale/wait
+path, skipped alternative and frozen replica count despite draft edits all passed.
+Pause and fresh-review reapproval passed; viewer/operator schedule read access,
+hidden approval controls and pause denial passed. Definitions/schedules and the
+UID-owned namespace were removed normally; both nodes and all 17 active pods Ready.
+Evidence: ignored `.tools/scheduling-validation/`. No host/user workload changes.
+
+Migration 0020 is applied locally; timezone dependency installed. Current native
+PIDs: API 4215, worker 4216, beat 4217. UI and backend verification images use tag
+`phase8-workflow-scheduling` (local only). Earlier process IDs/tags are historical.
+Final site/API readiness passed; local PostgreSQL/Redis/Keycloak remain healthy.
+The temporary rollback UI container from this milestone was removed after checking
+the final image. Both milestones were validated locally before publication was authorized.
 
 ## Local development and checks
 

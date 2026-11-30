@@ -45,6 +45,7 @@ from app.orchestration.workflow import (
     RetryableStepError,
     StepDefinition,
     StepFailedError,
+    StepSkipped,
     WorkflowRegistry,
 )
 
@@ -155,7 +156,7 @@ class OperationExecutor:
             self._finish(operation_id, OperationStatus.FAILED, error={"code": "plan_mismatch", "message": message})
             return OperationStatus.FAILED
 
-        resumed = any(status is StepStatus.SUCCEEDED for _, status, _ in rows.values())
+        resumed = any(status in (StepStatus.SUCCEEDED, StepStatus.SKIPPED) for _, status, _ in rows.values())
         banner = f"Operation started on worker {self._worker_id} (attempt {attempt}"
         banner += f", recovery {recovery})" if recovery else ")"
         self._log(operation_id, LogLevel.INFO, banner, None, redactions)
@@ -163,7 +164,9 @@ class OperationExecutor:
             self._log(operation_id, LogLevel.INFO, "Resuming: completed steps will be skipped", None, redactions)
 
         outputs: dict[str, dict[str, Any]] = {
-            key: output for key, (_, status, output) in rows.items() if status is StepStatus.SUCCEEDED
+            key: output
+            for key, (_, status, output) in rows.items()
+            if status in (StepStatus.SUCCEEDED, StepStatus.SKIPPED)
         }
         total = len(plan)
         final_result: dict[str, Any] | None = None
@@ -225,6 +228,13 @@ class OperationExecutor:
             )
             try:
                 output = step.fn(ctx) or {}
+            except StepSkipped as exc:
+                outputs[step.key] = exc.output
+                self._mark_step(step_id, StepStatus.SKIPPED, finished=True, output=exc.output)
+                self._log(
+                    operation_id, LogLevel.INFO, f"Skipped {step.name}: condition was false", step.key, redactions
+                )
+                return StepStatus.SKIPPED, ctx.result
             except OperationCancelledError:
                 self._mark_step(step_id, StepStatus.CANCELLED, finished=True)
                 self._log(operation_id, LogLevel.WARNING, f"Step '{step.name}' cancelled", step.key, redactions)

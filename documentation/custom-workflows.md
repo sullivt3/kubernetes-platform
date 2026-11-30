@@ -32,9 +32,10 @@ waits support Deployments, StatefulSets, DaemonSets, Pods and Jobs, using observ
 generation/replica readiness, Pod readiness/completion or Job completion as
 appropriate. Waits accept 1–600 seconds and retain their original start time
 across retry. Definition YAML is capped at 128 KiB. Shell commands, scripts,
-credentials, arbitrary API paths, expressions, branching, scheduling and arbitrary
+credentials, arbitrary API paths, expressions and arbitrary
 manifest execution remain outside the action catalog. Typed parameter variables
-are supported as described below.
+and conditional branches are supported as described below. Administrators can also
+approve recurring daily/weekly schedules.
 
 Definitions and immutable run payloads are encrypted with platform secret keys.
 Full definition YAML requires explicit audited reveal; it stays outside shared
@@ -172,7 +173,7 @@ sequence recovery still apply. Workflows without variables remain compatible wit
 empty-body review requests. No database migration beyond `0019` is needed; restart
 API/worker and refresh the frontend when deploying.
 
-Branching, scheduling, additional actions and secret inputs are separate extensions.
+Additional actions and secret inputs remain separate extensions.
 
 ## Typed-variable validation — 2026-11-30
 
@@ -199,3 +200,259 @@ remained Ready. No finalizers, user workloads or host settings were changed.
 This is bounded local integration evidence; broader workflows, HA deployments and
 future actions need their own validation. Implementation was validated locally
 before the user authorized publication.
+
+## Conditional branches
+
+The editor offers **Use branch example**. Steps still run in document order, but
+an optional `when` selects whether an action runs. Explicit IDs let later conditions
+reference results; omitted IDs become `step-1`, `step-2`, and so on. IDs are unique,
+begin with a lowercase letter and contain lowercase letters, digits, underscores
+or hyphens, up to 32 characters. References must point strictly backwards: forward
+references, self-references, cycles and loops are refused.
+
+```yaml
+variables:
+  deploy:
+    type: boolean
+    default: true
+steps:
+  - id: health
+    action: cluster.check
+  - id: primary
+    action: resource.scale
+    namespace: default
+    name: my-app
+    replicas: 2
+    when:
+      all:
+        - input: deploy
+          value: true
+        - step: health
+          field: ready_nodes
+          operator: gte
+          value: 2
+  - id: alternative
+    action: cluster.check
+    when:
+      step: primary
+      field: status
+      value: skipped
+  - id: ready
+    action: resource.wait
+    namespace: default
+    name: my-app
+    timeout_seconds: 120
+    when:
+      step: primary
+      field: status
+      value: completed
+```
+
+A predicate has exactly one `input` or `step` source and a literal `value`.
+Step sources require `field`; input sources do not take one. `operator` defaults
+to `eq`; `ne` is also supported for every scalar type. Integer sources additionally
+support `gt`, `gte`, `lt` and `lte`. Constants must have the source's exact type:
+booleans are not integers and numeric strings are not numbers. Conditions accept a
+single predicate or a flat `all`/`any` list of 1–8 predicates. Nested combinations,
+expressions, scripts, calls, interpolation and access to arbitrary object fields
+are refused. A declared input used only in a condition still counts as referenced.
+All inputs and resolved action parameters are validated before review, including
+parameters of actions that will be skipped.
+
+Successful actions expose only these results:
+
+| Source action | Fields |
+|---|---|
+| Every step | `status`: `completed` or `skipped` |
+| `cluster.check` | `ready_nodes`: positive integer; the API and every observed node must be Ready |
+| `resource.scale`, `resource.restart` | `accepted`: boolean `true`; this does not imply workload readiness |
+| `resource.wait` | `ready`: boolean `true` |
+
+A skipped producer exposes only `status`. Comparing one of its missing result
+fields evaluates false, including `ne`; use `status == skipped` for an else path.
+A failed action stops the operation. There is no catch-failure branch or automatic
+rollback. Cancellation also stops further work, while already accepted writes
+remain. Later unconditional steps form a join of the earlier conditional paths.
+
+### Review and recovery
+
+Review freezes inputs and conditions and dry-runs every reachable mutation variant,
+including alternative paths and joins that touch the same resource. Runtime node
+counts can change between review and execution, so review covers both feasible
+outcomes rather than assuming the current count. Repeated/complementary conditions
+over the same result retain their correlations; impossible combinations are not
+presented as execution paths. Input-only conditions are resolved at review.
+An action that is definitely skipped does not require its target to exist.
+
+The review UI shows the number of possible paths, each predicate and whether a
+step will run, will skip or depends on runtime results. Typed confirmation approves
+those reviewed paths. Unreviewed paths fail closed. Existing target UID/content,
+admission, definition generation and current permission checks still apply.
+
+Before an action starts, its chosen branch is durably journaled. Completed and
+skipped results are journaled too. Retry uses that decision and the original
+successful results without reevaluating a changed input or node count. Skipped
+steps are real operation checkpoints, remain skipped during retry and contribute
+to progress. Interrupted accepted writes use the existing per-step marker/content
+recovery guards. History displays decisions, completed/skipped results and
+failed/interrupted or unreached steps. Final counts distinguish completed actions
+from skipped steps, including recovery after the final checkpoint.
+
+The existing 20-step/128 KiB definition limits apply. Review allows at most 32
+possible execution paths, 128 symbolic condition regions, 128 mutation dry runs
+and a 4 MiB cleartext plan before encryption. Planning has a 30-second budget
+checked between operations; an in-flight API call retains its own timeout.
+Exceeding a limit requires simplifying the workflow. Branching does not add
+parallel execution or loosen the action catalog.
+
+Conditions, their literal constants and allowlisted results appear in reviews and
+history and must be non-secret. Full definitions, frozen input maps and mutation
+payloads remain encrypted. Readers retain scoped history access; loading schemas
+and running workflows still require write access. No new database migration is
+needed; head remains `0019`. Restart API/worker and update the frontend to deploy.
+
+## Branching validation — 2026-11-30
+
+The combined branching/input/workflow/Command Center/orchestration/migration suite
+passed 178 checks, including 28 branching/recovery cases. Coverage includes strict
+condition validation, skipped-source comparisons, both runtime outcomes, correlated
+conditions, alternate mutations and joins, bounded plans, target drift, definition
+changes, cancellation, durable decisions, accepted-write recovery, skipped checkpoint
+retry and final-result recovery. All 43 frontend tests, frontend type/lint,
+backend Ruff/format, full Mypy (188 files) and strict changed-module checks
+(10 files) passed. Both production Docker builds passed and packaged source matched.
+
+Real Keycloak/browser/Fedora validation reviewed two node-count paths, executed the
+primary path, recorded the skipped alternative, deliberately failed a fixture's
+readiness wait and completed it on retry after repairing only the fixture probe.
+Earlier checkpoint timestamps and attempt counts stayed unchanged. A second run
+selected the else path and common join; changing the form after submission did not
+change the frozen input or selected branch. Viewer history/results were readable,
+while input-schema requests returned 403 and run controls stayed hidden.
+
+Test definitions and the UID-bound namespace were removed normally. Both Fedora
+nodes and all 17 original active pods remained Ready. No host configuration or user
+workloads were changed. Evidence is local integration coverage, not certification
+of broader providers, HA deployments or future actions. Scheduling was implemented subsequently as described below; additional actions
+have not started. Both milestones were validated locally before publication was authorized.
+
+## Recurring schedules
+
+In **Operations → Custom workflows**, select a workflow and choose the inputs for
+its recurring runs. Click **Review workflow run** to inspect all reachable actions
+and branches. In **Recurring schedule**, choose a local run time, IANA timezone and
+one or more weekdays (all seven for daily runs). Acknowledge recurring mutation
+authority, click **Review recurring schedule**, and type the workflow name to
+**Enable recurring schedule**. Only current organization administrators with
+cluster write access can approve or replace schedules. Readers can inspect schedule
+state; operators cannot approve, replace or pause schedules.
+
+Each workflow has one schedule. Approval binds the current definition generation,
+frozen input values and the exact UIDs of all reachable resource targets. This is
+explicit ongoing authority, separate from the original 15-minute manual review.
+The original review must be fresh, unused and authored by the approving administrator;
+a review already used for scheduling cannot approve another schedule. Input changes
+after approval do not change future runs. A new review and typed approval are
+required to replace settings, change inputs or resume after pausing.
+
+At each occurrence, a tracked operation first rechecks the approving user's current
+database membership, administrator/write permissions, account status, workflow
+generation and cluster availability. It resolves the frozen inputs against that
+same generation, builds a fresh plan and dry-runs every reachable mutation. Current
+resource content may have changed since approval: this policy deliberately allows
+the same bounded actions against the same target identities after fresh dry runs.
+A deleted/recreated target is refused even if its name is unchanged. All manual
+mutation UID/content/admission checks apply within the newly reviewed run.
+
+The immutable per-occurrence review and branch journal support normal operation
+recovery. Retry reuses that run's reviewed content and decisions; it does not start
+another occurrence or resolve new inputs. Recovery of a prepared occurrence retains
+the original review, including a crash between persisting it and checkpointing the
+preparation step. Existing identity checks, cancellation and accepted-write guards
+still apply. Permissions and schedule revision/enabled state are checked before
+actions and during waits. Disabled accounts or revoked administrator authority stop
+further actions. Changes already accepted remain; this is not a transaction.
+
+**Pause schedule** revokes further actions for the current revision and clears the
+next occurrence. Replacing/reapproving also invalidates operations using the old
+revision. Editing a workflow stops further actions and requires schedule reapproval;
+deleting it removes the schedule. The scheduler marks invalid approvals as requiring
+reapproval when it next observes them. A failed or cancelled occurrence remains
+visible in Operations; otherwise-valid recurring authority remains enabled for later
+slots. Inspect failures and pause the schedule before troubleshooting if further
+recurring actions are unwanted. A replaced target needs a new reviewed approval.
+
+### Time, missed runs and concurrency
+
+- Schedules use an explicit IANA timezone and ISO weekdays (Monday = 1 through
+  Sunday = 7). The UI offers searchable timezone choices. Timezone data is packaged
+  with the backend for hosts without an operating-system timezone database.
+- Spring-forward local times that do not exist are skipped. Autumn repeated local
+  times run only at their first occurrence, never twice.
+- Celery beat requests a scan every 30 seconds. A durable UTC next-occurrence cursor,
+  row locks and occurrence idempotency keys prevent duplicate submission. Cluster
+  operation exclusivity is also enforced by the database.
+- An occurrence more than two minutes late is skipped. Queued operations without
+  a prepared run review also refuse to start outside that two-minute window.
+  Already prepared runs can recover under their original reviewed authority.
+- A slot occupied by another active cluster operation is skipped. No overlap,
+  backlog, catch-up burst or deferred retry of a busy slot is scheduled. After an
+  outage the cursor advances to the next future occurrence.
+- A broker failure leaves an already committed operation available for normal
+  recovery. It does not create a second occurrence. Its unprepared start deadline
+  still applies. A failed run's retry is explicit through Operations.
+
+The section shows the next run in the browser's local timezone, the configured
+schedule timezone, observation and last operation/status. Run history identifies
+scheduled runs and displays the same safe branch results as manual runs. Rule and
+status metadata are public to scoped readers; frozen inputs and approved target
+bindings are encrypted and never returned by the schedule endpoint.
+
+Apply migration **0020**, install backend dependencies (including `tzdata`), restart
+API, Celery worker and beat, and update the frontend. The periodic task is
+`workflows.schedule`. Every worker and API process must run matching code. No
+external scheduler or new infrastructure service is required.
+
+API endpoints under `/clusters/{cluster_id}/custom-workflows/{workflow_id}`:
+
+- `GET /schedule`: scoped schedule metadata or `null`.
+- `POST /schedule`: fresh `review_id`, expected `revision` (0 when absent),
+  `rule: {timezone, time, weekdays}`, typed `confirm`, and explicit
+  `acknowledge_recurring_mutations: true`.
+- `POST /schedule/pause`: expected `revision`. Concurrent stale settings are
+  refused; reload before approving or pausing again.
+
+This slice supports daily/weekly wall-clock schedules. Arbitrary cron expressions,
+sub-minute intervals, catch-up policies, parallel runs, additional actions and
+secret inputs are outside its supported scope.
+
+## Scheduling validation — 2026-11-30
+
+All 31 final scheduling/schema checks passed. They cover DST gaps/folds, non-hour
+UTC offsets, weekday selection, strict rules, fresh recurring authority independent
+of expired manual reviews, frozen encrypted inputs/target identities, per-occurrence
+planning, concurrent duplicate ticks, busy/missed slots, queued start deadlines,
+broker recovery, pause/reapproval, edits/deletion, target replacement, disabled
+accounts, administrator revocation and retry across a persisted-review/checkpoint
+gap. The combined run also passed all 178 shared workflow/input/branching/Command
+Center/orchestration/schema regression cases. Frontend type/lint and all 43 tests
+passed; backend Ruff/format, full Mypy (189 files) and scheduling Mypy with untyped bodies
+checked passed. Both production Docker builds passed and packaged source matched
+the checkout.
+
+A real Keycloak/browser/Fedora drill approved a UTC daily schedule through the UI
+and waited for the actual Celery beat occurrence. The worker prepared a fresh
+review, completed the selected scale/readiness path and recorded the skipped else
+branch. Changing the form after approval left the scheduled replica count frozen
+at one. Pause cleared the next occurrence; resuming required a fresh review and
+explicit typed approval. Viewer/operator sessions could inspect schedule state but
+had no approval controls and received 403 when attempting to pause. Test definitions
+and their schedule were removed; the dedicated namespace used UID-guarded normal
+deletion. Both Fedora nodes and all 17 original active pods remained Ready. The final local
+API/worker/beat and UI run matching code. No user workloads or host configuration
+were changed.
+
+Evidence remains in ignored `.tools/scheduling-validation/`. These checks cover
+this local supported configuration; broader provider/HA certification remains
+separate. The user authorized committing and pushing branching and scheduling
+after this validation.
