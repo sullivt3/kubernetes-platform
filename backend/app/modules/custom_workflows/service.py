@@ -226,7 +226,7 @@ def prepare_mutation(api, step, live, marker):
     }, planned
 
 
-def apply_mutation(api, item, reauthorize):
+def apply_mutation(api, item, reauthorize, *, before_write=None):
     """UID/content guards plus resourceVersion CAS; replay only an exact owned result."""
     reauthorize()
     if item.get("hash_version") not in {2, 3}:
@@ -251,6 +251,8 @@ def apply_mutation(api, item, reauthorize):
         reauthorize()
         if item.get("undo_source"):
             rollout.check_source(api, item["undo_source"])
+        if before_write is not None:
+            before_write()
         live = request(api, "PUT", item["path"], body=desired, params={"fieldValidation": "Strict"})
     if digest(live) != item["after"]:
         raise ConflictError("Admission changed the accepted action; completed writes are retained")

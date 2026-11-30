@@ -28,7 +28,8 @@ Target environments include existing physical Linux servers over SSH, local Dock
 - **Domain modules:** `backend/app/modules/` contains organizations/identity, credentials, auditing, providers, infrastructure, cluster lifecycle, Kubernetes access and workloads. Networking/storage functionality currently shares the Kubernetes/workload modules; do not create parallel modules just to match a suggested directory tree.
 - **Orchestration:** `backend/app/orchestration/` uses Celery and Redis with PostgreSQL-backed operations, steps, checkpoints, logs and recovery. API, worker and scheduler are separate process roles from the same backend codebase. SSE supplies operation/log updates; WebSockets bridge pod terminals.
 - **Infrastructure:** provider implementations live in `modules/providers/implementations/`; SSH execution and inventory live in `modules/infrastructure/`. Distribution plans and installers live in `modules/cluster_lifecycle/distributions/`.
-- **Persistence:** Alembic migrations live in `backend/migrations/`. Current migration head is `0020` (recurring workflow schedules); `0019` added GitOps hooks/replay receipts/controller reservations: `0016` added interactive session leases, `0017` explicit user/namespace grants and `0018` encrypted transcript chunks.
+- **Persistence:** Alembic migrations live in `backend/migrations/`. Current migration head is `0021` (approved Deployment restart episodes);
+  `0020` added recurring workflow schedules; `0019` added GitOps hooks/replay receipts/controller reservations: `0016` added interactive session leases, `0017` explicit user/namespace grants and `0018` encrypted transcript chunks.
 - **Deployment:** `infrastructure/deployment/docker-compose.yml` supplies PostgreSQL/Redis and optional backend API/worker/scheduler services. The frontend runs separately. `infrastructure/containers/backend.Dockerfile` packages the backend.
 
 Keep infrastructure provisioning, host execution, and Kubernetes distribution installation separate. Add capabilities through the existing provider/distribution contracts and registries instead of scattering provider conditionals through services or UI.
@@ -125,7 +126,7 @@ These are existing decisions/deviations from the original prompt. Do not replace
 
 ## Current status
 
-Context reviewed **2026-11-24**. The monitoring/logging milestone is implemented and live-validated. Phase 8 remains in progress. Check current HEAD and update this file when milestones change.
+Context reviewed **2026-11-30**. The monitoring/logging milestone is implemented and live-validated. Phase 8 remains in progress. Check current HEAD and update this file when milestones change.
 
 | Phase | Implemented scope / remaining boundary |
 |---|---|
@@ -137,7 +138,7 @@ Context reviewed **2026-11-24**. The monitoring/logging milestone is implemented
 | 5 — Lifecycle | Node add/remove, HA, load balancing, upgrades/deletion, cloud VM provisioning, managed EKS/AKS/GKE lifecycle and additional distribution paths implemented, with preview boundaries. |
 | 6 — Networking/storage | Services, Ingress, Gateway API, NetworkPolicies, DNS diagnostics, PV/PVC/StorageClasses/attachments/CSI inventory, NFS CSI lifecycle, quotas and limits implemented. Dedicated CSI integrations beyond NFS are absent. |
 | 7 — Enterprise | **In progress.** OIDC, browser sessions, database-controlled organization/project memberships, application permissions, tenant scoping and administration UI implemented. Validation and further features remain pending. |
-| 8 — Advanced operations | **In progress.** Monitoring/logging, approval-controlled stateless pod remediation and Helm release management implemented. Helm covers public/private HTTPS repositories and OCI registries, encrypted authentication, chart/version browsing, editable values reviews and install/upgrade/rollback/uninstall. GitOps HTTPS/SSH sources, manual sync, opt-in automatic reconciliation and guarded pruning are implemented; installed CRD discovery and reviewed instance CRUD are implemented; guarded lifecycle of platform-installed definitions is implemented; reviewed custom workflows with typed run inputs, durable conditional branches, approved daily/weekly schedules, Deployment image updates, rollout undo and CronJob-based Job execution, native/manual storage migration and Service-backed conversion configuration are implemented; a focused Command Center summary runner is implemented; selected reviewed command mutations are implemented; interactive administrator and namespace-scoped read-only operator sessions, opt-in approved public HTTPS/OCI access and encrypted output recording are implemented; GitOps Helm/Kustomize rendering, signed webhooks and scoped existing Argo CD/Flux controls are implemented; write-capable scoped profiles and broader workflow actions remain planned. External alert notifications and observability host-loss recovery are scheduled towards the end of Phase 8. |
+| 8 — Advanced operations | **In progress.** Monitoring/logging, approval-controlled stateless pod replacement and Deployment restart remediation, and Helm release management implemented. Helm covers public/private HTTPS repositories and OCI registries, encrypted authentication, chart/version browsing, editable values reviews and install/upgrade/rollback/uninstall. GitOps HTTPS/SSH sources, manual sync, opt-in automatic reconciliation and guarded pruning are implemented; installed CRD discovery and reviewed instance CRUD are implemented; guarded lifecycle of platform-installed definitions is implemented; reviewed custom workflows with typed run inputs, durable conditional branches, approved daily/weekly schedules, Deployment image updates, rollout undo and CronJob-based Job execution, native/manual storage migration and Service-backed conversion configuration are implemented; a focused Command Center summary runner is implemented; selected reviewed command mutations are implemented; interactive administrator and namespace-scoped read-only operator sessions, opt-in approved public HTTPS/OCI access and encrypted output recording are implemented; GitOps Helm/Kustomize rendering, signed webhooks and scoped existing Argo CD/Flux controls are implemented; write-capable scoped profiles and broader workflow actions remain planned. External alert notifications and observability host-loss recovery are scheduled towards the end of Phase 8. |
 
 Preview integrations perform real operations; they are not demonstrations. Documentation records live local Docker/kubeadm validation, including HA failover. Cloud providers, Proxmox, vSphere, newer distribution paths and NFS CSI still require relevant live validation. Simulator tests do not establish production readiness.
 
@@ -1328,6 +1329,78 @@ startup, direct/proxied readiness and the workflows page all passed. Backend sou
 hashes matched 192 packaged files and the final running frontend matched source.
 The temporary rollback UI container created for this milestone was removed after
 validation. The user subsequently authorized publication.
+
+## Approved Deployment restart remediation — current handoff (2026-11-30)
+
+The user selected the suggested next runbook: human-approved stateless Deployment
+rolling restart. Implement only this milestone; further runbooks, conversion-service
+generation and end-of-phase observability remain separate. The user authorized committing and pushing this milestone after validation.
+
+`kubernetes/remediation_restart.py` adds `cluster.remediation.restart_deployment`,
+with durable separate episodes and encrypted mutation plans in migration **0021**.
+Policy extends existing JSON with `replace_pods` (default true),
+`restart_deployments` (default false), `restart_attempts_per_day` (default 2, 1–5),
+and `restart_timeout_seconds` (default 120, 30–600). The existing minute scanner
+runs enabled detectors only; it never mutates Kubernetes. Existing policies retain
+pod replacement. Config edits revoke active restart observations/authority.
+
+Eligibility requires an explicitly allowed non-system namespace, stable Deployment
+with >=2 stateless replicas, exactly the current owned ReplicaSet/pods, Ready sibling,
+sustained repeated failure, zero maxUnavailable and positive maxSurge. All affected
+pods/template pass existing host/privilege/local/persistent-volume exclusions;
+ephemeral debug containers are refused. API/all nodes must be Ready before writing.
+**Matching PDBs are refused:** Deployment rolling updates bypass eviction protection.
+PDB-aware individual pod eviction remains distinct. Inventories are bounded and
+incomplete reads fail closed. List item TypeMeta is normalized before hashing;
+real Kubernetes omits apiVersion/kind that an individual object GET supplies.
+
+Observations reset for content/identity changes or >3-minute gaps. Proposals expire
+in 15 minutes; >3-minute-old observations cannot be approved. Typed confirmation
+uses namespace/Deployment. Admin and cluster-write authority are checked at approval
+and again before worker actions/waits. Both runbooks share a Deployment cooldown;
+restart approvals reserve a rolling daily budget, including failed/cancelled/revoked
+approvals. Retries reserve no new attempt. Current policy/grants/cancellation apply.
+
+Shared v3 dry-run/CAS helpers change only restart timestamp/tracking marker. The
+new optional `before_write` hook commits a durable write-attempt flag immediately
+before the real PUT. Retry only adopts exact owned accepted marker/content; an
+uncertain earlier attempt without that proof refuses another write, including a
+crash before sending. No new timestamp or automatic rollback/repeat. Original
+rollout timer persists; new generation, updated/available replicas and old replica
+termination determine recovery. Cleared conditions skip without claiming recovery.
+Failures retain accepted Kubernetes changes and direct manual investigation.
+
+Alerts UI separates policy toggles and restart history from existing pod replacement;
+admin review requires typing namespace/Deployment. Viewer/operator history is safe
+and readable, while configuration/approval/dismiss/retry remain denied. API exposes
+counts/identities/statuses, not raw templates/env/desired plans. See
+`documentation/monitoring.md#approved-deployment-restart-runbook` and roadmap order 14.
+
+Live OIDC/UI/Fedora recovery passed on a UID-owned two-replica BusyBox fixture:
+one pod-name-scoped ConfigMap failure caused real CrashLoop restarts, then the
+continuous detection window, typed approval and real worker rolling recovery passed.
+A matching PDB was refused without restarting. Viewer/operator approvals were
+403 and controls hidden; duplicate approval returned the same operation. Initial
+live approval correctly refused a hash mismatch; normalization of omitted list
+TypeMeta fixed it and the repeat passed. Original persisted policy restored exactly,
+namespace removed normally; both nodes and all 17 original active pods Ready.
+No host/user workload changes. Broader provider/HA certification remains separate.
+
+Validation: 285 shared backend regressions passed. After the final conservative
+write-attempt and list-TypeMeta fixes, all 101 final remediation/shared mutation/
+schema checks passed (39 restart cases; coverage overlaps the earlier suite).
+All 43 frontend tests, frontend type/lint, Ruff/format, full Mypy 193 files and
+restart-module checks with untyped bodies checked passed. Both final production
+images built. Tests used only the isolated database/Redis; live drill details above
+remain separate evidence. Initial fixture omissions and the live TypeMeta mismatch
+were corrected in the passing final checks.
+
+Migration 0021 is applied locally. API PID 10978, worker 10979, beat 10980.
+UI/backend verification tags: `phase8-remediation-restart` (local only). All 193
+packaged backend source files and running frontend feature sources matched. API,
+proxy/UI readiness returned 200; PostgreSQL/Redis/Keycloak healthy. Only the rollback
+UI container created for this milestone was removed. Evidence is ignored under
+`.tools/remediation-restart-validation/`. Earlier process IDs/tags are historical.
 
 ## Local development and checks
 

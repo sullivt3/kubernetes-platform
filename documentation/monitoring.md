@@ -139,6 +139,67 @@ External notification delivery and host-loss recovery of the observability stack
 are explicitly scheduled towards the end of Phase 8. The latter must include a
 replacement-host/storage recovery drill; pod restart persistence is separate.
 
+## Approved Deployment restart runbook
+
+On **Operations → Alerts → Configure remediation**, enable **Propose whole
+Deployment rolling restarts** separately from individual pod replacement. Existing
+policies retain pod replacement and leave Deployment restarts off. Detection remains
+read-only; there is no unattended restart authority. Every attempt requires an
+organization/platform administrator to type `namespace/deployment` in the review.
+Apply migration **0021**, restart API/worker/scheduler, and update the frontend.
+
+Eligibility is deliberately narrow:
+
+- Explicitly selected non-system namespace; stateless Deployment with at least two
+  replicas and a healthy Ready sibling. All affected pods and the source template
+  must pass host access, privilege, priority and local/persistent volume exclusions.
+  Pods with ephemeral debug containers require manual investigation.
+- Stable current ReplicaSet and exact desired pod count, observed generation and
+  updated replicas; paused, deleting, replaced or already rolling workloads are refused.
+- `RollingUpdate` with **maxUnavailable: 0** (or `0%`) and positive `maxSurge`.
+  Configure this strategy yourself before detection. The runbook does not edit it.
+- **No matching PodDisruptionBudget.** Deployment rolling updates bypass eviction
+  protection; this runbook refuses matching budgets rather than claiming to enforce
+  them. Empty selectors and ambiguous future pod-template-hash selectors are treated
+  conservatively. Incomplete resource inventories fail closed.
+- Cluster API and all nodes Ready. At least one current pod must repeatedly fail
+  (three restarts, CrashLoopBackOff/nonzero termination) throughout the configured
+  observation window. Changed identities/content or a scan gap over three minutes
+  invalidate the observation window.
+
+Proposals expire after fifteen minutes; observations older than three minutes cannot
+be approved. Approval rechecks eligibility and performs a strict server dry run.
+The full desired object stays encrypted; API/history expose safe counts and identities.
+The worker rechecks current administrator permissions, policy, cancellation, cluster
+health, failure and exact content before writing with a resourceVersion precondition.
+Admission changes outside the bounded restart are refused. A cleared failure is skipped
+before any write; that result does not claim full recovery.
+
+Both runbooks share the Deployment cooldown (default thirty minutes). Restart approvals
+also reserve a rolling **24-hour attempt budget**, default two, configurable one to five
+per Deployment. Failed, cancelled or subsequently revoked approvals still count; retries
+of the same operation do not reserve another attempt. Exhaustion blocks new proposals
+and approvals and requires manual investigation. Limits do not create recurring mutation
+authority: a later attempt still needs sustained detection and fresh human approval.
+
+A fixed timestamp/operation marker and encrypted content plan make a retry adopt the
+same accepted rollout, including a lost response. A durable write-attempt record is
+committed before the real request; if acceptance is uncertain and the exact owned
+marker/content is absent, retry refuses another write and requires fresh approval,
+even if the crash happened before the request was sent. It never creates a new
+timestamp to repeat the restart. Verification waits for the new generation, all updated replicas to
+be available and old replicas to terminate, with an original durable timeout (default
+120 seconds; configurable 30–600). Retry can report subsequent recovery without another
+write. Source changes, revoked access/policy, cancellation, timeout or failed rollout
+stop work and retain accepted Kubernetes changes. There is no automatic rollback,
+forced deletion, node action, storage repair or application configuration fix.
+
+The UI keeps the latest 100 restart episodes, approver, rolling attempt count, operation
+links and recovery/failure guidance. Policy edits revoke active restart authority,
+including further monitoring; they cannot undo a rollout already accepted by Kubernetes.
+Further runbooks require individual selection and design. Simulator coverage and the
+owned Fedora recovery drill do not establish production/provider certification.
+
 ## Persistent storage
 
 The Grafana, Loki and Alloy manifests now reference PVCs. Select a suitable

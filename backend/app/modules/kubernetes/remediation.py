@@ -20,7 +20,7 @@ from app.modules.auditing import service as audit
 from app.modules.cluster_lifecycle.models import Cluster, ClusterLifecycleState
 from app.modules.kubernetes import client as kc
 from app.modules.kubernetes.phase6 import workflow_api
-from app.modules.kubernetes.remediation_models import RemediationRequest
+from app.modules.kubernetes.remediation_models import DeploymentRestartRequest, RemediationRequest
 from app.modules.kubernetes.service import api_for
 from app.modules.kubernetes.service_proxy import DNSLabel
 from app.modules.kubernetes.workflows import ConnectParams
@@ -40,6 +40,10 @@ INACTIVE = {ClusterLifecycleState.DELETING, ClusterLifecycleState.DELETED}
 
 class RemediationPolicy(BaseModel):
     enabled: bool = False
+    replace_pods: bool = True
+    restart_deployments: bool = False
+    restart_attempts_per_day: int = Field(default=2, ge=1, le=5)
+    restart_timeout_seconds: int = Field(default=120, ge=30, le=600)
     namespaces: list[DNSLabel] = Field(default_factory=list, max_length=20)
     grace_seconds: int = Field(default=300, ge=60, le=3600)
     cooldown_minutes: int = Field(default=30, ge=5, le=1440)
@@ -47,6 +51,8 @@ class RemediationPolicy(BaseModel):
     @model_validator(mode="after")
     def validate_scope(self) -> RemediationPolicy:
         self.namespaces = sorted(set(self.namespaces))
+        if self.enabled and not (self.replace_pods or self.restart_deployments):
+            raise ValueError("Select at least one remediation runbook")
         if self.enabled and not self.namespaces:
             raise ValueError("Select at least one namespace")
         if any(n.startswith("kube-") or n == "kplatform-monitoring" for n in self.namespaces):
@@ -136,10 +142,21 @@ def cooldown(
             RemediationRequest.approved_at > datetime.now(UTC) - timedelta(minutes=minutes),
         )
     )
-    return any(r.id != exclude and r.snapshot["deployment_uid"] == owner_uid for r in rows)
+    if any(r.id != exclude and r.snapshot["deployment_uid"] == owner_uid for r in rows):
+        return True
+    return any(
+        r.id != exclude
+        for r in session.scalars(
+            select(DeploymentRestartRequest).where(
+                DeploymentRestartRequest.cluster_id == cluster_id,
+                DeploymentRestartRequest.deployment_uid == owner_uid,
+                DeploymentRestartRequest.approved_at > datetime.now(UTC) - timedelta(minutes=minutes),
+            )
+        )
+    )
 
 
-def scan_cluster(session_factory: Any, store: Any, cluster_id: uuid.UUID) -> dict:
+def scan_pods(session_factory: Any, store: Any, cluster_id: uuid.UUID) -> dict:
     """A scan proposes work only; it can never evict or mutate Kubernetes resources."""
     key = int.from_bytes(hashlib.sha256(b"remediation" + cluster_id.bytes).digest()[:8], "big", signed=True)
     with session_factory() as lock_session:
@@ -159,7 +176,11 @@ def scan_cluster(session_factory: Any, store: Any, cluster_id: uuid.UUID) -> dic
             raise InvalidStateError("Pod inventory was truncated; remediation scan did not change proposals")
         candidates = []
         for pod in pods:
-            if pod["metadata"].get("namespace") not in policy.namespaces or not failing_reason(pod):
+            if (
+                not policy.replace_pods
+                or pod["metadata"].get("namespace") not in policy.namespaces
+                or not failing_reason(pod)
+            ):
                 continue
             try:
                 candidates.append((pod, snapshot(api, pod)))
@@ -241,6 +262,14 @@ def scan_cluster(session_factory: Any, store: Any, cluster_id: uuid.UUID) -> dic
             return {"candidates": len(candidates)}
 
 
+def scan_cluster(session_factory: Any, store: Any, cluster_id: uuid.UUID) -> dict:
+    from app.modules.kubernetes.remediation_restart import scan
+
+    result = scan_pods(session_factory, store, cluster_id)
+    restarts = scan(session_factory, store, cluster_id)
+    return {**result, **({"restarts": restarts} if restarts is not None else {})}
+
+
 def scan_all(session_factory: Any, store: Any) -> dict:
     with session_factory() as session:
         ids = list(session.scalars(select(Cluster.id).where(Cluster.remediation_policy.is_not(None))))
@@ -278,6 +307,7 @@ def replace_pod(ctx: StepContext) -> dict:
         policy = RemediationPolicy.model_validate(cluster.remediation_policy or {})
         if (
             not policy.enabled
+            or not policy.replace_pods
             or row.namespace not in policy.namespaces
             or row.status != "approved"
             or not row.approved_by

@@ -38,6 +38,7 @@ RESOURCES = {
         ("restores", "Restore", True),
         ("backupstoragelocations", "BackupStorageLocation", True),
     ],
+    "policy/v1": [("poddisruptionbudgets", "PodDisruptionBudget", True)],
     "apps/v1": [
         ("deployments", "Deployment", True),
         ("replicasets", "ReplicaSet", True),

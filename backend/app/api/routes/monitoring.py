@@ -19,7 +19,8 @@ from app.modules.auditing import service as audit
 from app.modules.cluster_lifecycle.models import ClusterLifecycleState
 from app.modules.kubernetes import alerts, monitoring, remediation
 from app.modules.kubernetes import client as kc
-from app.modules.kubernetes.remediation_models import RemediationRequest
+from app.modules.kubernetes import remediation_restart as restarts
+from app.modules.kubernetes.remediation_models import DeploymentRestartRequest, RemediationRequest
 from app.modules.kubernetes.service import KubernetesService, connection_target
 from app.modules.kubernetes.service_proxy import DNSLabel
 from app.modules.organizations.policy import require
@@ -200,6 +201,15 @@ def configure_remediation(
         .with_for_update()
     ):
         row.status = "revoked"
+    for restart_row in service.session.scalars(
+        select(DeploymentRestartRequest)
+        .where(
+            DeploymentRestartRequest.cluster_id == cluster_id,
+            DeploymentRestartRequest.status.in_(["observing", "pending", "approved", "running"]),
+        )
+        .with_for_update()
+    ):
+        restart_row.status = "revoked"
     audit.record(
         service.session,
         principal=principal,
@@ -260,6 +270,7 @@ def approve_remediation(
     policy = remediation.RemediationPolicy.model_validate(cluster.remediation_policy or {})
     if (
         not policy.enabled
+        or not policy.replace_pods
         or row.namespace not in policy.namespaces
         or cluster.lifecycle_state in remediation.INACTIVE
         or row.status != "pending"
@@ -323,6 +334,138 @@ def dismiss_remediation(
         service.session,
         principal=principal,
         action="remediation.dismiss",
+        resource_type="cluster",
+        resource_id=cluster_id,
+        details={"request_id": str(row.id)},
+    )
+    service.session.commit()
+    return {"status": row.status}
+
+
+@router.get("/remediation/restarts")
+def get_restart_remediation(
+    cluster_id: uuid.UUID,
+    response: Response,
+    principal: Principal = Depends(get_principal),
+    service: KubernetesService = Depends(get_kubernetes_service),
+) -> dict:
+    cluster = service.cluster(principal, cluster_id)
+    response.headers["Cache-Control"] = "no-store"
+    rows = service.session.scalars(
+        select(DeploymentRestartRequest)
+        .where(
+            DeploymentRestartRequest.cluster_id == cluster_id,
+        )
+        .order_by(DeploymentRestartRequest.created_at.desc())
+        .limit(100)
+    ).all()
+    return {
+        "observation": (cluster.status_detail or {}).get("remediation_restarts"),
+        "requests": [
+            {
+                "id": row.id,
+                "namespace": row.namespace,
+                "deployment_name": row.deployment_name,
+                "status": row.status,
+                "first_seen_at": row.first_seen_at,
+                "last_seen_at": row.last_seen_at,
+                "expires_at": row.expires_at,
+                "approved_by": row.approved_by,
+                "operation_id": row.operation_id,
+                "replicas": row.snapshot["replicas"],
+                "healthy_replicas": row.snapshot["healthy_replicas"],
+                "failing_pods": len(row.snapshot["failed_uids"]),
+                "attempts_last_day": restarts.attempts(service.session, cluster_id, row.deployment_uid),
+                "confirmation": row.namespace + "/" + row.deployment_name,
+                "accepted": bool(row.progress.get("accepted")),
+                "ready": bool(row.progress.get("ready")),
+            }
+            for row in rows
+        ],
+    }
+
+
+@router.post("/remediation/restarts/{request_id}/approve", status_code=202)
+def approve_restart_remediation(
+    cluster_id: uuid.UUID,
+    request_id: uuid.UUID,
+    body: RemediationApproval,
+    principal: Principal = Depends(get_principal),
+    service: KubernetesService = Depends(get_kubernetes_service),
+) -> OperationDetail:
+    require(principal, "organization.manage")
+    cluster = service.cluster(principal, cluster_id)
+    locked_cluster = service.session.scalar(
+        select(type(cluster)).where(type(cluster).id == cluster_id).with_for_update()
+    )
+    assert locked_cluster is not None
+    cluster = locked_cluster
+    row = service.session.scalar(
+        select(DeploymentRestartRequest)
+        .where(
+            DeploymentRestartRequest.id == request_id,
+            DeploymentRestartRequest.cluster_id == cluster_id,
+        )
+        .with_for_update()
+    )
+    if row is None:
+        raise NotFoundError("Deployment restart proposal not found")
+    if body.confirm != row.namespace + "/" + row.deployment_name:
+        raise ConfirmationRequiredError("Repeat namespace/Deployment name to approve the rolling restart")
+    if row.operation_id:
+        return OperationDetail.model_validate(service.operations.get(principal, row.operation_id))
+    restarts.prepare(service, principal, cluster, row)
+    audit.record(
+        service.session,
+        principal=principal,
+        action="remediation.restart.approve",
+        resource_type="cluster",
+        resource_id=cluster.id,
+        details={"request_id": str(row.id), "namespace": row.namespace, "deployment": row.deployment_name},
+    )
+    op = service.operations.submit(
+        principal,
+        restarts.WORKFLOW,
+        {
+            "cluster_id": str(cluster.id),
+            "cluster_name": cluster.name,
+            "request_id": str(row.id),
+        },
+        confirm=cluster.name,
+        idempotency_key="remediation-restart:" + str(row.id),
+    )
+    service.session.refresh(row)
+    row.operation_id = op.id
+    service.session.commit()
+    return OperationDetail.model_validate(op)
+
+
+@router.post("/remediation/restarts/{request_id}/dismiss")
+def dismiss_restart_remediation(
+    cluster_id: uuid.UUID,
+    request_id: uuid.UUID,
+    principal: Principal = Depends(get_principal),
+    service: KubernetesService = Depends(get_kubernetes_service),
+) -> dict:
+    require(principal, "organization.manage")
+    service.cluster(principal, cluster_id)
+    row = service.session.scalar(
+        select(DeploymentRestartRequest)
+        .where(
+            DeploymentRestartRequest.id == request_id,
+            DeploymentRestartRequest.cluster_id == cluster_id,
+        )
+        .with_for_update()
+    )
+    if row is None:
+        raise NotFoundError("Deployment restart proposal not found")
+    if row.status not in {"observing", "pending"}:
+        raise InvalidStateError("Only unapproved proposals can be dismissed")
+    row.status = "dismissed"
+    audit.record(
+        service.session,
+        principal=principal,
+        action="remediation.restart.dismiss",
         resource_type="cluster",
         resource_id=cluster_id,
         details={"request_id": str(row.id)},

@@ -16,6 +16,7 @@ from app.modules.kubernetes import (  # noqa: F401
     dns,
     log_collection,
     remediation,
+    remediation_restart,
     storage,
 )
 from app.modules.kubernetes import workflows as kubernetes_workflows  # noqa: F401

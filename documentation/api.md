@@ -505,3 +505,14 @@ cleanup guarantees.
 
 The API reports Closed only when grant and namespace removal are observed.
 Lifecycle audit records are retained; transcripts and delegated tokens are not.
+
+
+Deployment restart remediation adds `GET /clusters/{id}/monitoring/remediation/restarts`
+(safe scoped history, no-store), administrator `POST .../restarts/{request_id}/approve`
+with `{confirm: "namespace/deployment"}`, and `POST .../restarts/{request_id}/dismiss`.
+The existing policy PUT accepts `replace_pods` (default true), `restart_deployments`
+(default false), `restart_attempts_per_day` (1–5, default 2) and
+`restart_timeout_seconds` (30–600, default 120). Existing scan/scheduler runs both
+enabled detectors; neither mutates Kubernetes. Approval submits the exclusive tracked
+`cluster.remediation.restart_deployment` operation. See the monitoring guide for
+eligibility, budget reservation, expiry and accepted-rollout recovery semantics.

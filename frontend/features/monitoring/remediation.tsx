@@ -11,9 +11,10 @@ import { Input } from "@/components/ui/input";
 import { useCan } from "@/components/providers/auth";
 import { api } from "@/lib/api/client";
 import { useClusterNamespaces } from "@/lib/api/kube";
+import { DeploymentRestarts } from "./remediation-restarts";
 import { formatDateTime } from "@/lib/format";
 
-type Policy = { enabled: boolean; namespaces: string[]; grace_seconds: number; cooldown_minutes: number };
+type Policy = { replace_pods: boolean; restart_deployments: boolean; restart_attempts_per_day: number; restart_timeout_seconds: number; enabled: boolean; namespaces: string[]; grace_seconds: number; cooldown_minutes: number };
 type Proposal = {
   id: string; namespace: string; pod_name: string; deployment_name: string; reason: string; status: string;
   first_seen_at: string; last_seen_at: string; expires_at: string | null; approved_by: string | null;
@@ -29,6 +30,8 @@ function PolicyForm({ id, policy, saved }: { id: string; policy: Policy; saved: 
   const save = useMutation({ mutationFn: () => api.put(`/clusters/${id}/monitoring/remediation`, draft), onSuccess: saved });
   return <div className="space-y-3 rounded border p-3">
     <label className="flex items-center gap-2"><input type="checkbox" checked={draft.enabled} onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })} />Enable automatic detection</label>
+    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.replace_pods} onChange={(e) => setDraft({ ...draft, replace_pods: e.target.checked })} />Propose individual pod replacements</label>
+    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.restart_deployments} onChange={(e) => setDraft({ ...draft, restart_deployments: e.target.checked })} />Propose whole Deployment rolling restarts</label>
     <fieldset><legend className="mb-2 text-sm font-medium">Eligible namespaces</legend>
       {namespaces.isError && <ErrorState error={namespaces.error} onRetry={() => namespaces.refetch()} />}
       <div className="grid max-h-40 gap-2 overflow-auto sm:grid-cols-2">{choices.map((name) => <label key={name} className="flex items-center gap-2 text-sm">
@@ -39,7 +42,11 @@ function PolicyForm({ id, policy, saved }: { id: string; policy: Policy; saved: 
       <label className="space-y-1 text-sm">Failure observation window (seconds)<Input type="number" min={60} max={3600} value={draft.grace_seconds} onChange={(e) => setDraft({ ...draft, grace_seconds: Number(e.target.value) })} /></label>
       <label className="space-y-1 text-sm">Deployment cooldown (minutes)<Input type="number" min={5} max={1440} value={draft.cooldown_minutes} onChange={(e) => setDraft({ ...draft, cooldown_minutes: Number(e.target.value) })} /></label>
     </div>
-    <p className="text-xs text-muted-foreground">Every replacement requires administrator approval. Saving policy changes revokes outstanding proposals and unexecuted approvals.</p>
+    {draft.restart_deployments && <div className="grid gap-3 sm:grid-cols-2">
+      <label className="space-y-1 text-sm">Restart approvals per Deployment / 24 hours<Input type="number" min={1} max={5} value={draft.restart_attempts_per_day} onChange={(e) => setDraft({ ...draft, restart_attempts_per_day: Number(e.target.value) })} /></label>
+      <label className="space-y-1 text-sm">Restart rollout timeout (seconds)<Input type="number" min={30} max={600} value={draft.restart_timeout_seconds} onChange={(e) => setDraft({ ...draft, restart_timeout_seconds: Number(e.target.value) })} /></label>
+    </div>}
+    <p className="text-xs text-muted-foreground">Every replacement or restart requires administrator approval. Saving policy changes revokes outstanding proposals and unexecuted approvals.</p>
     <Button disabled={save.isPending || (draft.enabled && !draft.namespaces.length)} onClick={() => save.mutate()}>Save remediation policy</Button>
     {save.isSuccess && <p role="status" className="text-sm">Remediation policy saved.</p>}
     {save.isError && <ErrorState error={save.error} />}
@@ -51,13 +58,13 @@ export function RemediationControls({ id }: { id: string }) {
   const client = useQueryClient();
   const [review, setReview] = useState<Proposal | null>(null);
   const query = useQuery({ queryKey: ["remediation", id], queryFn: () => api.get<Settings>(`/clusters/${id}/monitoring/remediation`), refetchInterval: 15000 });
-  const refresh = () => { void client.invalidateQueries({ queryKey: ["remediation", id] }); };
+  const refresh = () => { void client.invalidateQueries({ queryKey: ["remediation", id] }); void client.invalidateQueries({ queryKey: ["remediation-restarts", id] }); };
   const scan = useMutation({ mutationFn: () => api.post(`/clusters/${id}/monitoring/remediation/scan`, {}), onSuccess: refresh });
   const approve = useMutation({ mutationFn: (p: Proposal) => api.post(`/clusters/${id}/monitoring/remediation/${p.id}/approve`, { confirm: p.confirmation }), onSuccess: () => { setReview(null); refresh(); } });
   const dismiss = useMutation({ mutationFn: (p: Proposal) => api.post(`/clusters/${id}/monitoring/remediation/${p.id}/dismiss`, {}), onSuccess: refresh });
   return <section className="space-y-3 rounded-lg border p-4">
     <h2 className="font-semibold">Automated remediation</h2>
-    <p className="text-sm text-muted-foreground">Detect repeatedly failing stateless Deployment pods and propose one replacement. Administrators approve each attempt; the worker respects disruption budgets and verifies recovery.</p>
+    <p className="text-sm text-muted-foreground">Detect repeatedly failing stateless Deployment pods. Administrators approve every replacement or rolling restart. Pod replacements use disruption-budget-aware eviction; Deployment restarts require separate eligibility checks.</p>
     {query.isPending && <p>Loading remediation settings…</p>}
     {query.isError && <ErrorState error={query.error} onRetry={() => query.refetch()} />}
     {query.data && <>
@@ -81,6 +88,7 @@ export function RemediationControls({ id }: { id: string }) {
         </div>}
       </article>)}
     </>}
+    <DeploymentRestarts id={id} admin={admin} />
     {scan.isError && <ErrorState error={scan.error} />}
     {dismiss.isError && <ErrorState error={dismiss.error} />}
     <ConfirmDialog open={Boolean(review)} onOpenChange={(open) => { if (!open) setReview(null); }} title="Approve pod replacement?"

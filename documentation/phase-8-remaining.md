@@ -1,7 +1,8 @@
 # Phase 8 remaining work
 
 Updated 2026-11-30 with GitOps integrations, typed workflow inputs, branching,
-scheduling, reviewed Deployment actions and CronJob-based Job execution.
+scheduling, reviewed Deployment actions, CronJob-based Job execution and approved
+Deployment restart remediation.
 This is the implementation backlog for
 the remaining Phase 8 capabilities discussed with the user. Items below are
 planned unless their status states otherwise. Implement one feature at a time; finish
@@ -10,7 +11,8 @@ does not implement it or authorize an infrastructure change needed later.
 
 ## Completed baseline
 
-Monitoring/logging, approval-controlled stateless pod replacement, Helm management,
+Monitoring/logging, approval-controlled stateless pod replacement and Deployment
+restart, Helm management,
 native platform GitOps manual/automatic reconciliation and pruning, CRD discovery
 and reviewed lifecycle/CRUD, bounded custom workflows, storage migration and
 existing-Service conversion configuration/probes are implemented. Command Center
@@ -30,8 +32,9 @@ Do not reopen these as unfinished preload-only work.
 The user intends to finish the remaining capabilities one feature at a time.
 The three interactive features and GitOps extensions through Flux are implemented
 and validated within the documented supported scope. Typed custom workflow inputs,
-branching and daily/weekly scheduling are also implemented. The next listed extension
-is additional remediation actions; choose a runbook with the user before starting it.
+branching and daily/weekly scheduling are also implemented. The selected
+approval-controlled Deployment restart remediation runbook is implemented; further
+runbooks require individual selection.
 Deployment rollout undo, single-container image updates and CronJob-based Job execution
 are implemented; further actions
 still require individual selection.
@@ -52,7 +55,7 @@ The user can steer the proposed sequence below.
 | 11 | Custom workflow branching | Implemented; bounded typed predicates, reviewed correlated paths, durable decisions/skips and retry; both live Fedora paths and failed-wait recovery verified |
 | 12 | Custom workflow scheduling | Implemented; administrator-approved timezone/day/time rules, frozen inputs/target identities, fresh per-run reviews, pause/reapproval and skip-on-missed/busy policy; 31 final scheduling/schema checks and real Fedora beat/worker/OIDC validation passed |
 | 13 | Additional workflow actions | Deployment rollout undo, image updates and CronJob-based Job execution implemented with review, confirmation, completion and recovery; 381 combined checks and real Fedora completion/failure/retry verified; choose further actions individually |
-| 14 | Additional remediation actions | Planned; choose runbooks individually |
+| 14 | Additional remediation actions | Approved stateless Deployment restart implemented with sustained detection, typed approval, shared cooldown, daily attempt budgets and content-bound recovery; 101 final backend checks, live Fedora/UI recovery and PDB/access refusal verified; further runbooks selected individually |
 | 15 | Generate/package/deploy CRD conversion services | Planned; conversion semantics required |
 | 16 | External alert notifications | Planned; towards end of Phase 8 |
 | 17 | Observability host-loss recovery | Planned; towards end of Phase 8 |
@@ -186,14 +189,20 @@ reviews, access changes, retry-after-acceptance and live UI/worker execution.
 
 ## 14. Additional remediation
 
-The existing supported runbook replaces approved stateless pods. Choose the next
-runbook before implementation; Deployment restart is a possible candidate, not an
-already authorized policy. Define eligible resources, approval/automation authority,
-cooldowns, attempt budgets, concurrency, health gates and escalation on failure.
-Exclude stateful deletion, node drain/reboot and storage actions unless separately
-designed. Test false positives, repeated detections, policy changes, role loss,
-partial acceptance, cancellation and cooldown/retry exhaustion. Live validation
-must prove both recovery of an owned fixture and refusal of ineligible targets.
+The approved stateless Deployment restart runbook complements the existing
+PDB-aware individual pod replacement. It requires explicit opt-in, a healthy
+sibling, zero unavailable replicas with positive surge, no matching PDB, healthy
+nodes/API and sustained failure. Every attempt requires typed administrator
+confirmation. Shared cooldowns and per-Deployment rolling daily attempt budgets
+bound proposals/approvals; encrypted plans, content CAS and fixed markers preserve
+accepted rollouts on retry. Policy changes and permission loss stop further work.
+Failure retains accepted changes and directs manual investigation; no automatic
+rollback or repeating restart. See [monitoring](monitoring.md#approved-deployment-restart-runbook).
+
+Further remediation actions remain individually selected. Stateful deletion,
+node drain/reboot, storage actions and unattended mutation authority remain outside
+this milestone. External notifications and host-loss observability recovery remain
+scheduled towards the end of Phase 8.
 
 ## 15. Conversion service generation and deployment
 
