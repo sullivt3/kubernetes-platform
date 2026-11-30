@@ -1,6 +1,6 @@
 # Phase 8 remaining work
 
-Updated 2026-11-30 with GitOps rendering, signed webhooks and external controllers.
+Updated 2026-11-30 with GitOps integrations and typed custom workflow inputs.
 This is the implementation backlog for
 the remaining Phase 8 capabilities discussed with the user. Items below are
 planned unless their status states otherwise. Implement one feature at a time; finish
@@ -28,8 +28,9 @@ Do not reopen these as unfinished preload-only work.
 
 The user intends to finish the remaining capabilities one feature at a time.
 The three interactive features and GitOps extensions through Flux are implemented
-and validated within the documented supported scope. The next listed extension is
-custom workflow typed variables; wait for the user's instruction before starting it.
+and validated within the documented supported scope. Typed custom workflow inputs
+are also implemented. The next listed extension is workflow branching; wait for the
+user's instruction before starting it.
 The user can steer the proposed sequence below.
 
 | Order | Feature | Status |
@@ -43,7 +44,7 @@ The user can steer the proposed sequence below.
 | 7 | GitOps webhook triggers | Implemented; GitHub/GitLab/generic authentication, replay receipts and approved-policy scheduling |
 | 8 | Argo CD integration | Implemented; existing scoped Application registration, status and reviewed controls; real v3.6.3 delivery/drift/failure/suspension/release verified |
 | 9 | Flux integration | Implemented; existing scoped Kustomization/GitRepository registration, status and reviewed controls; real v2.9.6 delivery/drift/failure/suspension/release verified |
-| 10 | Custom workflow typed variables | Planned |
+| 10 | Custom workflow typed variables | Implemented; strict scalar schemas/defaults/bounds, safe parameter references, encrypted frozen plans and dynamic UI; live Fedora/OIDC run and access checks passed |
 | 11 | Custom workflow branching | Planned |
 | 12 | Custom workflow scheduling | Planned |
 | 13 | Additional workflow actions | Planned; choose actions individually |
@@ -149,6 +150,11 @@ was not in the user's selected remaining-feature table. Keep it deferred unless
 the user adds it; it needs a separate reviewed write/branch/PR design.
 
 ## 10–13. Custom workflow extensions
+
+Typed variables are implemented. See [typed run variables](custom-workflows.md#typed-run-variables)
+for schema/reference syntax, non-secret input limits, encrypted review binding and
+validation evidence. Branching, schedules and additional actions remain planned.
+The acceptance criteria below are retained for future regressions/extensions.
 
 - **Variables:** typed schemas, defaults, required/range/enum validation and bounded
   substitution into supported action parameters. Define secret inputs separately;

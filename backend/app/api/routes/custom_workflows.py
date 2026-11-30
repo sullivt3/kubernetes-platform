@@ -3,7 +3,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
 from app.api.auth import get_principal
@@ -24,6 +24,7 @@ class Confirmation(BaseModel):
 
 
 class Run(Confirmation):
+    model_config = ConfigDict(extra="forbid")
     review_id: uuid.UUID
 
 
@@ -96,11 +97,12 @@ def review(
     cluster_id: uuid.UUID,
     workflow_id: uuid.UUID,
     response: Response,
+    body: workflows.ReviewInput | None = None,
     principal: Principal = Depends(get_principal),
     service: KubernetesService = Depends(get_kubernetes_service),
 ):
     response.headers["Cache-Control"] = "no-store"
-    return workflows.preview(service, principal, cluster_id, workflow_id)
+    return workflows.preview(service, principal, cluster_id, workflow_id, body)
 
 
 @router.post("/{workflow_id}/run", status_code=202)
@@ -160,3 +162,15 @@ def history(
         }
         for r in rows
     ]
+
+
+@router.post("/{workflow_id}/inputs")
+def inputs(
+    cluster_id: uuid.UUID,
+    workflow_id: uuid.UUID,
+    response: Response,
+    principal: Principal = Depends(get_principal),
+    service: KubernetesService = Depends(get_kubernetes_service),
+):
+    response.headers["Cache-Control"] = "no-store"
+    return workflows.input_schema(service, principal, cluster_id, workflow_id)

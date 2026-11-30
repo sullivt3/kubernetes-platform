@@ -8,10 +8,10 @@ import json
 import time
 import uuid
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, model_validator
+from pydantic import BaseModel, Field, SecretStr
 from sqlalchemy import select
 
 from app.core.errors import (
@@ -19,15 +19,14 @@ from app.core.errors import (
     ConflictError,
     InvalidStateError,
     NotFoundError,
-    ValidationFailedError,
 )
 from app.core.secrets import SealedSecret
 from app.modules.auditing import service as audit
+from app.modules.custom_workflows.inputs import Document, ReviewInput, Step, parse_document, resolve
 from app.modules.custom_workflows.models import CustomWorkflow
 from app.modules.gitops.pruning import ready
-from app.modules.helm.catalog import values as validate_mapping
 from app.modules.kubernetes import reviewed_operations as tasks
-from app.modules.kubernetes.custom_resources import DNS, NAME, fingerprint, request
+from app.modules.kubernetes.custom_resources import DNS, fingerprint, request
 from app.modules.organizations.policy import require
 from app.orchestration.workflow import OperationTarget, StepDefinition, WorkflowDefinition, workflow_registry
 
@@ -41,47 +40,10 @@ KINDS = {
 }
 
 
-class Step(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    action: Literal["cluster.check", "resource.scale", "resource.restart", "resource.wait"]
-    kind: Literal["Deployment", "StatefulSet", "DaemonSet", "Pod", "Job"] = "Deployment"
-    namespace: str = Field(default="default", pattern=DNS, max_length=63)
-    name: str = Field(default="", pattern=r"^$|" + NAME, max_length=253)
-    replicas: int | None = Field(default=None, ge=0, le=1000, strict=True)
-    timeout_seconds: int = Field(default=120, ge=1, le=600, strict=True)
-
-    @model_validator(mode="after")
-    def valid_action(self):
-        if self.action != "cluster.check" and not self.name:
-            raise ValueError("Resource name required")
-        if self.action == "resource.scale" and (
-            self.kind not in {"Deployment", "StatefulSet"} or self.replicas is None
-        ):
-            raise ValueError("Scaling requires a Deployment/StatefulSet and replica count")
-        if self.action == "resource.restart" and self.kind != "Deployment":
-            raise ValueError("Restart supports Deployments")
-        return self
-
-
-class Document(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    steps: list[Step] = Field(min_length=1, max_length=20)
-
-
 class WorkflowInput(BaseModel):
     name: str = Field(pattern=DNS, max_length=63)
     document: SecretStr
     generation: int | None = Field(default=None, ge=1)
-
-
-def parse_document(text):
-    validate_mapping(text)
-    try:
-        return Document.model_validate(yaml.safe_load(text))
-    except ValidationError:
-        raise ValidationFailedError(
-            "Workflow requires 1-20 supported steps with valid resource names and parameters. Raw input withheld."
-        ) from None
 
 
 def public(row):
@@ -107,7 +69,7 @@ def save(service, principal, cluster_id, body, workflow_id=None):
         service.session.refresh(row, with_for_update=True)
         if row.generation != body.generation:
             raise ConflictError("Workflow changed; reveal and reload before saving")
-    sealed = service.secret_store.seal(doc.model_dump_json().encode())
+    sealed = service.secret_store.seal(doc.model_dump_json(exclude_unset=True).encode())
     if not row:
         row = CustomWorkflow(
             cluster_id=cluster.id, organization_id=cluster.organization_id, project_id=cluster.project_id, generation=1
@@ -144,6 +106,24 @@ def reveal(service, principal, cluster_id, workflow_id):
     )
     service.session.commit()
     return {**public(row), "yaml": yaml.safe_dump(doc, sort_keys=False)}
+
+
+def input_schema(service, principal, cluster_id, workflow_id):
+    require(principal, "clusters.write")
+    row = find(service, principal, cluster_id, workflow_id)
+    doc = Document.model_validate_json(service.secret_store.unseal(SealedSecret(row.key_id, row.ciphertext)))
+    audit.record(
+        service.session,
+        principal=principal,
+        action="custom_workflow.inputs",
+        resource_type="custom_workflow",
+        resource_id=row.id,
+    )
+    service.session.commit()
+    return {
+        "generation": row.generation,
+        "variables": {name: variable.public() for name, variable in doc.variables.items()},
+    }
 
 
 def forget(service, principal, cluster_id, workflow_id, confirm):
@@ -256,16 +236,20 @@ def apply_mutation(api, item, reauthorize):
     return live
 
 
-def preview(service, principal, cluster_id, workflow_id):
+def preview(service, principal, cluster_id, workflow_id, body: ReviewInput | None = None):
     require(principal, "clusters.write")
     cluster, api = service.api(principal, cluster_id)
     row = find(service, principal, cluster_id, workflow_id)
     generation = row.generation
     doc = Document.model_validate_json(service.secret_store.unseal(SealedSecret(row.key_id, row.ciphertext)))
+    body = body or ReviewInput()
+    if (doc.variables or body.generation is not None) and body.generation != generation:
+        raise ConflictError("Workflow changed or inputs were not loaded; reload inputs before reviewing")
+    resolved, concrete_steps = resolve(doc, body.inputs)
     snapshots: dict[str, Any] = {}
     steps = []
     nonce = uuid.uuid4().hex
-    for index, step in enumerate(doc.steps):
+    for index, step in enumerate(concrete_steps):
         item: dict[str, Any] = {"step": step.model_dump()}
         if step.action == "cluster.check":
             check_cluster(api)
@@ -286,6 +270,7 @@ def preview(service, principal, cluster_id, workflow_id):
     summary = {
         "workflow_id": str(row.id),
         "generation": generation,
+        "input_names": list(resolved),
         "steps": [{"position": i + 1, **v["step"]} for i, v in enumerate(steps)],
     }
     return tasks.persist(
@@ -294,7 +279,7 @@ def preview(service, principal, cluster_id, workflow_id):
         cluster,
         "custom_workflow",
         row.name,
-        {"workflow_id": str(row.id), "generation": generation, "steps": steps},
+        {"workflow_id": str(row.id), "generation": generation, "inputs": resolved, "steps": steps},
         summary,
     )
 

@@ -137,7 +137,7 @@ Context reviewed **2026-11-24**. The monitoring/logging milestone is implemented
 | 5 — Lifecycle | Node add/remove, HA, load balancing, upgrades/deletion, cloud VM provisioning, managed EKS/AKS/GKE lifecycle and additional distribution paths implemented, with preview boundaries. |
 | 6 — Networking/storage | Services, Ingress, Gateway API, NetworkPolicies, DNS diagnostics, PV/PVC/StorageClasses/attachments/CSI inventory, NFS CSI lifecycle, quotas and limits implemented. Dedicated CSI integrations beyond NFS are absent. |
 | 7 — Enterprise | **In progress.** OIDC, browser sessions, database-controlled organization/project memberships, application permissions, tenant scoping and administration UI implemented. Validation and further features remain pending. |
-| 8 — Advanced operations | **In progress.** Monitoring/logging, approval-controlled stateless pod remediation and Helm release management implemented. Helm covers public/private HTTPS repositories and OCI registries, encrypted authentication, chart/version browsing, editable values reviews and install/upgrade/rollback/uninstall. GitOps HTTPS/SSH sources, manual sync, opt-in automatic reconciliation and guarded pruning are implemented; installed CRD discovery and reviewed instance CRUD are implemented; guarded lifecycle of platform-installed definitions is implemented; reviewed custom workflows, native/manual storage migration and Service-backed conversion configuration are implemented; a focused Command Center summary runner is implemented; selected reviewed command mutations are implemented; interactive administrator and namespace-scoped read-only operator sessions, opt-in approved public HTTPS/OCI access and encrypted output recording are implemented; GitOps Helm/Kustomize rendering, signed webhooks and scoped existing Argo CD/Flux controls are implemented; write-capable scoped profiles and broader workflow actions remain planned. External alert notifications and observability host-loss recovery are scheduled towards the end of Phase 8. |
+| 8 — Advanced operations | **In progress.** Monitoring/logging, approval-controlled stateless pod remediation and Helm release management implemented. Helm covers public/private HTTPS repositories and OCI registries, encrypted authentication, chart/version browsing, editable values reviews and install/upgrade/rollback/uninstall. GitOps HTTPS/SSH sources, manual sync, opt-in automatic reconciliation and guarded pruning are implemented; installed CRD discovery and reviewed instance CRUD are implemented; guarded lifecycle of platform-installed definitions is implemented; reviewed custom workflows with typed run inputs, native/manual storage migration and Service-backed conversion configuration are implemented; a focused Command Center summary runner is implemented; selected reviewed command mutations are implemented; interactive administrator and namespace-scoped read-only operator sessions, opt-in approved public HTTPS/OCI access and encrypted output recording are implemented; GitOps Helm/Kustomize rendering, signed webhooks and scoped existing Argo CD/Flux controls are implemented; write-capable scoped profiles and broader workflow actions remain planned. External alert notifications and observability host-loss recovery are scheduled towards the end of Phase 8. |
 
 Preview integrations perform real operations; they are not demonstrations. Documentation records live local Docker/kubeadm validation, including HA failover. Cloud providers, Proxmox, vSphere, newer distribution paths and NFS CSI still require relevant live validation. Simulator tests do not establish production readiness.
 
@@ -589,7 +589,8 @@ content, dry-run mutations, encrypt full plans and require typed confirmation.
 Each step is an operation checkpoint with cluster exclusivity, cancellation,
 retry and history. Worker guards re-resolve the requesting user's current database
 permissions before each action/wait. Template edits/deletion revoke further work.
-No shell/variable interpolation, arbitrary manifests, branching or schedules.
+No shell, arbitrary expressions/manifests, branching or schedules. Typed parameter
+variables were added in the later milestone below.
 Completed actions remain on later failure/cancellation; drift can require a fresh
 review. Wait start times survive retry. Full definitions require audited reveal.
 
@@ -926,8 +927,8 @@ committing and pushing the completed milestone.
 Implemented: native Helm/Kustomize rendering; signed GitHub/GitLab/generic hooks;
 registration, observation and reviewed refresh/sync/suspend/resume for existing Argo CD
 Applications and Flux Kustomizations/GitRepositories. Installation remains separate;
-Git write-back remains deferred. Do not start workflow variables/branching/schedules
-or other Phase 8 extensions until directed. Full setup, examples and limits:
+Git write-back remains deferred. Typed workflow variables were added subsequently;
+branching/schedules and other Phase 8 extensions still require direction. Full setup, examples and limits:
 `documentation/gitops-integrations.md`; backlog `documentation/phase-8-remaining.md`.
 
 Migration `0019` adds encrypted hook secrets, seven-day replay receipts and tenant/project
@@ -972,6 +973,60 @@ beat 5500; UI image `kplatform-frontend-checks:phase8-gitops-integrations`, back
 verification image `kplatform-backend-checks:phase8-gitops-integrations` (local only).
 Both Fedora nodes and all 17 active pods were Ready. Implementation was validated
 locally before the user authorized publishing this milestone.
+
+## Typed custom workflow inputs — current handoff (2026-11-30)
+
+The user requested the next feature after the GitOps milestone: typed variables only.
+Do not start branching, schedules, extra actions or secret inputs until directed.
+The user subsequently authorized committing and pushing this completed feature.
+
+`custom_workflows/inputs.py` now owns concrete Step validation, bounded template steps,
+variable schemas, document parsing and data substitution. `service.py` re-exports
+Step/Document/parse_document for existing callers, preserving shared Command Center
+mutation helpers. Existing literal workflows and empty-body review requests remain
+compatible; definitions still use encrypted JSON and migration head remains 0019.
+
+Up to 32 named string/integer/boolean inputs support defaults, required flags, enums,
+numeric/string bounds and labels/descriptions. References `${{ inputs.name }}` can
+fill namespace/name, scale replicas and wait timeouts. Actions/kinds stay literal;
+references in ignored parameters are refused. Whole references preserve types;
+embedded name/namespace references stringify primitives once. No expression/shell,
+recursive expansion, environment lookup, null/object/list values or secret inputs.
+Declared inputs must be used. Input strings max 253, enum max 32; source YAML stays
+128 KiB/20 steps. Existing Kubernetes name/namespace/action bounds apply after resolution.
+
+Writer-only audited POST `/{workflow_id}/inputs` returns generation and non-secret
+schema/defaults (not full YAML). Variable reviews must send the loaded generation
+and `inputs`; stale schemas are rejected. Resolved inputs and concrete steps are
+sealed into the existing review payload. Public summaries/history show input names
+and existing action parameters, not a raw input map. Run accepts only review ID and
+confirmation, rejecting overrides. Workers/retries never resolve inputs again;
+existing UID/content, generation, revocation, checkpoints and cancellation guards remain.
+
+The UI adds a variable example and dynamic run fields, default reset and validation.
+Schema/draft data remain in component state outside shared caches/storage. Changing
+an input clears review/confirmation; editing after submission cannot change queued
+work. Readers cannot load input schemas or see run controls. Full YAML reveal retains
+its separate audited permission gate. Inputs are explicitly non-secret: resolved
+resource names/replica counts appear in reviews/history. Future credential actions
+need a separate secret reference/input design.
+
+Validation: combined workflow/input/Command Center/schema suite 124 passed, plus
+34 final typed-input cases after restricting ignored parameters. Frontend 40 tests,
+type/lint, Ruff/format, full Mypy 186 files and strict changed modules passed.
+Both production images built; packaged source matched the checkout. Real OIDC/UI
+created a variable workflow, checked integer/boolean/default handling, invalidated
+an old review on edit, required typed confirmation and completed three worker steps
+against disposable Fedora Deployments. Changing the draft to two replicas after
+submission left the reviewed Deployment at one; the unselected target stayed zero.
+Viewer schema access/controls were denied. See `documentation/custom-workflows.md`.
+Local result artifacts: ignored `.tools/workflow-input-validation/`.
+
+Local API PID 7937 and worker 7938 run the new code; beat 5500 is unchanged. UI and
+backend verification images use tag `phase8-workflow-inputs` (local only). Test definitions
+and the dedicated UID-bound namespace are removed after live checks; final readiness
+and cleanup evidence are in the ignored result directory. No user workloads or host
+configuration were changed. Next listed feature is workflow branching; await direction.
 
 ## Local development and checks
 
