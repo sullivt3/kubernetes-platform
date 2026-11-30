@@ -1,6 +1,7 @@
 # Phase 8 remaining work
 
-Updated 2026-11-30 with GitOps integrations, typed custom workflow inputs, branching, scheduling and reviewed Deployment rollout undo.
+Updated 2026-11-30 with GitOps integrations, typed workflow inputs, branching,
+scheduling, reviewed Deployment rollout undo and image updates.
 This is the implementation backlog for
 the remaining Phase 8 capabilities discussed with the user. Items below are
 planned unless their status states otherwise. Implement one feature at a time; finish
@@ -31,7 +32,7 @@ The three interactive features and GitOps extensions through Flux are implemente
 and validated within the documented supported scope. Typed custom workflow inputs,
 branching and daily/weekly scheduling are also implemented. The next listed extension
 is additional remediation actions; choose a runbook with the user before starting it.
-Deployment rollout undo is the first additional workflow action; further actions
+Deployment rollout undo and single-container image updates are implemented; further actions
 still require individual selection.
 The user can steer the proposed sequence below.
 
@@ -49,7 +50,7 @@ The user can steer the proposed sequence below.
 | 10 | Custom workflow typed variables | Implemented; strict scalar schemas/defaults/bounds, safe parameter references, encrypted frozen plans and dynamic UI; live Fedora/OIDC run and access checks passed |
 | 11 | Custom workflow branching | Implemented; bounded typed predicates, reviewed correlated paths, durable decisions/skips and retry; both live Fedora paths and failed-wait recovery verified |
 | 12 | Custom workflow scheduling | Implemented; administrator-approved timezone/day/time rules, frozen inputs/target identities, fresh per-run reviews, pause/reapproval and skip-on-missed/busy policy; 31 final scheduling/schema checks and real Fedora beat/worker/OIDC validation passed |
-| 13 | Additional workflow actions | Deployment rollout undo implemented with pinned history, dry runs, confirmation and mandatory readiness; 37 rollback/schema checks and live Fedora timeout/retry verified; choose further actions individually |
+| 13 | Additional workflow actions | Deployment rollout undo and single-container image updates implemented with reviewed changes, confirmation and mandatory readiness/recovery; 345 combined backend checks and live Fedora drills passed; choose further actions individually |
 | 14 | Additional remediation actions | Planned; choose runbooks individually |
 | 15 | Generate/package/deploy CRD conversion services | Planned; conversion semantics required |
 | 16 | External alert notifications | Planned; towards end of Phase 8 |
@@ -157,8 +158,9 @@ Typed variables, branching and daily/weekly scheduling are implemented. See [typ
 and [conditional branches](custom-workflows.md#conditional-branches) for syntax,
 non-secret input limits, encrypted review binding, durable recovery and validation
 evidence. [Recurring schedules](custom-workflows.md#recurring-schedules) documents
-explicit recurring authority, DST, missed runs and recovery. Additional actions
-remain planned.
+explicit recurring authority, DST, missed runs and recovery. Reviewed Deployment
+image updates and rollout undo are implemented; further actions require individual
+selection.
 The acceptance criteria below are retained for future regressions/extensions.
 
 - **Variables:** typed schemas, defaults, required/range/enum validation and bounded

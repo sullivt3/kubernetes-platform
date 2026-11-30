@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, Strict
 
 from app.core.errors import ValidationFailedError
 from app.modules.custom_workflows.conditions import Condition, InputName, Primitive, StepId, validate_condition
+from app.modules.custom_workflows.images import valid_reference
 from app.modules.helm.catalog import values as validate_mapping
 from app.modules.kubernetes.custom_resources import DNS, NAME
 
@@ -21,6 +22,8 @@ FIELDS = {
     "replicas": "integer",
     "timeout_seconds": "integer",
     "revision": "integer",
+    "container": "string",
+    "image": "string",
 }
 ACTION_FIELDS = {
     "cluster.check": set(),
@@ -28,6 +31,7 @@ ACTION_FIELDS = {
     "resource.restart": {"namespace", "name"},
     "resource.wait": {"namespace", "name", "timeout_seconds"},
     "resource.rollout_undo": {"namespace", "name", "revision", "timeout_seconds"},
+    "resource.set_image": {"namespace", "name", "container", "image", "timeout_seconds"},
 }
 
 
@@ -104,10 +108,21 @@ class Variable(BaseModel):
 
 class Step(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["cluster.check", "resource.scale", "resource.restart", "resource.wait", "resource.rollout_undo"]
+    action: Literal[
+        "cluster.check",
+        "resource.scale",
+        "resource.restart",
+        "resource.wait",
+        "resource.rollout_undo",
+        "resource.set_image",
+    ]
     kind: Literal["Deployment", "StatefulSet", "DaemonSet", "Pod", "Job"] = "Deployment"
     namespace: str = Field(default="default", pattern=DNS, max_length=63)
     name: str = Field(default="", pattern=r"^$|" + NAME, max_length=253)
+    container: str | None = Field(
+        default=None, pattern=r"^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?$", max_length=63, strict=True
+    )
+    image: StrictStr | None = Field(default=None, max_length=253)
     revision: int | None = Field(default=None, ge=1, le=1000000000, strict=True)
     replicas: int | None = Field(default=None, ge=0, le=1000, strict=True)
     timeout_seconds: int = Field(default=120, ge=1, le=600, strict=True)
@@ -129,6 +144,19 @@ class Step(BaseModel):
                 )
         elif self.revision is not None:
             raise ValueError("Revision is used only by rollout undo")
+        if self.action == "resource.set_image":
+            if (
+                self.kind != "Deployment"
+                or not self.container
+                or not valid_reference(self.image)
+                or self.replicas is not None
+            ):
+                raise ValueError(
+                    "Image updates need a Deployment, regular container and tagged/digested image; "
+                    "replica overrides are refused"
+                )
+        elif self.container is not None or self.image is not None:
+            raise ValueError("Container and image are used only by image updates")
         return self
 
 
@@ -136,10 +164,19 @@ class TemplateStep(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: StepId | None = None
     when: Condition | None = None
-    action: Literal["cluster.check", "resource.scale", "resource.restart", "resource.wait", "resource.rollout_undo"]
+    action: Literal[
+        "cluster.check",
+        "resource.scale",
+        "resource.restart",
+        "resource.wait",
+        "resource.rollout_undo",
+        "resource.set_image",
+    ]
     kind: Literal["Deployment", "StatefulSet", "DaemonSet", "Pod", "Job"] = "Deployment"
     namespace: StrictStr = "default"
     name: StrictStr = ""
+    container: StrictStr | None = None
+    image: StrictStr | None = None
     revision: StrictInt | StrictStr | None = None
     replicas: StrictInt | StrictStr | None = None
     timeout_seconds: StrictInt | StrictStr = 120
@@ -198,7 +235,12 @@ class Document(BaseModel):
                     n: v.default if v.has_default else {"string": "placeholder", "integer": 1, "boolean": True}[v.type]
                     for n, v in self.variables.items()
                 }
-                probe[field] = substitute(value, placeholders)
+                if field == "image" and whole and not self.variables[whole[1]].has_default:
+                    # The required image is checked at review; a valid stand-in
+                    # validates the rest of this action's template now.
+                    probe[field] = "example.invalid/app:placeholder"
+                else:
+                    probe[field] = substitute(value, placeholders)
             Step.model_validate(probe)
         if used != set(self.variables):
             raise ValueError("Every declared input must be referenced by a step")

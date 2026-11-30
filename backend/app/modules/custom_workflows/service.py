@@ -22,7 +22,7 @@ from app.core.errors import (
 )
 from app.core.secrets import SealedSecret
 from app.modules.auditing import service as audit
-from app.modules.custom_workflows import branching, rollout
+from app.modules.custom_workflows import branching, images, rollout
 from app.modules.custom_workflows.inputs import Document, ReviewInput, Step, parse_document, resolve
 from app.modules.custom_workflows.models import CustomWorkflow
 from app.modules.gitops.pruning import ready
@@ -187,15 +187,17 @@ def mutation_fingerprint(obj):
 
 def prepare_mutation(api, step, live, marker):
     """Review one bounded change, preserving all unrelated fields and metadata."""
-    if step.action not in {"resource.scale", "resource.restart", "resource.rollout_undo"} or live["metadata"].get(
-        "deletionTimestamp"
-    ):
+    if step.action not in {"resource.scale", "resource.restart", "resource.rollout_undo", "resource.set_image"} or live[
+        "metadata"
+    ].get("deletionTimestamp"):
         raise InvalidStateError("Invalid or deleting mutation target")
     desired = copy.deepcopy(live)
     desired.pop("status", None)
     desired["metadata"].pop("managedFields", None)
     if step.action == "resource.scale":
         desired.setdefault("spec", {})["replicas"] = step.replicas
+    elif step.action == "resource.set_image":
+        image_change = images.change(live, desired, step)
     elif step.action == "resource.rollout_undo":
         source = rollout.select_source(api, step, live)
         desired["spec"]["template"] = rollout.template(source)
@@ -209,6 +211,7 @@ def prepare_mutation(api, step, live, marker):
     if rollout.fingerprint(planned) != rollout.fingerprint(desired):
         raise InvalidStateError("Admission changes fields beyond the bounded action")
     return {
+        **({"image_change": image_change} if step.action == "resource.set_image" else {}),
         **({"undo_source": rollout.source_binding(source, live)} if step.action == "resource.rollout_undo" else {}),
         "path": path,
         "uid": live["metadata"]["uid"],
@@ -280,12 +283,12 @@ def build_review(service, principal, cluster_id, workflow_id, body: ReviewInput 
                 if live["metadata"].get("deletionTimestamp"):
                     raise InvalidStateError("A workflow target is being deleted")
                 item.update(path=path, uid=live["metadata"]["uid"], before=fingerprint(live))
-                if step.action in {"resource.scale", "resource.restart", "resource.rollout_undo"}:
+                if step.action in {"resource.scale", "resource.restart", "resource.rollout_undo", "resource.set_image"}:
                     prepared, planned = prepare_mutation(api, step, live, nonce + ":" + str(index))
                     item.update(prepared)
                     snapshots[path] = planned
             steps.append(item)
-        step_summary = [{"position": i + 1, **v["step"]} for i, v in enumerate(steps)]
+        step_summary = [{"position": i + 1, **v["step"], **images.public_changes([v])} for i, v in enumerate(steps)]
         possible_paths = 1
     service.session.refresh(row)
     if row.generation != generation:
@@ -370,7 +373,7 @@ def perform_step(ctx, api, payload, spec, item, step):
                 guard(ctx, payload)
 
             live = apply_mutation(api, item, reauthorize)
-            if step.action == "resource.rollout_undo":
+            if step.action in {"resource.rollout_undo", "resource.set_image"}:
                 result = rollout.wait_ready(ctx, api, payload, spec, item, step, live)
             else:
                 result = {"uid": live["metadata"]["uid"], "accepted": True}

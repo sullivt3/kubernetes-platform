@@ -155,27 +155,32 @@ def wait_ready(ctx, api, payload, spec, item, step, live):
     from app.modules.custom_workflows import service as wf
     from app.modules.kubernetes import reviewed_operations as tasks
 
-    key = "undo-wait-" + ctx.step_key
+    updating = step.action == "resource.set_image"
+    label = "Image update" if updating else "Rollback"
+    key = ("image-wait-" if updating else "undo-wait-") + ctx.step_key
     started = spec.get("progress", {}).get(key) or datetime.now(UTC).isoformat()
     tasks.progress(ctx, **{key: started})
     while True:
         ctx.check_cancelled()
         wf.guard(ctx, payload)
         if live["metadata"]["uid"] != item["uid"] or live["metadata"].get("deletionTimestamp"):
-            raise InvalidStateError("Rollback target was replaced or removed")
+            raise InvalidStateError(label + " target was replaced or removed")
         if fingerprint(live) != item["after"]:
-            raise ConflictError("Deployment changed while verifying the reviewed rollback")
+            raise ConflictError("Deployment changed while verifying the reviewed rollout")
         observed = live.get("status", {}).get("observedGeneration", 0)
         generation = live["metadata"].get("generation", 1)
         # Failure conditions from the previous rollout are stale until the
         # controller has observed this accepted template generation.
         state = deployment_rollout(live)["state"] if observed >= generation else "progressing"
         if state == "complete":
-            return {"accepted": True, "ready": True, "rolled_back_to": step.revision, "uid": item["uid"]}
+            details = (
+                {"container": step.container, "image": step.image} if updating else {"rolled_back_to": step.revision}
+            )
+            return {"accepted": True, "ready": True, **details, "uid": item["uid"]}
         if state in {"failed", "paused"}:
-            raise InvalidStateError("Rollback rollout failed or was paused; accepted changes remain")
+            raise InvalidStateError(label + " rollout failed or was paused; accepted changes remain")
         if (datetime.now(UTC) - datetime.fromisoformat(started)).total_seconds() >= step.timeout_seconds:
-            raise InvalidStateError("Rollback readiness timed out; accepted changes remain")
+            raise InvalidStateError(label + " readiness timed out; accepted changes remain")
         time.sleep(1)
         api, payload, _ = tasks.access(ctx, "custom_workflow")
         live = request(api, "GET", item["path"])

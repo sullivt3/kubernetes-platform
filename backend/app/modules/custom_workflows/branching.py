@@ -77,7 +77,12 @@ def plan(api, doc, concrete, inputs):
                         if live["metadata"].get("deletionTimestamp"):
                             raise InvalidStateError("A possible branch target is being deleted")
                         variant.update(path=path, uid=live["metadata"]["uid"], before=wf.fingerprint(live))
-                        if step.action in {"resource.scale", "resource.restart", "resource.rollout_undo"}:
+                        if step.action in {
+                            "resource.scale",
+                            "resource.restart",
+                            "resource.rollout_undo",
+                            "resource.set_image",
+                        }:
                             dry_runs += 1
                             if dry_runs > MAX_DRY_RUNS:
                                 raise ValidationFailedError(
@@ -114,6 +119,7 @@ def plan(api, doc, concrete, inputs):
                 "position": index + 1,
                 "step_id": identifier,
                 **step.model_dump(),
+                **wf.images.public_changes(variants),
                 "when": steps[-1]["when"],
                 "branch_preview": "runtime" if len(choices) > 1 else "will_run" if True in choices else "will_skip",
             }

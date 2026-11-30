@@ -28,7 +28,8 @@ steps:
 
 `cluster.check` requires a ready API and Ready nodes. Reviewed `resource.rollout_undo`
 restores an explicit previous Deployment revision and verifies its rollout (see below).
-Scaling supports Deployments
+Reviewed `resource.set_image` updates one regular Deployment container and verifies
+readiness. Scaling supports Deployments
 and StatefulSets, with 0–1,000 replicas. Restart supports Deployments. Readiness
 waits support Deployments, StatefulSets, DaemonSets, Pods and Jobs, using observed
 generation/replica readiness, Pod readiness/completion or Job completion as
@@ -129,7 +130,8 @@ constraints and their step parameters. `0`, `false` and an allowed empty string
 remain real defaults, not missing values. Omitted optional inputs use their saved
 defaults. Empty strings are supplied string values and must pass length/naming checks.
 
-Only `namespace`, `name`, `replicas`, `revision` and `timeout_seconds` accept references.
+Only `namespace`, `name`, `replicas`, `revision`, `container`, `image` and
+`timeout_seconds` accept references.
 Actions and resource kinds remain fixed. References can fill only parameters that
 the chosen action actually uses; a restart cannot declare a replica-count input. Whole-value references preserve their
 primitive type: a replica count must reference an integer, not a numeric string or
@@ -269,7 +271,7 @@ Successful actions expose only these results:
 | `cluster.check` | `ready_nodes`: positive integer; the API and every observed node must be Ready |
 | `resource.scale`, `resource.restart` | `accepted`: boolean `true`; this does not imply workload readiness |
 | `resource.wait` | `ready`: boolean `true` |
-| `resource.rollout_undo` | `accepted` and `ready`: boolean `true`, only after rollout verification |
+| `resource.rollout_undo`, `resource.set_image` | `accepted` and `ready`: boolean `true`, only after rollout verification |
 
 A skipped producer exposes only `status`. Comparing one of its missing result
 fields evaluates false, including `ne`; use `status == skipped` for an else path.
@@ -580,3 +582,129 @@ services were healthy afterward. No user workloads or host settings were changed
 Ignored evidence is in `.tools/rollout-undo-validation/`. This is local integration
 evidence, not provider/HA certification. The user authorized committing and pushing
 this feature after validation; later roadmap items have not started.
+
+## Reviewed Deployment image updates
+
+Select **Use image update example** when creating a custom workflow. Set the target
+through the searchable namespace and Deployment lists, click **Load Deployment
+containers**, and choose one regular container. Enter **New container image** in
+Run inputs. Review the before/after image reference and readiness timeout, then type
+the workflow name to execute. Editing any run input invalidates the review. Form
+changes after submission cannot change an approved run.
+
+```yaml
+steps:
+  - id: update
+    action: resource.set_image
+    kind: Deployment
+    namespace: default
+    name: my-app
+    container: api
+    image: registry.example.com/team/api:v2
+    timeout_seconds: 120
+```
+
+The action supports Deployments and exactly one named regular container in
+`.spec.template.spec.containers`. It refuses missing/ambiguous names, wildcard
+selection, init/ephemeral containers, other workload kinds, replica/revision overrides
+and paused Deployments. `container` is a lowercase Kubernetes label name (max 63).
+`image` is a bounded ASCII reference (max 253) with an explicit tag and/or lowercase
+SHA-256 digest. Examples:
+
+```text
+busybox:1.37.0
+registry.example.com:5000/team/api:release-2
+registry.example.com/team/api@sha256:<64 lowercase hex characters>
+registry.example.com/team/api:v2@sha256:<64 lowercase hex characters>
+```
+
+Registry hostnames, IPv4 and bracketed IPv6 addresses with optional ports 1–65535
+are supported. Repository components are lowercase; tags may contain letters,
+digits, underscores, periods and hyphens, up to 128 characters. Registry hostnames
+may use uppercase DNS letters. IPv6 zone identifiers, URLs, embedded credentials,
+whitespace, shell/expressions, implicit untagged `latest`, other digest algorithms
+and malformed digests are refused. `container`, `image` and the 1–600 second timeout
+support typed input references, with resolved values checked before review.
+
+Review copies the current Deployment and changes only the selected container's
+`image`, plus the existing operation tracking marker. Server-side dry runs bind
+admission behavior, Deployment UID and content. Before execution, current identity,
+permissions, definition generation and target content are rechecked; resourceVersion
+protects the write. Sidecars, init containers, arguments, environment, replicas,
+selectors, strategy, service account, pull policy and pull-secret references remain
+as reviewed. The review displays safe before/after references for every reachable
+branch variant; full templates and literal environment values stay encrypted.
+
+The existing rollout verifier then waits for the controller to observe the new
+generation, desired replicas to be updated/available and old replicas to terminate.
+Old-generation failure conditions do not immediately fail the new rollout. Observed
+rollout failure, content drift, deletion/replacement, timeout, permission loss and
+cancellation stop the action, retaining accepted changes. The original wait timer
+and accepted marker/content are reused on retry; retry never re-resolves image
+inputs or repeats an accepted write. Branches can inspect `accepted`, `ready` and
+completed/skipped status. There is no automatic rollback or failure-catching branch.
+
+A matching image reference is safe to rerun: it verifies readiness without changing
+the pod template or forcing a new rollout. The normal review/dry run and tracking
+marker still apply. This also makes repeated scheduled runs safe. Ongoing schedule
+authority freezes the generation, target identity, container and image inputs;
+future runs still recheck current administrator authority and create fresh plans.
+Schedules never follow a newly edited default image.
+
+The management app does not fetch a registry, prove an image exists or add registry
+credentials. Kubernetes pulls images using the Deployment's existing configuration.
+A successful dry run is distinct from a successful pull/rollout; inspect workload
+pods/events for pull or startup failures. A zero-replica Deployment has no image-pull
+proof. Tags can change in the registry and a matching tag does not force a repull;
+use a digest when the exact image content must be stable. See the official
+[Kubernetes image reference and pull-policy guidance](https://kubernetes.io/docs/concepts/containers/images/).
+Changing an image retains the existing pull policy; it does not reset Kubernetes
+defaulting based on the new tag.
+
+Writers use audited, no-store
+`POST /clusters/{cluster_id}/custom-workflows/deployment-containers` with
+`{namespace, name}` to inspect regular container names and bounded current image
+references. References outside this supported format are withheld. It returns no
+environment, arguments, raw template, init-container inventory or credential values.
+Viewers cannot use the lookup or run controls; existing scoped history remains.
+Image identifiers and container names are non-secret and appear in reviews/history.
+
+No database migration is needed; head remains `0020`. Restart API/worker and update
+the frontend. Later workflow actions, automatic rollback/remediation and other
+roadmap capabilities still require separate selection.
+
+## Image-update validation — 2026-11-30
+
+The combined image/workflow/rollback/branching/input/scheduling/Command Center
+mutation/orchestration/schema suite passed **345 checks**. Coverage includes explicit
+reference formats and strict types, invalid/credential-bearing/expression inputs,
+required image substitution, single-container mutation scope, safe before/after
+reviews, sidecar/init/pull-setting preservation, missing/ambiguous/paused targets,
+UID/content drift, admission refusal, accepted-write timeout/retry, cancellation,
+conditional paths/joins, matching-image readiness, repeated schedules and current
+role revocation. An initial focused run also passed 57 checks before the final
+idempotence/cancellation cases were added.
+
+All 43 frontend tests, frontend type/lint, backend Ruff/format, full Mypy (191 files)
+and image/rollout-module checks with untyped bodies checked (2 files) passed.
+Production backend/frontend images built and packaged source hashes matched.
+
+Real Keycloak/browser/Fedora validation created a healthy two-container Deployment,
+selected namespace/Deployment/container through searchable lists and rejected an
+implicit untagged input. The review showed its before/after image references and
+was invalidated by a form edit; typed confirmation was required. Updating `api`
+from its existing tag to the already cached SHA-256 reference preserved `sidecar`
+and every other Deployment spec field. A deliberate one-second wait failed after
+acceptance; retry succeeded when the new pod was Ready with the accepted marker,
+content and rollout revision unchanged. A post-submission draft edit did not change
+the approved image. A second matching-image run passed readiness without creating
+a new rollout revision. Viewer lookup returned 403 with writer controls hidden;
+operator safe lookup/controls were available.
+
+The definition and UID-owned namespace were removed normally. Both Fedora nodes
+and all 17 original active pods remained Ready. Local API/worker/beat/UI and data
+services remained healthy. No user workloads or host settings were changed.
+Evidence remains in ignored `.tools/image-update-validation/`. This is supported
+local integration coverage, not broader provider/HA certification. The user authorized
+committing and pushing this milestone after validation; later roadmap items have
+not started.

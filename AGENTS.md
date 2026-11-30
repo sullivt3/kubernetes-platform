@@ -137,7 +137,7 @@ Context reviewed **2026-11-24**. The monitoring/logging milestone is implemented
 | 5 — Lifecycle | Node add/remove, HA, load balancing, upgrades/deletion, cloud VM provisioning, managed EKS/AKS/GKE lifecycle and additional distribution paths implemented, with preview boundaries. |
 | 6 — Networking/storage | Services, Ingress, Gateway API, NetworkPolicies, DNS diagnostics, PV/PVC/StorageClasses/attachments/CSI inventory, NFS CSI lifecycle, quotas and limits implemented. Dedicated CSI integrations beyond NFS are absent. |
 | 7 — Enterprise | **In progress.** OIDC, browser sessions, database-controlled organization/project memberships, application permissions, tenant scoping and administration UI implemented. Validation and further features remain pending. |
-| 8 — Advanced operations | **In progress.** Monitoring/logging, approval-controlled stateless pod remediation and Helm release management implemented. Helm covers public/private HTTPS repositories and OCI registries, encrypted authentication, chart/version browsing, editable values reviews and install/upgrade/rollback/uninstall. GitOps HTTPS/SSH sources, manual sync, opt-in automatic reconciliation and guarded pruning are implemented; installed CRD discovery and reviewed instance CRUD are implemented; guarded lifecycle of platform-installed definitions is implemented; reviewed custom workflows with typed run inputs, durable conditional branches and approved daily/weekly schedules, native/manual storage migration and Service-backed conversion configuration are implemented; a focused Command Center summary runner is implemented; selected reviewed command mutations are implemented; interactive administrator and namespace-scoped read-only operator sessions, opt-in approved public HTTPS/OCI access and encrypted output recording are implemented; GitOps Helm/Kustomize rendering, signed webhooks and scoped existing Argo CD/Flux controls are implemented; write-capable scoped profiles and broader workflow actions remain planned. External alert notifications and observability host-loss recovery are scheduled towards the end of Phase 8. |
+| 8 — Advanced operations | **In progress.** Monitoring/logging, approval-controlled stateless pod remediation and Helm release management implemented. Helm covers public/private HTTPS repositories and OCI registries, encrypted authentication, chart/version browsing, editable values reviews and install/upgrade/rollback/uninstall. GitOps HTTPS/SSH sources, manual sync, opt-in automatic reconciliation and guarded pruning are implemented; installed CRD discovery and reviewed instance CRUD are implemented; guarded lifecycle of platform-installed definitions is implemented; reviewed custom workflows with typed run inputs, durable conditional branches, approved daily/weekly schedules, Deployment image updates and rollout undo, native/manual storage migration and Service-backed conversion configuration are implemented; a focused Command Center summary runner is implemented; selected reviewed command mutations are implemented; interactive administrator and namespace-scoped read-only operator sessions, opt-in approved public HTTPS/OCI access and encrypted output recording are implemented; GitOps Helm/Kustomize rendering, signed webhooks and scoped existing Argo CD/Flux controls are implemented; write-capable scoped profiles and broader workflow actions remain planned. External alert notifications and observability host-loss recovery are scheduled towards the end of Phase 8. |
 
 Preview integrations perform real operations; they are not demonstrations. Documentation records live local Docker/kubeadm validation, including HA failover. Cloud providers, Proxmox, vSphere, newer distribution paths and NFS CSI still require relevant live validation. Simulator tests do not establish production readiness.
 
@@ -1196,6 +1196,69 @@ use `phase8-workflow-undo` (local only). Earlier PIDs/tags are historical. Local
 site/API readiness and PostgreSQL/Redis/Keycloak health passed. The temporary
 rollback UI container created for this milestone was removed after validation.
 Evidence and source hashes: ignored `.tools/rollout-undo-validation/`.
+
+## Reviewed Deployment image updates — current handoff (2026-11-30)
+
+The user authorized the suggested next workflow action: single-container Deployment
+image updates. Later actions, automatic rollback and additional remediation remain
+separate. The user authorized committing and pushing this milestone after validation.
+
+`custom_workflows/images.py` validates bounded explicit tagged/SHA-256 image references,
+regular-container selection and safe before/after summaries. `resource.set_image`
+requires Deployment, exact container name, image string and 1–600 second timeout.
+URLs, credentials, wildcard/init selection, implicit tags, malformed references,
+other kinds and replica/revision overrides are refused. Image strings max 253 and
+container names max 63; typed input references are resolved and validated at review.
+Repository paths are lowercase; explicit tags, tag+digest, IPv4/IPv6 registries and
+ports 1–65535 are supported. Only lowercase SHA-256 digests are in this first slice.
+
+The existing v3 mutation dry-run/CAS/identity guards change only the selected image
+and tracking marker, retaining replicas, sidecars, init containers, args/env, strategy,
+service account, pull policy and pull secrets. `rollout.wait_ready` is shared with
+undo, preserving old undo timer keys/results and adding image-specific timer keys
+and safe result metadata. Both actions verify new-generation observation, updated/
+available replicas and old replica termination; stale failures wait for observation.
+Accepted marker/content make retry resume verification without repeating the write.
+Cancellation/failure retain accepted changes. Matching image references verify
+readiness without a new pod template/rollout; repeated scheduled runs remain safe.
+
+Schedules freeze generation, Deployment UID, container/image inputs and recheck
+current administrator authority with fresh plans. Tags remain mutable registry
+references; choose digests for immutable content. Management never fetches a registry
+or installs credentials, and successful dry run is not a pull/readiness guarantee.
+Zero desired replicas provide no pull proof. No auto rollback or extra command syntax.
+
+The editor has an image-update example, searchable namespace/Deployment/container
+choices and before/after reviews across reachable branch paths. Audited no-store
+writer-only POST `/clusters/{id}/custom-workflows/deployment-containers` returns
+regular names and bounded current image identifiers, with other template content
+withheld. Viewer controls/lookup stay denied; scoped history remains readable.
+Image references are non-secret metadata. Full desired objects/input maps stay encrypted.
+
+No database migration; head stays 0020. Restart API/worker and update the frontend.
+See `documentation/custom-workflows.md#reviewed-deployment-image-updates` and ignored
+`.tools/image-update-validation/` for the feature's scope/evidence. Later workflow
+and remediation actions still need selection; do not start the end-of-phase items.
+
+Image-update validation: 345 combined backend checks passed, covering the new
+image action and shared undo, branches, inputs, schedules, Command Center mutations,
+orchestration and schema. All 43 frontend tests, type/lint, Ruff/format, full Mypy
+191 files and image/rollout checks with untyped bodies checked (2 files) passed.
+Both production images built; packaged source matched. Real OIDC/UI/Fedora verified
+searchable target/container choices, invalid-image refusal, before/after review,
+review invalidation, typed confirmation and frozen image despite later form edits.
+A tag-to-cached-digest change affected only api; sidecar and all other spec fields
+stayed unchanged. A deliberate one-second wait failed after acceptance, then retry
+succeeded without a new write/content/marker/revision. A matching-image run verified
+readiness without a new rollout revision. Viewer lookup/controls denied; operator
+lookup/controls worked. Definition and UID-owned namespace removed normally; both
+nodes and all 17 original active pods Ready. No user workload or host changes.
+
+Current native PIDs: API 6543, worker 6544, beat 6545. UI/backend verification image
+tags: `phase8-workflow-images` (local only). Earlier PIDs/tags are historical.
+Final site/API readiness, data services and source hashes passed. The temporary
+rollback UI container created for this milestone was removed after validation.
+Evidence: ignored `.tools/image-update-validation/`. The user subsequently authorized publication.
 
 ## Local development and checks
 

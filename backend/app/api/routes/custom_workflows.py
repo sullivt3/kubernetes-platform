@@ -10,7 +10,7 @@ from app.api.auth import get_principal
 from app.api.deps import get_kubernetes_service
 from app.api.routes.operations import OperationDetail
 from app.core.principal import Principal
-from app.modules.custom_workflows import branching, rollout, scheduling
+from app.modules.custom_workflows import branching, images, rollout, scheduling
 from app.modules.custom_workflows import service as workflows
 from app.modules.custom_workflows.models import CustomWorkflow
 from app.modules.kubernetes import reviewed_operations as tasks
@@ -250,6 +250,38 @@ def deployment_history(
         service.session,
         principal=principal,
         action="custom_workflow.rollout_history",
+        resource_type="cluster",
+        resource_id=cluster.id,
+        details={"namespace": body.namespace, "name": body.name},
+    )
+    service.session.commit()
+    return result
+
+
+@router.post("/deployment-containers")
+def deployment_containers(
+    cluster_id: uuid.UUID,
+    body: DeploymentHistoryInput,
+    response: Response,
+    principal: Principal = Depends(get_principal),
+    service: KubernetesService = Depends(get_kubernetes_service),
+):
+    from app.modules.auditing import service as audit
+    from app.modules.kubernetes.custom_resources import request
+    from app.modules.organizations.policy import require
+
+    require(principal, "clusters.write")
+    response.headers["Cache-Control"] = "no-store"
+    cluster, api = service.api(principal, cluster_id)
+    try:
+        deployment = request(api, "GET", f"/apis/apps/v1/namespaces/{body.namespace}/deployments/{body.name}")
+        result = images.public_containers(deployment)
+    finally:
+        api.close()
+    audit.record(
+        service.session,
+        principal=principal,
+        action="custom_workflow.image_containers",
         resource_type="cluster",
         resource_id=cluster.id,
         details={"namespace": body.namespace, "name": body.name},

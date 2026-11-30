@@ -20,6 +20,7 @@ RESULT_FIELDS = {
     "resource.restart": {"accepted": "boolean"},
     "resource.wait": {"ready": "boolean"},
     "resource.rollout_undo": {"accepted": "boolean", "ready": "boolean"},
+    "resource.set_image": {"accepted": "boolean", "ready": "boolean"},
 }
 COMPARISONS = {
     "eq": operator.eq,
