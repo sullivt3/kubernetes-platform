@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import ForeignKey, LargeBinary, String
+from sqlalchemy import ForeignKey, LargeBinary, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, JsonDict, OrganizationScoped, Timestamps, UUIDPrimaryKey
@@ -37,3 +37,34 @@ class GitOpsReview(UUIDPrimaryKey, OrganizationScoped, Timestamps, Base):
     expires_at: Mapped[datetime]
     approved_at: Mapped[datetime | None]
     operation_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("operations.id", ondelete="SET NULL"))
+
+
+class GitOpsWebhook(UUIDPrimaryKey, OrganizationScoped, Timestamps, Base):
+    __tablename__ = "gitops_webhooks"
+    application_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("gitops_applications.id", ondelete="CASCADE"), unique=True
+    )
+    provider: Mapped[str] = mapped_column(String(16))
+    enabled: Mapped[bool] = mapped_column(default=True)
+    key_id: Mapped[str] = mapped_column(String(64))
+    ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+class GitOpsWebhookReceipt(Base):
+    __tablename__ = "gitops_webhook_receipts"
+    __table_args__ = (UniqueConstraint("hook_id", "payload_hash"),)
+    hook_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("gitops_webhooks.id", ondelete="CASCADE"), primary_key=True)
+    delivery_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    payload_hash: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(index=True)
+
+
+class GitOpsController(UUIDPrimaryKey, OrganizationScoped, Timestamps, Base):
+    __tablename__ = "gitops_controllers"
+    __table_args__ = (UniqueConstraint("cluster_id", "target_namespace"),)
+    cluster_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("clusters.id", ondelete="CASCADE"), index=True)
+    engine: Mapped[str] = mapped_column(String(16))
+    namespace: Mapped[str] = mapped_column(String(63))
+    name: Mapped[str] = mapped_column(String(253))
+    uid: Mapped[str] = mapped_column(String(128))
+    target_namespace: Mapped[str] = mapped_column(String(63))

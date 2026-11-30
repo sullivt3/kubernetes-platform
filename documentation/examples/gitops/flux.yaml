@@ -1,0 +1,58 @@
+# Apply with your existing Flux installation; replace repository/path.
+# Create apps-gitops first. The example delegates only ConfigMap delivery.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: platform-delivery
+  namespace: apps-gitops
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: platform-delivery
+  namespace: apps-gitops
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, list, watch, create, patch, update, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: platform-delivery
+  namespace: apps-gitops
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: platform-delivery
+subjects:
+  - kind: ServiceAccount
+    name: platform-delivery
+    namespace: apps-gitops
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: platform-example
+  namespace: apps-gitops
+spec:
+  interval: 1m
+  url: https://github.com/YOUR-ORG/YOUR-REPO.git
+  ref:
+    branch: main
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: platform-example
+  namespace: apps-gitops
+spec:
+  interval: 1m
+  path: ./manifests
+  sourceRef:
+    kind: GitRepository
+    name: platform-example
+  serviceAccountName: platform-delivery
+  targetNamespace: apps-gitops
+  prune: false
+  suspend: true

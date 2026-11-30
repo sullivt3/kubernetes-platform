@@ -1,0 +1,38 @@
+# Apply with your existing Argo CD installation; replace repository and path.
+# Create apps-gitops first. Keep the workload namespace separate from argocd.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform-example
+  namespace: argocd
+spec:
+  sourceRepos:
+    - https://github.com/YOUR-ORG/YOUR-REPO.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: apps-gitops
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ConfigMap
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: platform-example
+  namespace: argocd
+spec:
+  project: platform-example
+  source:
+    repoURL: https://github.com/YOUR-ORG/YOUR-REPO.git
+    targetRevision: main
+    path: manifests
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: apps-gitops
+  syncPolicy:
+    automated:
+      enabled: false
+      prune: false
+    syncOptions:
+      - FailOnSharedResource=true

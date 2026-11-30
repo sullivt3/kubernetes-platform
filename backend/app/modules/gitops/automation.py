@@ -6,14 +6,14 @@ import uuid
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.core.errors import ConfirmationRequiredError, ConflictError, InvalidStateError, PlatformError
 from app.core.principal import Principal
 from app.modules.auditing import service as audit
 from app.modules.cluster_lifecycle.models import Cluster, ClusterLifecycleState
 from app.modules.gitops import service as gs
-from app.modules.gitops.models import GitOpsApplication, GitOpsReview
+from app.modules.gitops.models import GitOpsApplication, GitOpsReview, GitOpsWebhookReceipt
 from app.modules.gitops.policy import Policy, PolicyInput, validate
 from app.modules.gitops.source import Configuration
 from app.modules.kubernetes.service import api_for
@@ -199,6 +199,8 @@ def tick(session_factory, *, dispatcher=None, publisher=None, now=None):
 
     now = now or datetime.now(UTC)
     with session_factory() as session:
+        session.execute(delete(GitOpsWebhookReceipt).where(GitOpsWebhookReceipt.created_at < now - timedelta(days=7)))
+        session.commit()
         targets = list(
             session.execute(
                 select(GitOpsApplication.id, GitOpsApplication.organization_id, GitOpsApplication.project_id)

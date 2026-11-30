@@ -1,13 +1,13 @@
 # GitOps applications
 
 Open **Workloads → GitOps** with a selected cluster. GitOps provides commit-pinned delivery
-of plain Kubernetes YAML/JSON, reviewed manual syncs, opt-in automatic reconciliation,
+of plain Kubernetes YAML/JSON or rendered Helm/Kustomize sources, reviewed manual syncs, opt-in automatic reconciliation,
 guarded pruning and review/sync history. It uses the platform's
 operation engine; no additional controller is installed on the managed cluster.
 
 ## Setup
 
-Apply migrations through `0013` and restart API/worker/scheduler. API and worker hosts need
+Apply migrations through `0019` and restart API/worker/scheduler. API and worker hosts need
 Git **2.46 or newer** on PATH; the backend image installs Git. The local testing
 checkout installs it into ignored `.tools/git`, selected by `scripts/dev-env.sh`.
 A portable installation can use an isolated conda-forge environment:
@@ -25,9 +25,10 @@ explicit namespaces must match the destination. Cluster-scoped resources, List
 wrappers, generated names, owner references and server metadata/status are rejected.
 Namespace creation remains a separate Kubernetes operation.
 
-The first milestone does not render Helm/Kustomize or execute repository code,
-hooks, filters, plugins or submodules. Bundle rendered manifests in Git. Git
-write-back, webhooks and Argo CD/Flux controller integration remain future work.
+Choose plain YAML, Helm chart or Kustomize overlay rendering in the application form.
+Signed push webhooks and reviewed controls for existing Argo CD/Flux installations
+are also implemented. See [rendering and controller integrations](gitops-integrations.md)
+for setup, pinned tools, supported scope and ownership. Git write-back remains deferred.
 
 ## Authentication and network policy
 
@@ -247,7 +248,7 @@ This proves the local SSH Git protocol path with a real private fixture server;
 it does not certify every Git hosting provider, SSH algorithm/certificate option,
 Windows runtime or HA deployment. Provider-specific read-only deploy-key setup is
 still an administrator responsibility. Helm/Kustomize rendering, webhooks and
-Argo CD/Flux are separate next milestones.
+Argo CD/Flux were implemented subsequently; see [integration setup](gitops-integrations.md).
 
 Git transport configuration references:
 [Git configuration](https://git-scm.com/docs/git-config) documents runtime

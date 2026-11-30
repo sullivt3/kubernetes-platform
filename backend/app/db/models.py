@@ -6,7 +6,13 @@ from app.modules.cluster_lifecycle.models import Cluster, ClusterMachine
 from app.modules.command_center.session_models import CommandNamespaceGrant, CommandSession, CommandTranscriptChunk
 from app.modules.credentials.models import Credential
 from app.modules.custom_workflows.models import CustomWorkflow
-from app.modules.gitops.models import GitOpsApplication, GitOpsReview
+from app.modules.gitops.models import (
+    GitOpsApplication,
+    GitOpsController,
+    GitOpsReview,
+    GitOpsWebhook,
+    GitOpsWebhookReceipt,
+)
 from app.modules.helm.models import HelmPlan, HelmRepositoryCredential
 from app.modules.infrastructure.models import Machine, ProviderConnection
 from app.modules.kubernetes.custom_resource_models import CustomResourceReview
@@ -35,7 +41,10 @@ __all__ = [
     "CustomResourceReview",
     "CustomWorkflow",
     "GitOpsApplication",
+    "GitOpsController",
     "GitOpsReview",
+    "GitOpsWebhook",
+    "GitOpsWebhookReceipt",
     "HelmPlan",
     "HelmRepositoryCredential",
     "LoginAttempt",

@@ -1,6 +1,6 @@
 # Phase 8 remaining work
 
-Updated 2026-11-24 with the interactive access/repository/transcript milestone.
+Updated 2026-11-30 with GitOps rendering, signed webhooks and external controllers.
 This is the implementation backlog for
 the remaining Phase 8 capabilities discussed with the user. Items below are
 planned unless their status states otherwise. Implement one feature at a time; finish
@@ -27,9 +27,10 @@ Do not reopen these as unfinished preload-only work.
 ## Delivery order
 
 The user intends to finish the remaining capabilities one feature at a time.
-The three interactive features and GitOps SSH authentication are implemented and
-validated. The next listed extension is Helm rendering; wait for the user's
-instruction before starting it. The user can steer the proposed sequence below.
+The three interactive features and GitOps extensions through Flux are implemented
+and validated within the documented supported scope. The next listed extension is
+custom workflow typed variables; wait for the user's instruction before starting it.
+The user can steer the proposed sequence below.
 
 | Order | Feature | Status |
 |---|---|---|
@@ -37,11 +38,11 @@ instruction before starting it. The user can steer the proposed sequence below.
 | 2 | Controlled external repository access in interactive sessions | Implemented; 25 repository/scoped tests and live HTTPS/OCI, default-deny and destination checks passed |
 | 3 | Opt-in terminal transcript recording | Implemented; live encrypted recording, authorization, download/delete, real scheduled expiry and combined browser controls passed |
 | 4 | GitOps SSH repository authentication | Implemented; encrypted keys/passphrases, pinned host keys, bounded fetches and live manual/automatic sync verified |
-| 5 | GitOps Helm rendering | Planned |
-| 6 | GitOps Kustomize rendering | Planned |
-| 7 | GitOps webhook triggers | Planned |
-| 8 | Argo CD integration | Planned |
-| 9 | Flux integration | Planned |
+| 5 | GitOps Helm rendering | Implemented; pinned offline chart/values rendering, vendored exact dependencies and encrypted native reviews |
+| 6 | GitOps Kustomize rendering | Implemented; pinned local overlays/bases, bounded inputs and remote/plugin/path-escape refusal |
+| 7 | GitOps webhook triggers | Implemented; GitHub/GitLab/generic authentication, replay receipts and approved-policy scheduling |
+| 8 | Argo CD integration | Implemented; existing scoped Application registration, status and reviewed controls; real v3.6.3 delivery/drift/failure/suspension/release verified |
+| 9 | Flux integration | Implemented; existing scoped Kustomization/GitRepository registration, status and reviewed controls; real v2.9.6 delivery/drift/failure/suspension/release verified |
 | 10 | Custom workflow typed variables | Planned |
 | 11 | Custom workflow branching | Planned |
 | 12 | Custom workflow scheduling | Planned |
@@ -111,6 +112,11 @@ retention and absence from shared caches/application logs. Kubernetes API auditi
 is separate and must not be presented as a terminal transcript.
 
 ## 4–9. GitOps extensions
+
+Implemented through Flux on 2026-11-30. [Integration setup, ownership and limits](gitops-integrations.md)
+and [native GitOps](gitops.md) are authoritative. Controller installation is separate;
+this milestone registers existing resources, never installs or upgrades controllers.
+The following acceptance criteria are retained for context and future regression checks.
 
 Build on existing pinned reviews, encrypted credentials/plans, target identity
 guards, ownership, pruning safeguards, drift detection and operation recovery.

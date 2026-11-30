@@ -14,9 +14,11 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { ClusterScope } from "@/features/kubernetes/shared";
 import { Phase6Operation } from "@/features/kubernetes/phase6-operation";
 import { api } from "@/lib/api/client";
+import { Controllers } from "./controllers";
+import { Webhook } from "./webhook";
 import { useClusterNamespaces } from "@/lib/api/kube";
 
-type Config = { url: string; branch: string; path: string; namespace: string; allow_private_network: boolean; ca_pem: string | null; ssh_host_key?: string | null };
+type Config = { renderer?: "plain" | "helm" | "kustomize"; release_name?: string; values_files?: string[]; url: string; branch: string; path: string; namespace: string; allow_private_network: boolean; ca_pem: string | null; ssh_host_key?: string | null };
 type Resource = { kind: string; name: string; namespace: string; action?: string; reason?: string };
 type Automation = { enabled: boolean; prune: boolean; allow_empty: boolean; interval_seconds: number; approved_by?: string; approved_at?: string };
 type Review = { id: string; commit: string; expires_at: string; created_at?: string; resources: Resource[]; retained: Resource[]; prune?: Resource[]; prune_enabled?: boolean; automatic?: boolean; operation_id?: string; completed?: { status: string; pruned?: number } };
@@ -38,7 +40,7 @@ function ApplicationForm({ base, current, close, changed, namespaces }: { base: 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const mutation = useMutation({ mutationFn: () => {
-    const body = { ...config, name, clear_credentials: Boolean(current?.authenticated && !authenticated), ...(authenticated && password ? { authentication: mode === "ssh" ? { mode, private_key: password, passphrase: passphrase || null } : { mode, username, password } } : {}) };
+    const body = { ...config, values_files: (config.values_files ?? []).map((v) => v.trim()).filter(Boolean), name, clear_credentials: Boolean(current?.authenticated && !authenticated), ...(authenticated && password ? { authentication: mode === "ssh" ? { mode, private_key: password, passphrase: passphrase || null } : { mode, username, password } } : {}) };
     return current ? api.put(base + "/" + current.id, body) : api.post(base, body);
   }, onSuccess: () => { setPassword(""); setPassphrase(""); changed(); close(); } });
   const field = (key: keyof Config, value: string | boolean | null) => setConfig((old) => ({ ...old, [key]: value }));
@@ -49,8 +51,11 @@ function ApplicationForm({ base, current, close, changed, namespaces }: { base: 
       <label className="space-y-1 text-sm">Git repository URL<Input required type="text" placeholder="https://github.com/team/repository.git" value={config.url} onChange={(e) => { const value = e.target.value; setConfig((old) => ({ ...old, url: value, ca_pem: null, ssh_host_key: null })); setMode(value.startsWith("ssh://") || /^[^@]+@[^:]+:/.test(value) ? "ssh" : "basic"); setPassword(""); setPassphrase(""); if (value.startsWith("ssh://") || /^[^@]+@[^:]+:/.test(value)) setAuthenticated(true); }} /></label>
       <label className="space-y-1 text-sm">Branch<Input required value={config.branch} onChange={(e) => field("branch", e.target.value)} /></label>
       <label className="space-y-1 text-sm">Manifest directory<Input required value={config.path} onChange={(e) => field("path", e.target.value)} /></label>
+      <label className="space-y-1 text-sm">Source renderer<select aria-label="Source renderer" className="h-9 w-full rounded border bg-background px-2" value={config.renderer ?? "plain"} onChange={(e) => setConfig({ ...config, renderer: e.target.value as Config["renderer"], values_files: [] })}><option value="plain">Plain YAML / JSON</option><option value="helm">Helm chart from Git</option><option value="kustomize">Kustomize overlay</option></select></label>
+      {config.renderer === "helm" && <><label className="space-y-1 text-sm">Rendered release name<Input required maxLength={53} value={config.release_name ?? "gitops"} onChange={(e) => field("release_name", e.target.value)} /></label><label className="space-y-1 text-sm">Values file paths (one per line)<Textarea value={(config.values_files ?? []).join("\n")} onChange={(e) => setConfig({ ...config, values_files: e.target.value.split("\n") })} /></label></>}
       {current ? <p className="text-sm">Destination namespace: {config.namespace}</p> : <Namespace value={config.namespace} names={namespaces} change={(v) => field("namespace", v)} />}
     </div>
+    <p className="text-xs text-muted-foreground">Rendering uses the reviewed Git commit and local files only. Vendor and lock Helm dependencies. Kustomize remote bases and plugins are disabled. Rendered resources use the same namespace, ownership, review and pruning checks as plain manifests. Helm rendering does not create a Helm release.</p>
     <label className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={ssh} checked={authenticated} onChange={(e) => setAuthenticated(e.target.checked)} />Use Git repository authentication</label>
     {authenticated && <div className="grid gap-3 sm:grid-cols-3">
       <label className="space-y-1 text-sm">Git authentication method<select className="h-9 w-full rounded border bg-background px-2" value={mode} onChange={(e) => setMode(e.target.value)}>{ssh ? <option value="ssh">SSH private key</option> : <><option value="basic">Username and password/token</option><option value="bearer">Bearer token</option></>}</select></label>
@@ -123,6 +128,7 @@ function ApplicationCard({ app, base, edit, changed }: { app: Application; base:
       <Button variant="outline" onClick={() => setShowHistory(!showHistory)}>History {app.name}</Button>
     </div>
     {write && <div className="space-y-2 text-sm"><label className="flex items-center gap-2"><input type="checkbox" checked={prune} onChange={(e) => { setPrune(e.target.checked); if (!e.target.checked) setAllowEmpty(false); resetReview(); }} />Include pruning in manual review</label>{prune && <label className="flex items-center gap-2"><input type="checkbox" checked={allowEmpty} onChange={(e) => { setAllowEmpty(e.target.checked); resetReview(); }} />Allow an empty manifest set in this review</label>}</div>}
+    <Webhook path={path} />
     <AutomationControls app={app} path={path} changed={changed} requested={() => setOperation(null)} />
     {app.observation.error && <p role="alert" className="text-sm text-destructive">{app.observation.error}</p>}
     {preview.isError && <ErrorState error={preview.error} />}
@@ -142,11 +148,12 @@ function ClusterGitOps({ id }: { id: string }) {
   const applications = useQuery({ queryKey: ["gitops-applications", id], queryFn: () => api.get<Application[]>(base), refetchInterval: 10000 });
   const namespaces = useClusterNamespaces(id);
   const changed = () => { void client.invalidateQueries({ queryKey: ["gitops-applications", id] }); };
-  return <div className="space-y-4"><p className="text-sm text-muted-foreground">Commit-pinned Kubernetes YAML delivery into one existing namespace. Use confirmed manual syncs or administrator-approved automatic reconciliation. Pruning is a separate opt-in with ownership, identity and readiness checks. Helm/Kustomize rendering and Argo CD/Flux integration remain separate work.</p>
+  return <div className="space-y-4"><p className="text-sm text-muted-foreground">Commit-pinned plain YAML, Helm or Kustomize delivery into one existing namespace. Use confirmed manual syncs or administrator-approved automatic reconciliation. Pruning is a separate opt-in with ownership, identity and readiness checks. Existing Argo CD and Flux installations have separate reviewed controller controls below.</p>
     <div className="flex gap-2"><Button variant="outline" onClick={() => applications.refetch()}>Refresh applications</Button>{write && <Button onClick={() => setEditing("new")}>Add GitOps application</Button>}</div>
     {editing && <ApplicationForm key={editing === "new" ? "new" : editing.id} base={base} current={editing === "new" ? undefined : editing} namespaces={namespaces.data?.map((n) => n.name) ?? []} close={() => setEditing(null)} changed={changed} />}
     {namespaces.isError && <ErrorState error={namespaces.error} />}{applications.isPending && <p>Loading GitOps applications…</p>}{applications.isError && <ErrorState error={applications.error} onRetry={() => applications.refetch()} />}
     {applications.data?.length === 0 && <EmptyState title="No GitOps applications" description="Connect a Git repository and choose the directory of manifests to manage." />}
+    <Controllers clusterId={id} />
     {applications.data?.map((app) => <ApplicationCard key={`${app.id}:${app.generation}`} app={app} base={base} edit={() => setEditing(app)} changed={changed} />)}
   </div>;
 }

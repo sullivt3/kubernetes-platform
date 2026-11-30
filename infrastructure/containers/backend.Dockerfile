@@ -3,8 +3,8 @@
 FROM python:3.13-slim-trixie AS base
 ARG TARGETARCH
 RUN apt-get update && apt-get install -y --no-install-recommends age postgresql-client-17 git && rm -rf /var/lib/apt/lists/*
-COPY tools/install_helm.py /tmp/install_helm.py
-RUN python /tmp/install_helm.py --os linux --arch "$TARGETARCH" --destination /usr/local/bin/helm && rm /tmp/install_helm.py
+COPY tools/install_helm.py tools/install_kubectl.py /tmp/
+RUN python /tmp/install_helm.py --os linux --arch "$TARGETARCH" --destination /usr/local/bin/helm && python /tmp/install_kubectl.py --arch "$TARGETARCH" --destination /usr/local/bin/kubectl && rm /tmp/install_helm.py /tmp/install_kubectl.py
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

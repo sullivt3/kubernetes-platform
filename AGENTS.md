@@ -28,7 +28,7 @@ Target environments include existing physical Linux servers over SSH, local Dock
 - **Domain modules:** `backend/app/modules/` contains organizations/identity, credentials, auditing, providers, infrastructure, cluster lifecycle, Kubernetes access and workloads. Networking/storage functionality currently shares the Kubernetes/workload modules; do not create parallel modules just to match a suggested directory tree.
 - **Orchestration:** `backend/app/orchestration/` uses Celery and Redis with PostgreSQL-backed operations, steps, checkpoints, logs and recovery. API, worker and scheduler are separate process roles from the same backend codebase. SSE supplies operation/log updates; WebSockets bridge pod terminals.
 - **Infrastructure:** provider implementations live in `modules/providers/implementations/`; SSH execution and inventory live in `modules/infrastructure/`. Distribution plans and installers live in `modules/cluster_lifecycle/distributions/`.
-- **Persistence:** Alembic migrations live in `backend/migrations/`. Current migration head is `0018`: `0016` added interactive session leases, `0017` explicit user/namespace grants and `0018` encrypted transcript chunks.
+- **Persistence:** Alembic migrations live in `backend/migrations/`. Current migration head is `0019` (GitOps hooks/replay receipts/controller reservations): `0016` added interactive session leases, `0017` explicit user/namespace grants and `0018` encrypted transcript chunks.
 - **Deployment:** `infrastructure/deployment/docker-compose.yml` supplies PostgreSQL/Redis and optional backend API/worker/scheduler services. The frontend runs separately. `infrastructure/containers/backend.Dockerfile` packages the backend.
 
 Keep infrastructure provisioning, host execution, and Kubernetes distribution installation separate. Add capabilities through the existing provider/distribution contracts and registries instead of scattering provider conditionals through services or UI.
@@ -137,7 +137,7 @@ Context reviewed **2026-11-24**. The monitoring/logging milestone is implemented
 | 5 — Lifecycle | Node add/remove, HA, load balancing, upgrades/deletion, cloud VM provisioning, managed EKS/AKS/GKE lifecycle and additional distribution paths implemented, with preview boundaries. |
 | 6 — Networking/storage | Services, Ingress, Gateway API, NetworkPolicies, DNS diagnostics, PV/PVC/StorageClasses/attachments/CSI inventory, NFS CSI lifecycle, quotas and limits implemented. Dedicated CSI integrations beyond NFS are absent. |
 | 7 — Enterprise | **In progress.** OIDC, browser sessions, database-controlled organization/project memberships, application permissions, tenant scoping and administration UI implemented. Validation and further features remain pending. |
-| 8 — Advanced operations | **In progress.** Monitoring/logging, approval-controlled stateless pod remediation and Helm release management implemented. Helm covers public/private HTTPS repositories and OCI registries, encrypted authentication, chart/version browsing, editable values reviews and install/upgrade/rollback/uninstall. GitOps HTTPS/SSH sources, manual sync, opt-in automatic reconciliation and guarded pruning are implemented; installed CRD discovery and reviewed instance CRUD are implemented; guarded lifecycle of platform-installed definitions is implemented; reviewed custom workflows, native/manual storage migration and Service-backed conversion configuration are implemented; a focused Command Center summary runner is implemented; selected reviewed command mutations are implemented; interactive administrator and namespace-scoped read-only operator sessions, opt-in approved public HTTPS/OCI access and encrypted output recording are implemented; write-capable scoped profiles, broader workflow actions and controller integrations remain planned. External alert notifications and observability host-loss recovery are scheduled towards the end of Phase 8. |
+| 8 — Advanced operations | **In progress.** Monitoring/logging, approval-controlled stateless pod remediation and Helm release management implemented. Helm covers public/private HTTPS repositories and OCI registries, encrypted authentication, chart/version browsing, editable values reviews and install/upgrade/rollback/uninstall. GitOps HTTPS/SSH sources, manual sync, opt-in automatic reconciliation and guarded pruning are implemented; installed CRD discovery and reviewed instance CRUD are implemented; guarded lifecycle of platform-installed definitions is implemented; reviewed custom workflows, native/manual storage migration and Service-backed conversion configuration are implemented; a focused Command Center summary runner is implemented; selected reviewed command mutations are implemented; interactive administrator and namespace-scoped read-only operator sessions, opt-in approved public HTTPS/OCI access and encrypted output recording are implemented; GitOps Helm/Kustomize rendering, signed webhooks and scoped existing Argo CD/Flux controls are implemented; write-capable scoped profiles and broader workflow actions remain planned. External alert notifications and observability host-loss recovery are scheduled towards the end of Phase 8. |
 
 Preview integrations perform real operations; they are not demonstrations. Documentation records live local Docker/kubeadm validation, including HA failover. Cloud providers, Proxmox, vSphere, newer distribution paths and NFS CSI still require relevant live validation. Simulator tests do not establish production readiness.
 
@@ -240,8 +240,8 @@ Runtime GHCR distribution and the five-scenario recovery drill are already done.
 The user has progressed into Phase 8. Monitoring/logging, the first bounded
 remediation runbook, Helm release management and initial GitOps manual sync/drift
 reviews, opt-in automatic reconciliation and guarded pruning are implemented.
-Continue GitOps only within the user's requested scope; Argo CD/Flux integration
-remains future work.
+GitOps Helm/Kustomize rendering, signed webhooks and scoped existing Argo CD/Flux
+registration/status/reviewed controls are implemented; see the current integration handoff.
 External alert notification delivery and observability host-loss recovery are
 explicitly scheduled towards the end of Phase 8 (see the README roadmap).
 The Phase 7 items below remain hardening and integration-validation boundaries.
@@ -436,7 +436,7 @@ execution. Sync completion means Applied, not workload readiness. Drift checks
 are manual reviews, not background reconciliation. No pruning: removed manifests
 and forgotten application registrations leave Kubernetes resources in place.
 Automatic reconciliation and SSH transport were implemented in subsequent
-milestones below; Argo CD/Flux integration remains future work. See `documentation/gitops.md`, `modules/gitops/` and `test_gitops.py`.
+milestones below; external controllers and rendering were implemented in the current integration handoff. See `documentation/gitops.md`, `modules/gitops/` and `test_gitops.py`.
 
 
 GitOps validation: the final 27-case GitOps/migration suite passed, after the wider
@@ -482,7 +482,7 @@ finalizers. Empty sources fail closed unless separately approved, and the Git
 directory must still exist (for example with `.gitkeep`). Forgetting registration
 still retains resources. Pausing cannot undo requests already accepted by Kubernetes.
 See `documentation/gitops.md`, `automation.py`, `pruning.py` and
-`tests/test_gitops_automation.py`. Argo CD/Flux integration remains unstarted.
+`tests/test_gitops_automation.py`. Argo CD/Flux integrations were added subsequently.
 
 
 Automatic reconciliation/pruning validation: 146 targeted backend regressions
@@ -917,8 +917,61 @@ cases and nine URL-validation cases passed. Mypy checked 181 files with GitOps
 untyped bodies included; Ruff/format, frontend type/lint/29 tests and production
 backend/frontend builds passed. RSA and Ed25519 encrypted/plain keys were exercised
 through actual Git/SSH transfers, and a capability-less local relay connection was
-refused before key use. See `documentation/gitops.md` for live evidence and limits. Stop after SSH: Helm rendering is the next listed feature,
-and must wait for the user's instruction.
+refused before key use. See `documentation/gitops.md` for live evidence and limits. The subsequent GitOps integration milestone is recorded below.
+
+## GitOps integrations — current handoff (2026-11-30)
+
+The user authorized completing the remaining GitOps features, then explicitly authorized
+committing and pushing the completed milestone.
+Implemented: native Helm/Kustomize rendering; signed GitHub/GitLab/generic hooks;
+registration, observation and reviewed refresh/sync/suspend/resume for existing Argo CD
+Applications and Flux Kustomizations/GitRepositories. Installation remains separate;
+Git write-back remains deferred. Do not start workflow variables/branching/schedules
+or other Phase 8 extensions until directed. Full setup, examples and limits:
+`documentation/gitops-integrations.md`; backlog `documentation/phase-8-remaining.md`.
+
+Migration `0019` adds encrypted hook secrets, seven-day replay receipts and tenant/project
+controller reservations. Beat purges old receipts even without deliveries. Public
+`/api/v1/gitops/hooks/{id}` uses provider signatures instead of OIDC/CSRF; only already
+approved automation can be scheduled. All other GitOps routes remain protected.
+Controller writes require organization.manage, encrypted author-bound 15-minute reviews,
+server dry-run, typed confirmation, scope/UID/spec/annotation guards and conditional patches.
+Status-only resourceVersion changes do not invalidate a review; a fresh version test at
+execution prevents concurrent overwrite. Durable markers/results make retries idempotent.
+Use a separate review category so generic custom-resource actions cannot reuse these plans.
+
+Native and controller modes reserve namespaces against each other, serialized by cluster
+row locks. External registration rejects native apps and retained supported native-owned
+workloads. Release requires the external resource to be absent, never strips finalizers
+or deletes workloads. Argo uses a dedicated project with one repo/destination and explicit
+safe kinds, no cluster grants or pruning. Flux uses local restricted SA/Role grants;
+standard public discovery/trust-bundle reads are inspected and allowed, broad grants rejected.
+Source refresh rechecks known consumers. Controller credentials remain externally managed.
+
+Rendering uses pinned Helm 4.3.2 and kubectl 1.37.2/Kustomize 5.8.1, isolated homes/envs,
+empty kubeconfig and bounded private trees/output. Vendor exact Helm dependencies/lock;
+remote Kustomize bases/plugins and symlinks are refused. Existing encrypted native reviews,
+ownership, automation and guarded pruning remain authoritative. Backend image installs both
+tools; local dev-env adds `.tools/kubectl/bin`; installer supports Linux/macOS amd64/arm64.
+
+Live Argo CD 3.6.3 and Flux 2.9.6 passed real delivery, drift repair, suspend/resume,
+source-failure and guarded release/retention checks on disposable Kind Kubernetes 1.37.0,
+with smart-HTTP Git fixtures and a separate temporary database. Test controllers were
+removed with the disposable cluster; Fedora was not modified. This is local integration
+evidence, not production/HA certification. Nonsecret results: ignored
+`.tools/gitops-validation/controller-results.json`.
+
+Final validation: 68 focused GitOps/rendering/automation/schema checks, 49 native/SSH
+regressions and an overlapping 65-case shared custom-resource run passed; full Mypy
+185 files, strict GitOps/routes 15 files, Ruff/format, frontend type/lint/29 tests and
+both production builds passed. Packaged source hashes matched the checkout. Browser
+checks used real OIDC/Fedora for forms, webhook proxy/auth and viewer restrictions;
+controller confirmation UI used isolated browser fixtures. Temporary app registrations
+were removed. Migration 0019 is applied locally. Native PIDs: API 5498, worker 5499,
+beat 5500; UI image `kplatform-frontend-checks:phase8-gitops-integrations`, backend
+verification image `kplatform-backend-checks:phase8-gitops-integrations` (local only).
+Both Fedora nodes and all 17 active pods were Ready. Implementation was validated
+locally before the user authorized publishing this milestone.
 
 ## Local development and checks
 

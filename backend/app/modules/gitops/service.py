@@ -84,6 +84,10 @@ def save(service, principal, cluster_id, body: ApplicationInput, application_id=
     cluster = service.cluster(principal, cluster_id)
     if cluster.lifecycle_state in {ClusterLifecycleState.DELETING, ClusterLifecycleState.DELETED}:
         raise InvalidStateError("The cluster is being deleted")
+    from app.modules.gitops.controllers import available_namespace
+
+    service.session.refresh(cluster, with_for_update=True)
+    available_namespace(service.session, cluster.id, body.namespace)
     row = application(service, principal, cluster_id, application_id)[1] if application_id else None
     if row:
         service.session.refresh(row, with_for_update=True)

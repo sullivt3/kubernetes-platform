@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path, PurePosixPath
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 import yaml
@@ -46,6 +47,9 @@ class Configuration(BaseModel):
     allow_private_network: bool = False
     ca_pem: str | None = Field(default=None, max_length=65536)
     ssh_host_key: str | None = Field(default=None, max_length=8192)
+    renderer: Literal["plain", "helm", "kustomize"] = "plain"
+    release_name: str = Field(default="gitops", pattern=r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", max_length=53)
+    values_files: list[Annotated[str, Field(max_length=256)]] = Field(default_factory=list, max_length=16)
 
     @model_validator(mode="after")
     def valid(self):
@@ -95,6 +99,15 @@ class Configuration(BaseModel):
             or self.path.startswith("-")
         ):
             raise ValueError("Use a relative directory without traversal or wildcards")
+        for value in self.values_files:
+            if (
+                not re.fullmatch(r"[A-Za-z0-9_./-]+", value)
+                or value.startswith("/")
+                or any(part in {"", ".", ".."} for part in value.split("/"))
+            ):
+                raise ValueError("Values files must be relative paths inside the chart")
+        if self.renderer != "helm" and self.values_files:
+            raise ValueError("Values files are supported only for Helm rendering")
         return self
 
 
@@ -205,12 +218,12 @@ class GitSource:
             self.tunnel.close()
         self.temp.cleanup()
 
-    def run(self, args, limit=4 * 1024 * 1024):
+    def run(self, args, limit=4 * 1024 * 1024, *, binary=None, environment=None):
         with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
             process = subprocess.Popen(
-                [self.binary or "git", *args],
+                [binary or self.binary or "git", *args],
                 cwd=self.root,
-                env=self.env,
+                env=environment if environment is not None else self.env,
                 stdin=subprocess.DEVNULL,
                 stdout=output,
                 stderr=errors,
@@ -234,9 +247,11 @@ class GitSource:
                     ):
                         raise InvalidStateError("Repository exceeded fetch time, size or output limits")
                     time.sleep(0.1)
+                if output.tell() + errors.tell() > limit or time.monotonic() > self.deadline:
+                    raise InvalidStateError("Repository exceeded time or output limits")
                 if process.returncode:
                     raise InvalidStateError(
-                        "Git request failed; check URL, branch, authentication and TLS/SSH host trust. "
+                        "Source/render request failed; check URL, branch, authentication, trust and renderer inputs. "
                         "Raw output withheld."
                     )
                 output.seek(0)
@@ -267,6 +282,16 @@ class GitSource:
         commit = self.run(["rev-parse", "--verify", "FETCH_HEAD^{commit}"]).decode().strip()
         if not re.fullmatch(r"[a-f0-9]{40,64}", commit):
             raise InvalidStateError("Unsupported Git commit identifier")
+        if self.config.renderer != "plain":
+            from app.modules.gitops.rendering import render
+
+            try:
+                rendered = render(self, commit)
+            except (OSError, ValueError, TypeError, KeyError, yaml.YAMLError, RecursionError, UnicodeError):
+                raise InvalidStateError("Rendering failed: check bounded local inputs; raw data withheld") from None
+            if not rendered and not allow_empty:
+                raise InvalidStateError("Renderer produced no Kubernetes manifests")
+            return commit, rendered
         listing = self.run(["ls-tree", "-rz", "--full-tree", commit, "--", self.config.path], 2 * 1024 * 1024)
         objects = []
         size = 0

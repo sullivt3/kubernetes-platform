@@ -27,6 +27,7 @@ from app.api.routes import (
     custom_resources,
     custom_workflows,
     gitops,
+    gitops_hooks,
     health,
     helm,
     log_search,
@@ -101,8 +102,9 @@ def create_app() -> FastAPI:
     app.add_middleware(RequestContextMiddleware)
     install_error_handlers(app)
 
-    # Unauthenticated: health probes only.
+    # Public entrypoints: health, authentication and provider-signed GitOps hooks.
     app.include_router(health.router, prefix=settings.api_prefix)
+    app.include_router(gitops_hooks.router, prefix=settings.api_prefix)
     app.include_router(authentication.router, prefix=settings.api_prefix)
 
     protected = APIRouter(dependencies=[Depends(get_principal)])
