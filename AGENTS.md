@@ -137,7 +137,7 @@ Context reviewed **2026-11-24**. The monitoring/logging milestone is implemented
 | 5 — Lifecycle | Node add/remove, HA, load balancing, upgrades/deletion, cloud VM provisioning, managed EKS/AKS/GKE lifecycle and additional distribution paths implemented, with preview boundaries. |
 | 6 — Networking/storage | Services, Ingress, Gateway API, NetworkPolicies, DNS diagnostics, PV/PVC/StorageClasses/attachments/CSI inventory, NFS CSI lifecycle, quotas and limits implemented. Dedicated CSI integrations beyond NFS are absent. |
 | 7 — Enterprise | **In progress.** OIDC, browser sessions, database-controlled organization/project memberships, application permissions, tenant scoping and administration UI implemented. Validation and further features remain pending. |
-| 8 — Advanced operations | **In progress.** Monitoring/logging, approval-controlled stateless pod remediation and Helm release management implemented. Helm covers public/private HTTPS repositories and OCI registries, encrypted authentication, chart/version browsing, editable values reviews and install/upgrade/rollback/uninstall. GitOps HTTPS/SSH sources, manual sync, opt-in automatic reconciliation and guarded pruning are implemented; installed CRD discovery and reviewed instance CRUD are implemented; guarded lifecycle of platform-installed definitions is implemented; reviewed custom workflows with typed run inputs, durable conditional branches, approved daily/weekly schedules, Deployment image updates and rollout undo, native/manual storage migration and Service-backed conversion configuration are implemented; a focused Command Center summary runner is implemented; selected reviewed command mutations are implemented; interactive administrator and namespace-scoped read-only operator sessions, opt-in approved public HTTPS/OCI access and encrypted output recording are implemented; GitOps Helm/Kustomize rendering, signed webhooks and scoped existing Argo CD/Flux controls are implemented; write-capable scoped profiles and broader workflow actions remain planned. External alert notifications and observability host-loss recovery are scheduled towards the end of Phase 8. |
+| 8 — Advanced operations | **In progress.** Monitoring/logging, approval-controlled stateless pod remediation and Helm release management implemented. Helm covers public/private HTTPS repositories and OCI registries, encrypted authentication, chart/version browsing, editable values reviews and install/upgrade/rollback/uninstall. GitOps HTTPS/SSH sources, manual sync, opt-in automatic reconciliation and guarded pruning are implemented; installed CRD discovery and reviewed instance CRUD are implemented; guarded lifecycle of platform-installed definitions is implemented; reviewed custom workflows with typed run inputs, durable conditional branches, approved daily/weekly schedules, Deployment image updates, rollout undo and CronJob-based Job execution, native/manual storage migration and Service-backed conversion configuration are implemented; a focused Command Center summary runner is implemented; selected reviewed command mutations are implemented; interactive administrator and namespace-scoped read-only operator sessions, opt-in approved public HTTPS/OCI access and encrypted output recording are implemented; GitOps Helm/Kustomize rendering, signed webhooks and scoped existing Argo CD/Flux controls are implemented; write-capable scoped profiles and broader workflow actions remain planned. External alert notifications and observability host-loss recovery are scheduled towards the end of Phase 8. |
 
 Preview integrations perform real operations; they are not demonstrations. Documentation records live local Docker/kubeadm validation, including HA failover. Cloud providers, Proxmox, vSphere, newer distribution paths and NFS CSI still require relevant live validation. Simulator tests do not establish production readiness.
 
@@ -1259,6 +1259,75 @@ tags: `phase8-workflow-images` (local only). Earlier PIDs/tags are historical.
 Final site/API readiness, data services and source hashes passed. The temporary
 rollback UI container created for this milestone was removed after validation.
 Evidence: ignored `.tools/image-update-validation/`. The user subsequently authorized publication.
+
+## Reviewed CronJob-to-Job execution — current handoff (2026-11-30)
+
+The user authorized running a Job from an existing CronJob and waiting for completion.
+This adds `resource.run_job` with explicit `kind: CronJob`, source namespace/name and
+1–600 second timeout. No command/image/template overrides or migration; head stays
+0020. Do not start other workflow/remediation/observability items without direction.
+The user authorized committing and pushing this milestone after validation.
+
+`custom_workflows/jobs.py` freezes source UID/content and Job template, chooses a
+fixed `kwf-<32hex>` Job name, server-dry-runs creation, and binds exact desired state.
+Only standard Job defaults and auto selector/label values proven to refer to that
+Job's UID/name are normalized. Manual/explicit selectors, reserved markers, Indexed
+jobs, external controllers, per-index backoff/success policies and suspended Job
+specs are refused. A suspended CronJob schedule may still be used for a manual run;
+source schedules/templates are never patched. Labels/annotations and supported Job
+spec settings are inherited, with source owner reference and workflow tracking.
+
+A locked durable creation record is stored before a create attempt. An operation
+step sends at most one real Job POST. Lost responses can adopt the exact owned Job;
+recorded UID prevents replacements. If absent after an attempt without a recorded
+completion, fail closed and require a fresh review, including a crash before the
+POST was actually sent. Terminal completion/results persist before checkpoints,
+so later TTL/history cleanup does not erase an already recorded success. Failed
+Jobs report the same failure on retry; timeouts/cancellation retain accepted Jobs
+and the original timer. No automatic deletion, recreation or business compensation.
+Job/Pod retry policies can still repeat application side effects; this is not an
+exactly-once guarantee for application code. Kubernetes transport disables retries.
+
+Completion requires Complete=True and no reported active/terminating pods; failed
+conditions stop the run. New accepted/completed branch fields and a validated safe
+job_name are recorded. Static false branches do not read/create source Jobs. Cluster
+operation exclusivity remains. Forbid/Replace refuse existing active owned Jobs,
+never replace them, and refuse incomplete active lists beyond 1,000 objects. The
+independent CronJob controller/direct workload actions do not share an atomic lock.
+
+Recurring authority pins source UID/template hash and inputs/generation; each new
+occurrence creates a distinct reviewed name while retries keep the existing one.
+Edited templates require new approval. Permissions, schedule/definition changes,
+expiry/start windows and revocation retain existing per-action checks.
+
+The editor offers a Job-run example and searchable namespace/CronJob choices.
+Audited no-store writer-only POST `/clusters/{id}/custom-workflows/cronjob-template`
+returns safe execution/cleanup limits, not commands/env/template YAML. Review and
+history show planned Job names and a Jobs link without claiming those Jobs exist.
+Viewer lookup/run controls remain denied; scoped history is readable. Inspect the
+source through the existing CronJobs page before approving template execution.
+
+Validation: 381 combined backend tests (36 Job-specific), 43 frontend tests,
+type/lint, Ruff/format, full Mypy 192 files and Job-module checks with untyped bodies
+checked passed. Both final images built and source hashes matched. Real OIDC/UI/
+Fedora proved one-second timeout then successful completion retry using the same
+Job UID/content (one Job), terminal failed Job retry without another create (two
+Jobs total), frozen source despite draft edits, unchanged CronJob specs and viewer/
+operator controls. Real server dry run checked selector/default normalization.
+A final review-only browser check proved planned-name history/link with no new Job.
+Test definitions and UID-owned namespace were removed normally; both nodes and all
+17 original active pods Ready. No user workload/host changes. Broader provider/HA
+checks remain separate. Evidence: ignored `.tools/job-run-validation/`. See
+`documentation/custom-workflows.md#reviewed-job-execution-from-a-cronjob` for limits.
+
+Current Job-run runtime: API PID 8686, worker 8687, beat 8688; UI/backend verification
+images use `phase8-workflow-jobs` (local only). Earlier PIDs/tags are historical.
+Final API/UI readiness returned 200; PostgreSQL/Redis/Keycloak are healthy. The first
+post-restart probe raced API startup and returned a proxy connection error; after
+startup, direct/proxied readiness and the workflows page all passed. Backend source
+hashes matched 192 packaged files and the final running frontend matched source.
+The temporary rollback UI container created for this milestone was removed after
+validation. The user subsequently authorized publication.
 
 ## Local development and checks
 

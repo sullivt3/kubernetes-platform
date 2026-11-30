@@ -32,6 +32,7 @@ ACTION_FIELDS = {
     "resource.wait": {"namespace", "name", "timeout_seconds"},
     "resource.rollout_undo": {"namespace", "name", "revision", "timeout_seconds"},
     "resource.set_image": {"namespace", "name", "container", "image", "timeout_seconds"},
+    "resource.run_job": {"namespace", "name", "timeout_seconds"},
 }
 
 
@@ -115,8 +116,9 @@ class Step(BaseModel):
         "resource.wait",
         "resource.rollout_undo",
         "resource.set_image",
+        "resource.run_job",
     ]
-    kind: Literal["Deployment", "StatefulSet", "DaemonSet", "Pod", "Job"] = "Deployment"
+    kind: Literal["Deployment", "StatefulSet", "DaemonSet", "Pod", "Job", "CronJob"] = "Deployment"
     namespace: str = Field(default="default", pattern=DNS, max_length=63)
     name: str = Field(default="", pattern=r"^$|" + NAME, max_length=253)
     container: str | None = Field(
@@ -157,6 +159,10 @@ class Step(BaseModel):
                 )
         elif self.container is not None or self.image is not None:
             raise ValueError("Container and image are used only by image updates")
+        if self.action == "resource.run_job" and (self.kind != "CronJob" or self.replicas is not None):
+            raise ValueError("Run Job requires an existing CronJob and no replica override")
+        if self.action == "resource.wait" and self.kind == "CronJob":
+            raise ValueError("Readiness waits do not support CronJobs")
         return self
 
 
@@ -171,8 +177,9 @@ class TemplateStep(BaseModel):
         "resource.wait",
         "resource.rollout_undo",
         "resource.set_image",
+        "resource.run_job",
     ]
-    kind: Literal["Deployment", "StatefulSet", "DaemonSet", "Pod", "Job"] = "Deployment"
+    kind: Literal["Deployment", "StatefulSet", "DaemonSet", "Pod", "Job", "CronJob"] = "Deployment"
     namespace: StrictStr = "default"
     name: StrictStr = ""
     container: StrictStr | None = None

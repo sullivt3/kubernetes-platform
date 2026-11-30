@@ -22,7 +22,7 @@ from app.core.errors import (
 )
 from app.core.secrets import SealedSecret
 from app.modules.auditing import service as audit
-from app.modules.custom_workflows import branching, images, rollout
+from app.modules.custom_workflows import branching, images, jobs, rollout
 from app.modules.custom_workflows.inputs import Document, ReviewInput, Step, parse_document, resolve
 from app.modules.custom_workflows.models import CustomWorkflow
 from app.modules.gitops.pruning import ready
@@ -38,6 +38,7 @@ KINDS = {
     "DaemonSet": ("apps/v1", "daemonsets"),
     "Pod": ("v1", "pods"),
     "Job": ("batch/v1", "jobs"),
+    "CronJob": ("batch/v1", "cronjobs"),
 }
 
 
@@ -187,6 +188,8 @@ def mutation_fingerprint(obj):
 
 def prepare_mutation(api, step, live, marker):
     """Review one bounded change, preserving all unrelated fields and metadata."""
+    if step.action == "resource.run_job":
+        return jobs.prepare(api, step, live, marker)
     if step.action not in {"resource.scale", "resource.restart", "resource.rollout_undo", "resource.set_image"} or live[
         "metadata"
     ].get("deletionTimestamp"):
@@ -283,12 +286,21 @@ def build_review(service, principal, cluster_id, workflow_id, body: ReviewInput 
                 if live["metadata"].get("deletionTimestamp"):
                     raise InvalidStateError("A workflow target is being deleted")
                 item.update(path=path, uid=live["metadata"]["uid"], before=fingerprint(live))
-                if step.action in {"resource.scale", "resource.restart", "resource.rollout_undo", "resource.set_image"}:
+                if step.action in {
+                    "resource.scale",
+                    "resource.restart",
+                    "resource.rollout_undo",
+                    "resource.set_image",
+                    "resource.run_job",
+                }:
                     prepared, planned = prepare_mutation(api, step, live, nonce + ":" + str(index))
                     item.update(prepared)
                     snapshots[path] = planned
             steps.append(item)
-        step_summary = [{"position": i + 1, **v["step"], **images.public_changes([v])} for i, v in enumerate(steps)]
+        step_summary = [
+            {"position": i + 1, **v["step"], **images.public_changes([v]), **jobs.public_runs([v])}
+            for i, v in enumerate(steps)
+        ]
         possible_paths = 1
     service.session.refresh(row)
     if row.generation != generation:
@@ -347,6 +359,8 @@ def execute_step(ctx):
 
 
 def perform_step(ctx, api, payload, spec, item, step):
+    if step.action == "resource.run_job":
+        return jobs.execute(ctx, api, payload, item, step)
     if step.action == "cluster.check":
         result = check_cluster(api)
     else:

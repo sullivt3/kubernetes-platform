@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import operator
+import re
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, model_validator
@@ -21,6 +22,7 @@ RESULT_FIELDS = {
     "resource.wait": {"ready": "boolean"},
     "resource.rollout_undo": {"accepted": "boolean", "ready": "boolean"},
     "resource.set_image": {"accepted": "boolean", "ready": "boolean"},
+    "resource.run_job": {"accepted": "boolean", "completed": "boolean"},
 }
 COMPARISONS = {
     "eq": operator.eq,
@@ -38,7 +40,7 @@ class Predicate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     input: InputName | None = None
     step: StepId | None = None
-    field: Literal["status", "ready_nodes", "accepted", "ready"] | None = None
+    field: Literal["status", "ready_nodes", "accepted", "ready", "completed"] | None = None
     operator: Literal["eq", "ne", "gt", "gte", "lt", "lte"] = "eq"
     value: Primitive
 
@@ -152,6 +154,11 @@ def successful_result(action, result):
         if kind == "boolean" and value is not True:
             raise ValueError("An unsuccessful action cannot complete a branch step")
         output[field] = value
+    if action == "resource.run_job":
+        name = result.get("job_name")
+        if not isinstance(name, str) or not re.fullmatch(r"kwf-[a-f0-9]{32}", name):
+            raise ValueError("Unexpected Job name")
+        output["job_name"] = name
     return output
 
 

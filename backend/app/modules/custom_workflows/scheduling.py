@@ -95,6 +95,8 @@ def targets(payload):
                 if item["path"] in result and result[item["path"]] != item["uid"]:
                     raise InvalidStateError("Target identity changed during review")
                 result[item["path"]] = item["uid"]
+            if item.get("source_template_hash"):
+                result[item["path"] + "#job-template"] = item["source_template_hash"]
             if item.get("undo_source"):
                 source = item["undo_source"]
                 key, value = source["path"], source["uid"] + ":" + source["template_hash"]

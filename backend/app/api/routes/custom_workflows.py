@@ -10,7 +10,7 @@ from app.api.auth import get_principal
 from app.api.deps import get_kubernetes_service
 from app.api.routes.operations import OperationDetail
 from app.core.principal import Principal
-from app.modules.custom_workflows import branching, images, rollout, scheduling
+from app.modules.custom_workflows import branching, images, jobs, rollout, scheduling
 from app.modules.custom_workflows import service as workflows
 from app.modules.custom_workflows.models import CustomWorkflow
 from app.modules.kubernetes import reviewed_operations as tasks
@@ -282,6 +282,38 @@ def deployment_containers(
         service.session,
         principal=principal,
         action="custom_workflow.image_containers",
+        resource_type="cluster",
+        resource_id=cluster.id,
+        details={"namespace": body.namespace, "name": body.name},
+    )
+    service.session.commit()
+    return result
+
+
+@router.post("/cronjob-template")
+def cronjob_template(
+    cluster_id: uuid.UUID,
+    body: DeploymentHistoryInput,
+    response: Response,
+    principal: Principal = Depends(get_principal),
+    service: KubernetesService = Depends(get_kubernetes_service),
+):
+    from app.modules.auditing import service as audit
+    from app.modules.kubernetes.custom_resources import request
+    from app.modules.organizations.policy import require
+
+    require(principal, "clusters.write")
+    response.headers["Cache-Control"] = "no-store"
+    cluster, api = service.api(principal, cluster_id)
+    try:
+        source = request(api, "GET", f"/apis/batch/v1/namespaces/{body.namespace}/cronjobs/{body.name}")
+        result = jobs.public_source(source)
+    finally:
+        api.close()
+    audit.record(
+        service.session,
+        principal=principal,
+        action="custom_workflow.job_template",
         resource_type="cluster",
         resource_id=cluster.id,
         details={"namespace": body.namespace, "name": body.name},

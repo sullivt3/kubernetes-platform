@@ -29,7 +29,8 @@ steps:
 `cluster.check` requires a ready API and Ready nodes. Reviewed `resource.rollout_undo`
 restores an explicit previous Deployment revision and verifies its rollout (see below).
 Reviewed `resource.set_image` updates one regular Deployment container and verifies
-readiness. Scaling supports Deployments
+readiness. Reviewed `resource.run_job` executes an existing CronJob template and
+waits for terminal Job completion (see below). Scaling supports Deployments
 and StatefulSets, with 0–1,000 replicas. Restart supports Deployments. Readiness
 waits support Deployments, StatefulSets, DaemonSets, Pods and Jobs, using observed
 generation/replica readiness, Pod readiness/completion or Job completion as
@@ -272,6 +273,7 @@ Successful actions expose only these results:
 | `resource.scale`, `resource.restart` | `accepted`: boolean `true`; this does not imply workload readiness |
 | `resource.wait` | `ready`: boolean `true` |
 | `resource.rollout_undo`, `resource.set_image` | `accepted` and `ready`: boolean `true`, only after rollout verification |
+| `resource.run_job` | `accepted` and `completed`: boolean `true`, only after terminal Job completion; safe `job_name` is recorded for history |
 
 A skipped producer exposes only `status`. Comparing one of its missing result
 fields evaluates false, including `ne`; use `status == skipped` for an else path.
@@ -706,5 +708,153 @@ and all 17 original active pods remained Ready. Local API/worker/beat/UI and dat
 services remained healthy. No user workloads or host settings were changed.
 Evidence remains in ignored `.tools/image-update-validation/`. This is supported
 local integration coverage, not broader provider/HA certification. The user authorized
+committing and pushing this milestone after validation; later roadmap items have
+not started.
+
+## Reviewed Job execution from a CronJob
+
+Create a workflow with **Use Job run example**. Choose its namespace and existing
+CronJob using the searchable lists, then **Load CronJob template summary**. Inspect
+the source in **Workloads → CronJobs** before approving: it supplies the commands,
+service account, resources, credentials references, pod restart behavior and Job
+retry policy. The helper shows safe execution/cleanup limits, not commands,
+environment or full workload YAML. Review the new Job name and timeout, then type
+the workflow name to execute.
+
+```yaml
+steps:
+  - id: smoke
+    action: resource.run_job
+    kind: CronJob
+    namespace: default
+    name: app-smoke-test
+    timeout_seconds: 120
+  - action: cluster.check
+    when:
+      step: smoke
+      field: completed
+      value: true
+```
+
+This action requires `kind: CronJob` and an existing namespaced source. Namespace,
+name and the 1–600 second completion timeout support typed input references. There
+is no command, image, replica, Job-name or template override. Revision/container/
+image fields are refused. An ordinary readiness wait does not accept CronJob kind.
+A run from a suspended CronJob is allowed and does not enable its schedule; a
+suspended **Job template** is refused because it would not execute.
+
+The supported source is a non-indexed Job using the standard Kubernetes Job
+controller and automatically generated selectors. Explicit selectors, reserved
+controller/workflow ownership metadata, external `managedBy`, indexed completion,
+per-index backoff and success policies are refused. Parallelism, completions,
+backoff, active deadline, TTL, resource/service account/pull settings and other
+supported template fields are inherited. Namespace quotas/admission still apply.
+No arbitrary scripts or manifests can be supplied through workflow run inputs.
+
+Review pins source UID, source content and the exact Job template in the encrypted
+plan. It chooses a fixed unique `kwf-…` Job name per step and server-dry-runs creation.
+The generated Job copies template spec, labels and annotations, adds workflow
+ownership metadata and references the source CronJob UID. The source schedule,
+suspension, template and cleanup settings are never patched. Only standard Job
+defaults and labels/selectors proven to refer to that Job's own generated UID/name
+are normalized between dry run and creation. Other admission changes are refused.
+Source UID/content and current authority are rechecked before the one create request.
+An unrelated existing Job/name collision is left untouched.
+
+### Completion, retry and cancellation
+
+A durable creation record is committed before attempting a write. For each operation
+step the platform issues at most one real Job-creation POST. If a response is lost,
+retry finds the fixed name and verifies its full reviewed content/ownership before
+recording the accepted UID and continuing. Once a UID is recorded, replacement by
+another Job is refused even if its name or metadata matches. A timeout keeps the
+original wait start time and the accepted Job; retry resumes observation. The
+completion budget starts with the durable creation record and includes subsequent
+preparation; an in-flight API request retains its own timeout. This does not shorten
+the Job template's active deadline or terminate the accepted Job.
+
+Completion requires the controller's `Complete=True` condition, with no active or
+terminating pods reported. A succeeded-pod count alone is not sufficient. A terminal
+`Failed=True` condition records failure and stops later workflow actions. Retrying a
+failed Job reports that same failure; it does not start a new Job. Starting another
+attempt requires a fresh run review and confirmation. The action exposes `accepted`
+and `completed` for branch conditions; its safe generated `job_name` is also retained
+in branch history and operation output. Failure stops the workflow; no failure-
+catching branch or automatic rollback is added.
+
+A recorded completion survives a worker/checkpoint gap and later Job cleanup. If
+creation was attempted but no Job is present and no completion was durably observed,
+the platform refuses to recreate it. This deliberately also fails closed after a
+crash in the short window between recording an attempt and sending its POST: a
+fresh review is required even if no Job was actually created. The source's TTL or
+CronJob history cleanup can remove a Job before its result is observed. Missing
+objects are never treated as proof of completion or permission to execute again.
+See the [Kubernetes Job API](https://kubernetes.io/docs/reference/kubernetes-api/batch/job-v1/)
+and [finished-Job cleanup](https://kubernetes.io/docs/concepts/workloads/controllers/ttlafterfinished/).
+
+Cancellation, permission revocation, disabled accounts and workflow/schedule edits
+stop further platform monitoring/actions. They leave accepted Jobs running. The
+platform never deletes or restarts those Jobs as compensation and never strips
+finalizers. The inherited Job controller/pod restart/backoff behavior can execute
+application code more than once. The no-duplicate guarantee concerns platform Job
+creation for a single operation step, not exactly-once application side effects.
+
+### Concurrency and scheduling
+
+Existing workflow cluster exclusivity still applies. For CronJob `Forbid` or
+`Replace`, review/execution conservatively refuse any existing nonterminal owned
+Job; `Replace` never authorizes deleting it. Active-job lists are bounded at 1,000
+objects and incomplete lists are refused. `Allow` permits existing Jobs. The
+independent CronJob scheduler and direct workload actions do not share an atomic
+lock with this action: coordinate schedules where strict business-level exclusion
+is needed. This action does not implement controller-wide concurrency guarantees.
+
+A recurring platform schedule binds the source UID and exact template hash, as well
+as frozen workflow inputs/generation. Each occurrence gets a new review and distinct
+Job name; retry of that occurrence keeps its original name. Changed/recreated source
+templates require renewed approval before more Jobs are created. Existing role,
+start deadline, busy-slot and pause/reapproval rules remain authoritative. Explicit
+recurring approval authorizes running the template again at later occurrences.
+
+Writers can inspect safe source metadata through audited no-store
+`POST /clusters/{cluster_id}/custom-workflows/cronjob-template` with `{namespace,name}`.
+Viewers cannot use the lookup/schema/run controls; scoped run history remains
+readable. Full template and desired Job payloads are encrypted. No migration is
+needed; database head stays `0020`. Restart API/worker and update the frontend.
+
+## Job-run validation — 2026-11-30
+
+All **381 combined backend checks** passed, including 36 Job-specific cases and
+shared image/rollback/branch/input/schedule/Command Center/orchestration/schema
+regressions. Coverage includes dry-run isolation, frozen private templates, strict
+action/kind constraints, source drift, unsupported selectors/controllers, standard
+defaulting and admission refusal, true terminal conditions, lost create responses,
+unknown/missing creation outcomes, UID replacement and name collisions, durable
+completion across checkpoint/TTL gaps, terminal failure, timeout/cancellation retry,
+concurrency policy, safe branch results, recurring template approval and role loss.
+The initial 32-case focused suite passed before the final recovery/access cases.
+
+Frontend type/lint, all 43 frontend tests, backend Ruff/format, full Mypy (192 files)
+and Job-module checks with untyped bodies checked passed. Both final production
+images built and packaged source matched the checkout. A separate real Fedora dry
+run verified default and generated-selector normalization against Kubernetes.
+
+Real Keycloak/browser/Fedora validation selected an existing suspended CronJob,
+inspected safe limits and reviewed the exact planned Job name with typed confirmation.
+A deliberate one-second completion timeout failed after creation; once the smoke
+Job completed, retry succeeded with the same UID/content and only one Job present.
+Changing the form afterward did not change the submitted source. A separate failing
+CronJob produced a terminal failed Job; retry reported that same failure and total
+Job count stayed two. Neither CronJob's schedule, suspension or template changed.
+Viewer lookup returned 403 and writer controls stayed hidden; an operator could
+inspect source limits and use writer controls. The final UI also showed a planned
+Job name and Jobs link for a review that was never submitted, without executing
+another Job.
+
+Test definitions and the dedicated UID-owned namespace were removed normally.
+Both Fedora nodes and all 17 original active pods remained Ready; local site/API,
+worker/beat and data services were healthy. No user workloads or host settings were
+changed. Ignored evidence is in `.tools/job-run-validation/`. These are supported
+local integration checks, not broader provider/HA certification. The user authorized
 committing and pushing this milestone after validation; later roadmap items have
 not started.

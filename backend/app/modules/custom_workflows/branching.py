@@ -82,6 +82,7 @@ def plan(api, doc, concrete, inputs):
                             "resource.restart",
                             "resource.rollout_undo",
                             "resource.set_image",
+                            "resource.run_job",
                         }:
                             dry_runs += 1
                             if dry_runs > MAX_DRY_RUNS:
@@ -120,6 +121,7 @@ def plan(api, doc, concrete, inputs):
                 "step_id": identifier,
                 **step.model_dump(),
                 **wf.images.public_changes(variants),
+                **wf.jobs.public_runs(variants),
                 "when": steps[-1]["when"],
                 "branch_preview": "runtime" if len(choices) > 1 else "will_run" if True in choices else "will_skip",
             }
