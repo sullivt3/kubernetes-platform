@@ -77,7 +77,7 @@ def plan(api, doc, concrete, inputs):
                         if live["metadata"].get("deletionTimestamp"):
                             raise InvalidStateError("A possible branch target is being deleted")
                         variant.update(path=path, uid=live["metadata"]["uid"], before=wf.fingerprint(live))
-                        if step.action in {"resource.scale", "resource.restart"}:
+                        if step.action in {"resource.scale", "resource.restart", "resource.rollout_undo"}:
                             dry_runs += 1
                             if dry_runs > MAX_DRY_RUNS:
                                 raise ValidationFailedError(

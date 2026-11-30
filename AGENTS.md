@@ -1133,6 +1133,70 @@ Final site/API readiness passed; local PostgreSQL/Redis/Keycloak remain healthy.
 The temporary rollback UI container from this milestone was removed after checking
 the final image. Both milestones were validated locally before publication was authorized.
 
+## Reviewed Deployment rollout undo — current handoff (2026-11-30)
+
+The user authorized the suggested next workflow action: reviewed Deployment rollout
+undo. Do not start later remediation, conversion services or observability items
+without direction. The user authorized committing and pushing this milestone
+after validation.
+
+`custom_workflows/rollout.py` implements bounded owned ReplicaSet history, strict
+previous-revision selection, pinned source UID/ownership/revision/template hash,
+revision-counter normalization and mandatory Deployment rollout verification.
+`resource.rollout_undo` requires Deployment, explicit positive integer revision and
+1–600 second timeout. Typed references support revision/timeout; replica overrides
+are refused. Review, content CAS, server dry runs and typed confirmation retain
+existing guards; only the historical pod template replaces current content, with
+pod-template-hash removed. Replicas/selector/other settings remain unchanged.
+
+New shared reviewed mutation payloads use hash_version 3. It excludes only the
+Deployment controller's top-level revision annotation beyond existing volatile
+metadata, and preserves its current value on write. Version 2 remains compatible;
+unversioned plans still fail closed. Command Center reuses this helper; no new
+Command Center command syntax is introduced. Readiness checks observed generation,
+updated/available replicas and old replica termination. Previous-generation failure
+conditions wait for controller observation. Failure, timeout, cancellation, edits
+and revocation stop later work, retaining accepted changes and the original timer.
+Retry recognizes accepted content/marker and does not reread renumbered history
+or write another undo. Branch results expose accepted/ready, not arbitrary fields.
+
+Schedule approval also pins source ReplicaSet UID/template hash. Rollback advances
+history; the originally requested revision can cease to exist, so later occurrences
+fail rather than follow a different source. New approval is required to change it.
+No database migration; head stays 0020. Restart API/worker and update UI to deploy.
+
+The editor offers a rollout undo template. Its typed run form includes searchable
+namespace/Deployment/revision selection using audited no-store writer-only POST
+`/clusters/{id}/custom-workflows/deployment-history`. History returns safe revision
+metadata/eligibility, no raw templates/env/change-cause. Input schemas include
+non-secret action names to enable the helper. Viewers retain scoped run history,
+without schema/lookup/run controls. Full templates/plans stay encrypted.
+
+See `documentation/custom-workflows.md#reviewed-deployment-rollout-undo` for syntax,
+compatibility, revision/history and scheduling limitations. Local evidence is kept
+in ignored `.tools/rollout-undo-validation/`. Further actions remain individually
+selected; roadmap order 13 records this first action rather than an unlimited catalog.
+
+Rollout undo validation: 37 final rollback/schema tests and 250 shared backend
+regressions passed (schema coverage overlaps). Early test-harness issues were
+corrected in the final suite. All 43 frontend tests, type/lint, Ruff/format, full
+Mypy 190 files and final rollout-module checks with untyped bodies checked passed.
+Both production images built; packaged source matched. Real OIDC/UI/Fedora verified
+searchable namespace/Deployment/revision choices and typed confirmation, accepted
+rollback from revision 2 to revision 1's template, deliberate one-second wait failure,
+then successful retry after readiness with the accepted marker/content unchanged.
+The controller renumbered source/current revision to 3; replica count stayed one.
+Viewer lookup was denied and writer controls hidden; operator safe lookup worked.
+Test definitions and UID-owned namespace were removed normally. Both nodes and all
+17 original active pods Ready; no user workload or host changes. Broader provider/HA
+certification remains separate. The user subsequently authorized publication.
+
+Current native PIDs: API 5368, worker 5369, beat 5370. UI/backend verification images
+use `phase8-workflow-undo` (local only). Earlier PIDs/tags are historical. Local
+site/API readiness and PostgreSQL/Redis/Keycloak health passed. The temporary
+rollback UI container created for this milestone was removed after validation.
+Evidence and source hashes: ignored `.tools/rollout-undo-validation/`.
+
 ## Local development and checks
 
 Database credentials have no shared default. Set `DATABASE_URL` explicitly and

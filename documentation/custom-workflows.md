@@ -26,7 +26,9 @@ steps:
     timeout_seconds: 120
 ```
 
-`cluster.check` requires a ready API and Ready nodes. Scaling supports Deployments
+`cluster.check` requires a ready API and Ready nodes. Reviewed `resource.rollout_undo`
+restores an explicit previous Deployment revision and verifies its rollout (see below).
+Scaling supports Deployments
 and StatefulSets, with 0–1,000 replicas. Restart supports Deployments. Readiness
 waits support Deployments, StatefulSets, DaemonSets, Pods and Jobs, using observed
 generation/replica readiness, Pod readiness/completion or Job completion as
@@ -127,7 +129,7 @@ constraints and their step parameters. `0`, `false` and an allowed empty string
 remain real defaults, not missing values. Omitted optional inputs use their saved
 defaults. Empty strings are supplied string values and must pass length/naming checks.
 
-Only `namespace`, `name`, `replicas` and `timeout_seconds` accept references.
+Only `namespace`, `name`, `replicas`, `revision` and `timeout_seconds` accept references.
 Actions and resource kinds remain fixed. References can fill only parameters that
 the chosen action actually uses; a restart cannot declare a replica-count input. Whole-value references preserve their
 primitive type: a replica count must reference an integer, not a numeric string or
@@ -267,6 +269,7 @@ Successful actions expose only these results:
 | `cluster.check` | `ready_nodes`: positive integer; the API and every observed node must be Ready |
 | `resource.scale`, `resource.restart` | `accepted`: boolean `true`; this does not imply workload readiness |
 | `resource.wait` | `ready`: boolean `true` |
+| `resource.rollout_undo` | `accepted` and `ready`: boolean `true`, only after rollout verification |
 
 A skipped producer exposes only `status`. Comparing one of its missing result
 fields evaluates false, including `ne`; use `status == skipped` for an else path.
@@ -456,3 +459,124 @@ Evidence remains in ignored `.tools/scheduling-validation/`. These checks cover
 this local supported configuration; broader provider/HA certification remains
 separate. The user authorized committing and pushing branching and scheduling
 after this validation.
+
+## Reviewed Deployment rollout undo
+
+Use **Use rollout undo example** when creating a workflow. It declares namespace,
+Deployment name, explicit revision and readiness timeout inputs. In the run form,
+**Choose a retained Deployment revision** provides searchable namespace, Deployment
+and revision lists. Click **Load Deployment revisions** after selecting the target;
+choose a distinct older revision. The numeric input also accepts an explicit
+revision. Changing inputs clears the review. Review the target and revision, then
+type the workflow name to execute.
+
+```yaml
+steps:
+  - id: restore
+    action: resource.rollout_undo
+    kind: Deployment
+    namespace: default
+    name: my-app
+    revision: 2
+    timeout_seconds: 120
+```
+
+The action supports Deployments only. `revision` is required, strictly an integer
+from 1 to 1,000,000,000, and may use a whole integer input reference. There is no
+implicit latest/previous revision and revision zero is refused. Timeout is 1–600
+seconds and also supports an integer input reference. `replicas` overrides are
+refused for this action. The target must be unpaused and have a controller-recorded
+current revision greater than the requested one.
+
+Review reads retained ReplicaSets controlled by that exact Deployment UID. It
+rejects missing/deleting history, duplicate revision numbers, foreign ownership,
+a current/future revision or a template already matching the Deployment. The
+namespace ReplicaSet list is bounded at 1,000 objects; a partial/paginated inventory
+is refused rather than selecting from incomplete history. History lookup exposes
+revision numbers, ReplicaSet names and eligibility, never raw pod templates,
+container environments, change-cause annotations or workload YAML. It requires
+cluster write access and is audited; viewers cannot use it.
+
+The encrypted review binds Deployment UID/content, source ReplicaSet UID,
+controller ownership, exact revision and normalized pod-template hash. The desired
+change replaces `.spec.template` with the reviewed historical template, removing
+the controller's `pod-template-hash` label. Replica count, selector, strategy and
+other Deployment fields remain as reviewed. Normal server-side dry run/admission
+checks run during review and again before the conditional write. Source history
+is rechecked before acceptance. Recreated or edited history requires a new review.
+Raw templates, including any literal environment values, remain encrypted.
+
+New workflow mutation plans use fingerprint version 3, which tolerates only the
+Deployment controller's top-level revision annotation in addition to existing
+server-managed noise. Execution preserves its current value instead of overwriting
+it with the reviewed counter. All other content and UID guards remain. Existing
+version-2 plans retain their original validation; unversioned older plans still
+require a fresh review. Shared reviewed Command Center mutations use the same
+helper and compatibility rules.
+
+Acceptance is followed by mandatory rollout verification in the same workflow
+step. The controller must observe the accepted generation; failure conditions
+from the previous generation are ignored while waiting for that observation.
+The desired replicas must be updated and available, with old replicas terminated.
+An observed progress-deadline failure, pause, content drift, deletion/replacement
+or timeout fails the action. Permission, definition and schedule guards continue
+during the wait. The wait's original start time persists across retry.
+
+A timeout or cancellation after acceptance leaves the restored template in place.
+Retry recognizes the exact accepted marker/content and resumes verification rather
+than selecting history or writing another undo. This matters because Kubernetes
+can renumber the source ReplicaSet to a new current revision during rollback.
+See the [Kubernetes revision annotation reference](https://kubernetes.io/docs/reference/labels-annotations-taints/#deployment-kubernetes-io-revision)
+and [rollout undo reference](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_undo/).
+A retry can report success once the reviewed rollout is Ready; it cannot overwrite
+a concurrent edit. Branches can use `restore.accepted`, `restore.ready` or its
+completed/skipped status. Failed rollback actions stop the run and do not select
+a catch-failure branch. A static false branch does not fetch history.
+
+Scheduling uses the same action under existing explicit recurring approval. Its
+approved bindings include the source ReplicaSet UID and template hash as well as
+the Deployment UID. A future occurrence must not silently follow a different
+ReplicaSet/template under the same revision number. Since rollback advances history,
+the original revision may no longer exist afterward: such a future run fails and
+needs a new reviewed approval. Schedules do not continuously pin a Deployment to
+an old revision; coordinate with external workload controllers before approving.
+
+No database migration is needed; head stays `0020`. Restart API/worker and update
+the frontend. The bounded catalog adds this one action; other workflow actions and
+additional remediation runbooks still require separate selection.
+
+The history helper uses audited, no-store
+`POST /clusters/{cluster_id}/custom-workflows/deployment-history` with
+`{namespace, name}`. Input-schema responses also include the action names so the
+UI can offer this helper without revealing full workflow YAML.
+
+## Rollout undo validation — 2026-11-30
+
+The final rollback/schema suite passed 37 checks. It covers strict revisions and
+typed references, private review/history data, foreign/missing/ambiguous/deleting
+history, UID/owner/revision/template drift, admission refusal, target content drift,
+partial history, readiness/old replica termination, progress failure, stale previous
+generation failures, cancellation after acceptance, retry through controller revision
+renumbering, branch joins/static skips, recurring source bindings and current roles.
+The combined run also passed 250 shared workflow/branching/input/scheduling/Command
+Center mutation/orchestration/schema regressions (schema coverage overlaps).
+All 43 frontend tests, frontend type/lint, backend Ruff/format, full Mypy (190 files)
+and final rollout-module checks with untyped bodies checked passed. Both production
+images built and packaged source hashes matched the checkout.
+
+Real Keycloak/browser/Fedora validation created two healthy revisions of an owned
+Deployment, selected revision 1 through searchable lists, reviewed the exact target
+and required typed confirmation. A deliberate one-second readiness timeout failed
+after the historical template was accepted. Once its pods became Ready, retry
+completed without changing the accepted marker/content or issuing a second undo.
+Kubernetes had renumbered that source ReplicaSet and Deployment to revision 3;
+replicas remained one. The history picker refreshed to the new current revision.
+Viewer lookup returned 403 with run controls hidden; an operator could inspect
+safe history and see the writer controls.
+
+Definitions and the UID-owned namespace were deleted normally. Both Fedora nodes
+and all 17 original active pods remained Ready; local API/worker/beat/UI and data
+services were healthy afterward. No user workloads or host settings were changed.
+Ignored evidence is in `.tools/rollout-undo-validation/`. This is local integration
+evidence, not provider/HA certification. The user authorized committing and pushing
+this feature after validation; later roadmap items have not started.

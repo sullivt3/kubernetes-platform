@@ -11,7 +11,7 @@ export type Variable = {
   min_length?: number;
   max_length?: number;
 };
-export type InputSchema = { generation: number; variables: Record<string, Variable> };
+export type InputSchema = { actions?: string[]; generation: number; variables: Record<string, Variable> };
 export type DraftInputs = Record<string, string>;
 
 export function defaultInputs(schema: InputSchema): DraftInputs {

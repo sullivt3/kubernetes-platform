@@ -3,14 +3,14 @@
 import uuid
 
 from fastapi import APIRouter, Depends, Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from app.api.auth import get_principal
 from app.api.deps import get_kubernetes_service
 from app.api.routes.operations import OperationDetail
 from app.core.principal import Principal
-from app.modules.custom_workflows import branching, scheduling
+from app.modules.custom_workflows import branching, rollout, scheduling
 from app.modules.custom_workflows import service as workflows
 from app.modules.custom_workflows.models import CustomWorkflow
 from app.modules.kubernetes import reviewed_operations as tasks
@@ -218,3 +218,41 @@ def pause_schedule(
     service: KubernetesService = Depends(get_kubernetes_service),
 ):
     return scheduling.pause(service, principal, cluster_id, workflow_id, body)
+
+
+class DeploymentHistoryInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    namespace: str = Field(pattern=workflows.DNS, max_length=63)
+    name: str = Field(pattern=r"^[a-z0-9](?:[-a-z0-9.]*[a-z0-9])?$", max_length=253)
+
+
+@router.post("/deployment-history")
+def deployment_history(
+    cluster_id: uuid.UUID,
+    body: DeploymentHistoryInput,
+    response: Response,
+    principal: Principal = Depends(get_principal),
+    service: KubernetesService = Depends(get_kubernetes_service),
+):
+    from app.modules.auditing import service as audit
+    from app.modules.kubernetes.custom_resources import request
+    from app.modules.organizations.policy import require
+
+    require(principal, "clusters.write")
+    response.headers["Cache-Control"] = "no-store"
+    cluster, api = service.api(principal, cluster_id)
+    try:
+        deployment = request(api, "GET", f"/apis/apps/v1/namespaces/{body.namespace}/deployments/{body.name}")
+        result = rollout.public_history(api, deployment)
+    finally:
+        api.close()
+    audit.record(
+        service.session,
+        principal=principal,
+        action="custom_workflow.rollout_history",
+        resource_type="cluster",
+        resource_id=cluster.id,
+        details={"namespace": body.namespace, "name": body.name},
+    )
+    service.session.commit()
+    return result

@@ -1,6 +1,6 @@
 # Phase 8 remaining work
 
-Updated 2026-11-30 with GitOps integrations, typed custom workflow inputs, branching and scheduling.
+Updated 2026-11-30 with GitOps integrations, typed custom workflow inputs, branching, scheduling and reviewed Deployment rollout undo.
 This is the implementation backlog for
 the remaining Phase 8 capabilities discussed with the user. Items below are
 planned unless their status states otherwise. Implement one feature at a time; finish
@@ -28,9 +28,11 @@ Do not reopen these as unfinished preload-only work.
 
 The user intends to finish the remaining capabilities one feature at a time.
 The three interactive features and GitOps extensions through Flux are implemented
-and validated within the documented supported scope. Typed custom workflow inputs
+and validated within the documented supported scope. Typed custom workflow inputs,
 branching and daily/weekly scheduling are also implemented. The next listed extension
-is additional workflow actions; choose actions with the user before starting them.
+is additional remediation actions; choose a runbook with the user before starting it.
+Deployment rollout undo is the first additional workflow action; further actions
+still require individual selection.
 The user can steer the proposed sequence below.
 
 | Order | Feature | Status |
@@ -47,7 +49,7 @@ The user can steer the proposed sequence below.
 | 10 | Custom workflow typed variables | Implemented; strict scalar schemas/defaults/bounds, safe parameter references, encrypted frozen plans and dynamic UI; live Fedora/OIDC run and access checks passed |
 | 11 | Custom workflow branching | Implemented; bounded typed predicates, reviewed correlated paths, durable decisions/skips and retry; both live Fedora paths and failed-wait recovery verified |
 | 12 | Custom workflow scheduling | Implemented; administrator-approved timezone/day/time rules, frozen inputs/target identities, fresh per-run reviews, pause/reapproval and skip-on-missed/busy policy; 31 final scheduling/schema checks and real Fedora beat/worker/OIDC validation passed |
-| 13 | Additional workflow actions | Planned; choose actions individually |
+| 13 | Additional workflow actions | Deployment rollout undo implemented with pinned history, dry runs, confirmation and mandatory readiness; 37 rollback/schema checks and live Fedora timeout/retry verified; choose further actions individually |
 | 14 | Additional remediation actions | Planned; choose runbooks individually |
 | 15 | Generate/package/deploy CRD conversion services | Planned; conversion semantics required |
 | 16 | External alert notifications | Planned; towards end of Phase 8 |

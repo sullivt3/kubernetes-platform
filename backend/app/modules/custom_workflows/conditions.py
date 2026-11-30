@@ -19,6 +19,7 @@ RESULT_FIELDS = {
     "resource.scale": {"accepted": "boolean"},
     "resource.restart": {"accepted": "boolean"},
     "resource.wait": {"ready": "boolean"},
+    "resource.rollout_undo": {"accepted": "boolean", "ready": "boolean"},
 }
 COMPARISONS = {
     "eq": operator.eq,

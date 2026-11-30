@@ -22,7 +22,7 @@ from app.core.errors import (
 )
 from app.core.secrets import SealedSecret
 from app.modules.auditing import service as audit
-from app.modules.custom_workflows import branching
+from app.modules.custom_workflows import branching, rollout
 from app.modules.custom_workflows.inputs import Document, ReviewInput, Step, parse_document, resolve
 from app.modules.custom_workflows.models import CustomWorkflow
 from app.modules.gitops.pruning import ready
@@ -123,6 +123,7 @@ def input_schema(service, principal, cluster_id, workflow_id):
     service.session.commit()
     return {
         "generation": row.generation,
+        "actions": list(dict.fromkeys(step.action for step in doc.steps)),
         "variables": {name: variable.public() for name, variable in doc.variables.items()},
     }
 
@@ -186,13 +187,18 @@ def mutation_fingerprint(obj):
 
 def prepare_mutation(api, step, live, marker):
     """Review one bounded change, preserving all unrelated fields and metadata."""
-    if step.action not in {"resource.scale", "resource.restart"} or live["metadata"].get("deletionTimestamp"):
+    if step.action not in {"resource.scale", "resource.restart", "resource.rollout_undo"} or live["metadata"].get(
+        "deletionTimestamp"
+    ):
         raise InvalidStateError("Invalid or deleting mutation target")
     desired = copy.deepcopy(live)
     desired.pop("status", None)
     desired["metadata"].pop("managedFields", None)
     if step.action == "resource.scale":
         desired.setdefault("spec", {})["replicas"] = step.replicas
+    elif step.action == "resource.rollout_undo":
+        source = rollout.select_source(api, step, live)
+        desired["spec"]["template"] = rollout.template(source)
     else:
         desired["spec"]["template"].setdefault("metadata", {}).setdefault("annotations", {})[
             "kubectl.kubernetes.io/restartedAt"
@@ -200,15 +206,16 @@ def prepare_mutation(api, step, live, marker):
     desired["metadata"].setdefault("annotations", {})[MARKER] = marker
     path = path_for(step)
     planned = request(api, "PUT", path, body=desired, params={"dryRun": "All", "fieldValidation": "Strict"})
-    if mutation_fingerprint(planned) != mutation_fingerprint(desired):
+    if rollout.fingerprint(planned) != rollout.fingerprint(desired):
         raise InvalidStateError("Admission changes fields beyond the bounded action")
     return {
+        **({"undo_source": rollout.source_binding(source, live)} if step.action == "resource.rollout_undo" else {}),
         "path": path,
         "uid": live["metadata"]["uid"],
-        "before": mutation_fingerprint(live),
+        "before": rollout.fingerprint(live),
         "desired": desired,
-        "after": mutation_fingerprint(planned),
-        "hash_version": 2,
+        "after": rollout.fingerprint(planned),
+        "hash_version": 3,
         "marker": marker,
     }, planned
 
@@ -216,23 +223,30 @@ def prepare_mutation(api, step, live, marker):
 def apply_mutation(api, item, reauthorize):
     """UID/content guards plus resourceVersion CAS; replay only an exact owned result."""
     reauthorize()
-    if item.get("hash_version") != 2:
+    if item.get("hash_version") not in {2, 3}:
         raise InvalidStateError("Mutation review predates stronger content guards; review again")
+    digest = rollout.fingerprint if item["hash_version"] == 3 else mutation_fingerprint
     live = request(api, "GET", item["path"])
     if live["metadata"]["uid"] != item["uid"] or live["metadata"].get("deletionTimestamp"):
         raise InvalidStateError("Mutation target identity changed")
     already = (live["metadata"].get("annotations") or {}).get(MARKER) == item["marker"]
-    if mutation_fingerprint(live) != (item["after"] if already else item["before"]):
+    if digest(live) != (item["after"] if already else item["before"]):
         raise ConflictError("Mutation target changed after review")
     if not already:
+        if item.get("undo_source"):
+            rollout.check_source(api, item["undo_source"])
         desired = copy.deepcopy(item["desired"])
+        if item["hash_version"] == 3:
+            rollout.preserve_revision(desired, live)
         desired["metadata"]["resourceVersion"] = live["metadata"]["resourceVersion"]
         planned = request(api, "PUT", item["path"], body=desired, params={"dryRun": "All", "fieldValidation": "Strict"})
-        if mutation_fingerprint(planned) != item["after"]:
+        if digest(planned) != item["after"]:
             raise ConflictError("Admission changed after review; review again")
         reauthorize()
+        if item.get("undo_source"):
+            rollout.check_source(api, item["undo_source"])
         live = request(api, "PUT", item["path"], body=desired, params={"fieldValidation": "Strict"})
-    if mutation_fingerprint(live) != item["after"]:
+    if digest(live) != item["after"]:
         raise ConflictError("Admission changed the accepted action; completed writes are retained")
     return live
 
@@ -266,7 +280,7 @@ def build_review(service, principal, cluster_id, workflow_id, body: ReviewInput 
                 if live["metadata"].get("deletionTimestamp"):
                     raise InvalidStateError("A workflow target is being deleted")
                 item.update(path=path, uid=live["metadata"]["uid"], before=fingerprint(live))
-                if step.action in {"resource.scale", "resource.restart"}:
+                if step.action in {"resource.scale", "resource.restart", "resource.rollout_undo"}:
                     prepared, planned = prepare_mutation(api, step, live, nonce + ":" + str(index))
                     item.update(prepared)
                     snapshots[path] = planned
@@ -356,7 +370,10 @@ def perform_step(ctx, api, payload, spec, item, step):
                 guard(ctx, payload)
 
             live = apply_mutation(api, item, reauthorize)
-            result = {"uid": live["metadata"]["uid"], "accepted": True}
+            if step.action == "resource.rollout_undo":
+                result = rollout.wait_ready(ctx, api, payload, spec, item, step, live)
+            else:
+                result = {"uid": live["metadata"]["uid"], "accepted": True}
     return result
 
 

@@ -15,12 +15,19 @@ from app.modules.helm.catalog import values as validate_mapping
 from app.modules.kubernetes.custom_resources import DNS, NAME
 
 REFERENCE = re.compile(r"\$\{\{\s*inputs\.([a-z][a-z0-9_]{0,31})\s*\}\}")
-FIELDS = {"namespace": "string", "name": "string", "replicas": "integer", "timeout_seconds": "integer"}
+FIELDS = {
+    "namespace": "string",
+    "name": "string",
+    "replicas": "integer",
+    "timeout_seconds": "integer",
+    "revision": "integer",
+}
 ACTION_FIELDS = {
     "cluster.check": set(),
     "resource.scale": {"namespace", "name", "replicas"},
     "resource.restart": {"namespace", "name"},
     "resource.wait": {"namespace", "name", "timeout_seconds"},
+    "resource.rollout_undo": {"namespace", "name", "revision", "timeout_seconds"},
 }
 
 
@@ -97,10 +104,11 @@ class Variable(BaseModel):
 
 class Step(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["cluster.check", "resource.scale", "resource.restart", "resource.wait"]
+    action: Literal["cluster.check", "resource.scale", "resource.restart", "resource.wait", "resource.rollout_undo"]
     kind: Literal["Deployment", "StatefulSet", "DaemonSet", "Pod", "Job"] = "Deployment"
     namespace: str = Field(default="default", pattern=DNS, max_length=63)
     name: str = Field(default="", pattern=r"^$|" + NAME, max_length=253)
+    revision: int | None = Field(default=None, ge=1, le=1000000000, strict=True)
     replicas: int | None = Field(default=None, ge=0, le=1000, strict=True)
     timeout_seconds: int = Field(default=120, ge=1, le=600, strict=True)
 
@@ -114,6 +122,13 @@ class Step(BaseModel):
             raise ValueError("Scaling requires a Deployment/StatefulSet and replica count")
         if self.action == "resource.restart" and self.kind != "Deployment":
             raise ValueError("Restart supports Deployments")
+        if self.action == "resource.rollout_undo":
+            if self.kind != "Deployment" or self.revision is None or self.replicas is not None:
+                raise ValueError(
+                    "Rollout undo requires a Deployment, explicit previous revision and no replica override"
+                )
+        elif self.revision is not None:
+            raise ValueError("Revision is used only by rollout undo")
         return self
 
 
@@ -121,10 +136,11 @@ class TemplateStep(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: StepId | None = None
     when: Condition | None = None
-    action: Literal["cluster.check", "resource.scale", "resource.restart", "resource.wait"]
+    action: Literal["cluster.check", "resource.scale", "resource.restart", "resource.wait", "resource.rollout_undo"]
     kind: Literal["Deployment", "StatefulSet", "DaemonSet", "Pod", "Job"] = "Deployment"
     namespace: StrictStr = "default"
     name: StrictStr = ""
+    revision: StrictInt | StrictStr | None = None
     replicas: StrictInt | StrictStr | None = None
     timeout_seconds: StrictInt | StrictStr = 120
 
