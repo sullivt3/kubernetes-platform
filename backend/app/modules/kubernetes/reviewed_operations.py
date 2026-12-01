@@ -23,7 +23,7 @@ from app.modules.organizations.policy import require
 from app.orchestration.models import Operation
 from app.orchestration.workflow import OperationCancelledError, StepFailedError, StepSkipped
 
-CATEGORIES = {"custom_workflow", "storage_migration", "conversion_webhook", "command_center"}
+CATEGORIES = {"custom_workflow", "storage_migration", "conversion_webhook", "command_center", "conversion_service"}
 
 
 class ReviewedParams(ConnectParams):
@@ -31,9 +31,10 @@ class ReviewedParams(ConnectParams):
     step_count: int = Field(ge=1, le=20)
 
 
-def persist(service, principal, cluster, category, name, payload, summary):
+def persist(service, principal, cluster, category, name, payload, summary, *, review_id=None):
     sealed = service.secret_store.seal(json.dumps(payload).encode())
     row = CustomResourceReview(
+        **({"id": review_id} if review_id else {}),
         organization_id=cluster.organization_id,
         project_id=cluster.project_id,
         cluster_id=cluster.id,

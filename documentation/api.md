@@ -516,3 +516,28 @@ The existing policy PUT accepts `replace_pods` (default true), `restart_deployme
 enabled detectors; neither mutates Kubernetes. Approval submits the exclusive tracked
 `cluster.remediation.restart_deployment` operation. See the monitoring guide for
 eligibility, budget reservation, expiry and accepted-rollout recovery semantics.
+
+
+Generated conversion services reuse encrypted reviews and tracked operations:
+
+- `GET /clusters/{id}/custom-resources/conversion-service-capabilities` returns the
+  default pinned Python image and packaged source hash.
+- `POST .../conversion-service-reviews` reviews `install`, `scale`, `rotate`,
+  `rollback` or `remove`, binding revealed CRD name/UID/content, namespace and Service.
+  Install declares source/target versions, complete `mapping`, digest-pinned official
+  Python image and 1–3 replicas. Rollback selects `rollback_review_id`;
+  interrupted-install cleanup can select `cleanup_review_id`. `orphan_cleanup: true`
+  permits remove only when the original definition is absent.
+- `POST .../automation-run` accepts category `conversion_service`, encrypted review
+  ID and typed full-definition-name confirmation; submits `cluster.crd.conversion_service`.
+- `POST .../conversion-service-reviews/{id}/source/reveal` audits and returns frozen
+  source/contract and public CA, never private keys. Review ownership is required.
+- `GET .../conversion-services` returns scoped safe installed/orphan inventory and
+  certificate expiries. Existing `definition-operations` includes generated service
+  review summaries and operation/progress links.
+
+Responses use no-store. Lifecycle mutations require administrator and cluster write
+access; worker authority/identity checks repeat before actions/waits. Deployment
+never enables CRD conversion; use the separate conversion review/configuration route.
+See [generated conversion services](generated-conversion-services.md) for schema,
+TLS, protocol, retry and cleanup limits. Database head remains 0021.

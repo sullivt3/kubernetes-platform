@@ -13,7 +13,7 @@ from app.api.deps import get_kubernetes_service
 from app.api.routes.operations import OperationDetail
 from app.core.errors import ValidationFailedError
 from app.core.principal import Principal
-from app.modules.kubernetes import crd_operations, reviewed_operations
+from app.modules.kubernetes import conversion_service, crd_operations, reviewed_operations
 from app.modules.kubernetes.crd_operations import ConversionInput, MigrationInput
 from app.modules.kubernetes.custom_resource_models import CustomResourceReview
 from app.modules.kubernetes.custom_resources import (
@@ -221,7 +221,7 @@ def conversion_review(
 
 
 class AutomationRun(ExecuteInput):
-    category: Literal["storage_migration", "conversion_webhook"]
+    category: Literal["storage_migration", "conversion_webhook", "conversion_service"]
 
 
 @router.post("/automation-run", status_code=202)
@@ -231,7 +231,11 @@ def automation_run(
     principal: Principal = Depends(get_principal),
     service: KubernetesService = Depends(get_kubernetes_service),
 ):
-    operation_type = "cluster.crd.migrate" if body.category == "storage_migration" else "cluster.crd.conversion"
+    operation_type = {
+        "storage_migration": "cluster.crd.migrate",
+        "conversion_webhook": "cluster.crd.conversion",
+        "conversion_service": conversion_service.WORKFLOW,
+    }[body.category]
     operation = reviewed_operations.submit(
         service,
         principal,
@@ -240,7 +244,7 @@ def automation_run(
         body.confirm,
         body.category,
         operation_type,
-        lambda _: 3 if body.category == "storage_migration" else 1,
+        lambda _: 3 if body.category == "storage_migration" else 2 if body.category == "conversion_service" else 1,
     )
     return OperationDetail.model_validate(operation)
 
@@ -259,7 +263,9 @@ def definition_operations(
         select(CustomResourceReview)
         .where(
             CustomResourceReview.cluster_id == cluster_id,
-            CustomResourceReview.specification["category"].as_string().in_(["storage_migration", "conversion_webhook"]),
+            CustomResourceReview.specification["category"]
+            .as_string()
+            .in_(["storage_migration", "conversion_webhook", "conversion_service"]),
             CustomResourceReview.specification["name"].as_string() == name,
         )
         .order_by(CustomResourceReview.created_at.desc())
@@ -276,3 +282,53 @@ def definition_operations(
         }
         for r in rows
     ]
+
+
+@router.post("/conversion-service-reviews")
+def generated_conversion_review(
+    cluster_id: uuid.UUID,
+    body: conversion_service.ServiceInput,
+    response: Response,
+    principal: Principal = Depends(get_principal),
+    service: KubernetesService = Depends(get_kubernetes_service),
+):
+    no_store(response)
+    return conversion_service.review(service, principal, cluster_id, body)
+
+
+@router.post("/conversion-service-reviews/{review_id}/source/reveal")
+def generated_conversion_source(
+    cluster_id: uuid.UUID,
+    review_id: uuid.UUID,
+    response: Response,
+    principal: Principal = Depends(get_principal),
+    service: KubernetesService = Depends(get_kubernetes_service),
+):
+    no_store(response)
+    return conversion_service.reveal(service, principal, cluster_id, review_id)
+
+
+@router.get("/conversion-service-capabilities")
+def generated_conversion_capabilities(
+    cluster_id: uuid.UUID,
+    response: Response,
+    principal: Principal = Depends(get_principal),
+    service: KubernetesService = Depends(get_kubernetes_service),
+):
+    service.cluster(principal, cluster_id)
+    no_store(response)
+    return {
+        "image": conversion_service.DEFAULT_IMAGE,
+        "source_sha256": conversion_service.hashlib.sha256(conversion_service.source().encode()).hexdigest(),
+    }
+
+
+@router.get("/conversion-services")
+def generated_conversion_services(
+    cluster_id: uuid.UUID,
+    response: Response,
+    principal: Principal = Depends(get_principal),
+    service: KubernetesService = Depends(get_kubernetes_service),
+):
+    no_store(response)
+    return conversion_service.inventory(service, principal, cluster_id)

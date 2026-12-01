@@ -12,6 +12,7 @@ from app.modules.helm import service as helm_workflows  # noqa: F401
 from app.modules.infrastructure import provider_workflows  # noqa: F401
 from app.modules.infrastructure import workflows as machine_workflows  # noqa: F401
 from app.modules.kubernetes import (  # noqa: F401
+    conversion_service,
     crd_operations,
     dns,
     log_collection,

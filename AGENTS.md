@@ -138,7 +138,7 @@ Context reviewed **2026-11-30**. The monitoring/logging milestone is implemented
 | 5 — Lifecycle | Node add/remove, HA, load balancing, upgrades/deletion, cloud VM provisioning, managed EKS/AKS/GKE lifecycle and additional distribution paths implemented, with preview boundaries. |
 | 6 — Networking/storage | Services, Ingress, Gateway API, NetworkPolicies, DNS diagnostics, PV/PVC/StorageClasses/attachments/CSI inventory, NFS CSI lifecycle, quotas and limits implemented. Dedicated CSI integrations beyond NFS are absent. |
 | 7 — Enterprise | **In progress.** OIDC, browser sessions, database-controlled organization/project memberships, application permissions, tenant scoping and administration UI implemented. Validation and further features remain pending. |
-| 8 — Advanced operations | **In progress.** Monitoring/logging, approval-controlled stateless pod replacement and Deployment restart remediation, and Helm release management implemented. Helm covers public/private HTTPS repositories and OCI registries, encrypted authentication, chart/version browsing, editable values reviews and install/upgrade/rollback/uninstall. GitOps HTTPS/SSH sources, manual sync, opt-in automatic reconciliation and guarded pruning are implemented; installed CRD discovery and reviewed instance CRUD are implemented; guarded lifecycle of platform-installed definitions is implemented; reviewed custom workflows with typed run inputs, durable conditional branches, approved daily/weekly schedules, Deployment image updates, rollout undo and CronJob-based Job execution, native/manual storage migration and Service-backed conversion configuration are implemented; a focused Command Center summary runner is implemented; selected reviewed command mutations are implemented; interactive administrator and namespace-scoped read-only operator sessions, opt-in approved public HTTPS/OCI access and encrypted output recording are implemented; GitOps Helm/Kustomize rendering, signed webhooks and scoped existing Argo CD/Flux controls are implemented; write-capable scoped profiles and broader workflow actions remain planned. External alert notifications and observability host-loss recovery are scheduled towards the end of Phase 8. |
+| 8 — Advanced operations | **In progress.** Monitoring/logging, approval-controlled stateless pod replacement and Deployment restart remediation, and Helm release management implemented. Helm covers public/private HTTPS repositories and OCI registries, encrypted authentication, chart/version browsing, editable values reviews and install/upgrade/rollback/uninstall. GitOps HTTPS/SSH sources, manual sync, opt-in automatic reconciliation and guarded pruning are implemented; installed CRD discovery and reviewed instance CRUD are implemented; guarded lifecycle of platform-installed definitions is implemented; reviewed custom workflows with typed run inputs, durable conditional branches, approved daily/weekly schedules, Deployment image updates, rollout undo and CronJob-based Job execution, native/manual storage migration, Service-backed conversion configuration and generated reversible scalar conversion services with reviewed TLS lifecycle are implemented; a focused Command Center summary runner is implemented; selected reviewed command mutations are implemented; interactive administrator and namespace-scoped read-only operator sessions, opt-in approved public HTTPS/OCI access and encrypted output recording are implemented; GitOps Helm/Kustomize rendering, signed webhooks and scoped existing Argo CD/Flux controls are implemented; write-capable scoped profiles and broader workflow actions remain planned. External alert notifications and observability host-loss recovery are scheduled towards the end of Phase 8. |
 
 Preview integrations perform real operations; they are not demonstrations. Documentation records live local Docker/kubeadm validation, including HA failover. Cloud providers, Proxmox, vSphere, newer distribution paths and NFS CSI still require relevant live validation. Simulator tests do not establish production readiness.
 
@@ -1401,6 +1401,92 @@ packaged backend source files and running frontend feature sources matched. API,
 proxy/UI readiness returned 200; PostgreSQL/Redis/Keycloak healthy. Only the rollback
 UI container created for this milestone was removed. Evidence is ignored under
 `.tools/remediation-restart-validation/`. Earlier process IDs/tags are historical.
+
+## Generated CRD conversion services — current handoff (2026-11-30)
+
+The user asked to complete remaining CRD work and selected **explicit reversible
+mappings with a sample CRD**. Roadmap item 15 is implemented within that contract.
+Do not start external notifications/host-loss recovery without direction. The user authorized committing and pushing this milestone after validation.
+
+`kubernetes/conversion_service.py` generates encrypted reviewed plans and registers
+`cluster.crd.conversion_service`. The dependency-free `conversion_runtime/server.py`
+is mounted with its compiled contract from an immutable ConfigMap onto a reviewed,
+digest-pinned official Python image. No image publication or arbitrary code/expression
+execution is involved. Source/contract SHA-256 and image provenance are reviewed;
+audited source downloads contain frozen source/contract/public CA, never private keys.
+Existing CustomResourceReview storage is reused; no migration, head remains **0021**.
+Shared `reviewed_operations.persist` can accept a preallocated review ID to bind
+immutable resource annotations to the actual encrypted review row.
+
+Supported generation is exactly two declared versions, <=32 explicitly bijective
+scalar spec fields, compatible types/constraints/nullable/default/requiredness and
+unchanged other schemas. Nested/array/arbitrary business transformations and lossy
+conversions are refused. Kind/metadata/status/order/UIDs remain unchanged; absent
+optional values stay absent and Kubernetes supplies declared defaults. Unknown or
+invalid inputs fail the whole bounded batch. Sample Message CRD/mapping live under
+`infrastructure/conversion/`. External application converters remain supported
+through the existing separate Service-backed conversion configuration workflow.
+
+Runtime uses TLS 1.2+, ConversionReview v1, 1 MiB/100-object limits, eight handlers,
+socket timeouts and static sanitized failures. It logs no payloads, makes no outbound
+calls, mounts no Kubernetes credential, and runs non-root with read-only root,
+capabilities dropped, RuntimeDefault seccomp and resource limits. Deployment offers
+1–3 replicas, zero unavailable and positive surge. Source/TLS assets are immutable.
+The CA key stays encrypted in platform storage; only serving keys reach pods.
+
+UI under Configuration → Custom resources → revealed managed definition supports
+reviewed install, scale, 90-day serving renewal, explicit installed-revision rollback
+and reference/UID/content-guarded removal. One-year CA renewal uses a parallel Service
+and a **separate reviewed CRD cutover**, retaining the old endpoint for conditional
+configuration rollback. Deployment itself never enables conversion or migrates storage.
+Installed converter inventory exposes safe certificate expiries and reviewed orphan
+cleanup after CRD removal. Interrupted installs can select their original install
+review for cleanup. Namespace/definition identity, current grants, cancellation,
+complete inventories, reference checks and deletion preconditions apply throughout.
+No force deletion/finalizer removal. Accepted resources remain on failure/cancel.
+Durable per-resource write intent adopts exact accepted content on retry and refuses
+another write when an earlier uncertain result is absent. Recorded Deployment/Service
+UIDs and retained-asset UIDs are checked across later reviews, not just within one
+operation. Explicit original-review cleanup can bind an unacknowledged created
+resource for deletion, while ordinary actions reject uncertain/replaced identities. Original wait timer persists.
+
+Real Kubernetes list items omit type metadata; retained ConfigMap/Secret list items
+are normalized before hash comparisons. Provisional Service dry-run IPs must never
+be sent as actual allocations: clusterIP/clusterIPs are excluded from service hashes
+and omitted from creation, while real Service UID, selector/ports/type and other
+behavior remain bound. Deployment UID is guarded separately from content because
+new reviewed manifests have no UID. Strict dry-run default handling refuses injected
+privilege/sidecars. Tests cover these live-discovered distinctions.
+
+Live Keycloak/UI/Celery/Fedora passed typed deployment, audited source/public-CA
+reveal, separate configuration, actual writes/reads through both versions, unchanged
+UIDs/values/defaults, a two-instance Verified probe, scale, renewal, installed rollback,
+reference-protected removal and viewer/operator mutation denial with hidden controls.
+A parallel fresh-CA Service cutover retained readable existing objects, then old-service
+removal, UID-bound instance deletion, empty CRD removal and UI-reviewed orphan cleanup
+passed. Initial strict review/install/cleanup attempts exposed TCP-default, provisional
+IP and list-TypeMeta cases; corrected repeat validation passed. Only the two UID-owned
+fixture namespaces/definitions/instances/resources and 21 encrypted fixture review rows
+were removed; test operation history remains. No host/user workload changes.
+See `documentation/generated-conversion-services.md` for full limits. Broader HA/
+provider certification, arbitrary application semantics, storage certification and
+API-version retirement remain separate; do not infer them from this fixture.
+
+Validation: 199 shared regressions passed during development, then 137 CRD/schema
+checks passed after live-default/allocation fixes. Final identity/runtime coverage
+passed 35 converter checks plus two targeted lost-Service/Deployment-ack cleanup
+cases (37 converter cases; coverage overlaps earlier suites). All 43 frontend
+tests, type/lint, Ruff/format, full Mypy 196 files and strict checks of both new
+modules passed. Both final images built; packaged sources matched. After the UID
+tightening, a fresh complete UI/Fedora install/conversion/renewal/rollback/CA-cutover/
+removal/orphan-cleanup drill passed again. Both nodes and all 17 original active
+pods are Ready; final API/proxy/UI returned 200 and test services are healthy.
+The temporary rollback UI container created for this milestone was removed.
+
+Current local API PID 14486, worker 14487, beat 14488. UI/backend verification tags
+are `phase8-conversion-service` (local only). Packaged backend source matched all
+196 files and running frontend feature sources matched. Evidence is ignored under
+`.tools/conversion-service-validation/`. Earlier process IDs/tags are historical.
 
 ## Local development and checks
 

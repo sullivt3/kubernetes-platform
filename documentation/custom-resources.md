@@ -123,3 +123,9 @@ This does not validate third-party operators or conversion webhooks.
 Kubernetes references: [CRD schemas and validation](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/),
 [API concurrency and deletion](https://kubernetes.io/docs/reference/using-api/api-concepts/),
 and [CRD versioning](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definition-versioning/).
+
+
+Generated conversion services support reviewed explicit scalar mappings between two
+versions, TLS deployment, renewal, scaling, rollback and guarded/orphan cleanup. See
+[Generated conversion services](generated-conversion-services.md) for contract limits,
+source/image provenance and the separate CRD configuration/probe step.

@@ -66,8 +66,11 @@ inspecting etcd encoding.
 
 ## Conversion webhooks
 
-This feature configures an existing TLS server; it does not generate business
-conversion logic or deploy that server. Configure its namespace, Service, TCP
+This workflow configures an existing TLS server. The separate
+[generated conversion service](generated-conversion-services.md) workflow can
+package/deploy explicitly mapped reversible scalar conversions and manage their
+certificates, scaling, rollback and removal. Other business conversion logic remains
+application-owned. Configure its namespace, Service, TCP
 port, conversion path and certificate-only PEM CA bundle. Only Service-backed
 ConversionReview `v1` is supported. Arbitrary webhook URLs, ExternalName Services,
 private keys in CA input, expired certificates and traversal paths are rejected.

@@ -2,7 +2,7 @@
 
 Updated 2026-11-30 with GitOps integrations, typed workflow inputs, branching,
 scheduling, reviewed Deployment actions, CronJob-based Job execution and approved
-Deployment restart remediation.
+Deployment restart remediation and generated conversion services.
 This is the implementation backlog for
 the remaining Phase 8 capabilities discussed with the user. Items below are
 planned unless their status states otherwise. Implement one feature at a time; finish
@@ -56,7 +56,7 @@ The user can steer the proposed sequence below.
 | 12 | Custom workflow scheduling | Implemented; administrator-approved timezone/day/time rules, frozen inputs/target identities, fresh per-run reviews, pause/reapproval and skip-on-missed/busy policy; 31 final scheduling/schema checks and real Fedora beat/worker/OIDC validation passed |
 | 13 | Additional workflow actions | Deployment rollout undo, image updates and CronJob-based Job execution implemented with review, confirmation, completion and recovery; 381 combined checks and real Fedora completion/failure/retry verified; choose further actions individually |
 | 14 | Additional remediation actions | Approved stateless Deployment restart implemented with sustained detection, typed approval, shared cooldown, daily attempt budgets and content-bound recovery; 101 final backend checks, live Fedora/UI recovery and PDB/access refusal verified; further runbooks selected individually |
-| 15 | Generate/package/deploy CRD conversion services | Planned; conversion semantics required |
+| 15 | Generate/package/deploy CRD conversion services | Implemented for explicit reversible scalar mappings between two versions; reviewed source/image, TLS lifecycle, scaling, rollback and guarded cleanup; 37 final converter cases and full live Fedora lifecycle/CA-cutover/orphan cleanup passed; application-specific transforms remain separate |
 | 16 | External alert notifications | Planned; towards end of Phase 8 |
 | 17 | Observability host-loss recovery | Planned; towards end of Phase 8 |
 
@@ -206,18 +206,17 @@ scheduled towards the end of Phase 8.
 
 ## 15. Conversion service generation and deployment
 
-Existing CRD tooling configures and probes an already running TLS ConversionReview
-v1 service; it does not implement an application's conversion semantics. Select a
-real multi-version schema pair and explicit field mappings/defaults before building
-a generator/template. Define unsupported or lossy conversions and error behavior.
+The generated service workflow packages explicit reversible scalar mappings for two
+versions, pins source/image and schema identity, deploys TLS/least-privilege resources,
+and manages serving renewal, parallel CA replacement, scaling, installed-revision
+rollback, interrupted-install and orphan cleanup. Deployment remains separate from
+enabling/probing the CRD. See [the supported contract and sample](generated-conversion-services.md).
 
-Acceptance requires reviewed source/image provenance, bounded ConversionReview
-handling, Service deployment, least-privilege runtime, certificate/CA lifecycle,
-readiness, scaling and rollback. Keep service installation separate from enabling
-the CRD's conversion configuration. Test round trips, unknown fields, malformed
-requests, certificate rotation, conversion failures and actual served-version
-reads/writes. Zero-instance probes do not prove business conversion correctness.
-Storage migration certification and API-version retirement remain separate steps.
+It refuses inferred/lossy conversions, nested/array transforms and arbitrary
+application semantics. Existing external Service configuration remains available
+for application-owned converters. Native storage migration certification and API
+version retirement remain separate guarded operations, not implied by conversion
+service readiness. Broader HA/provider validation remains separate.
 
 ## 16–17. End-of-phase observability items
 
@@ -246,9 +245,9 @@ Prepare a concrete reviewed replacement-host plan before disruptive live testing
 - Active session cleanup blocks cluster connection changes. If an endpoint changes
   permanently during cleanup, design a same-cluster-identity recovery procedure;
   do not bypass identity checks or mark unreachable resources as removed.
-- Operator/controller integrations and generated conversion business logic need
-  their own live fixtures; do not reuse a prior milestone's successful tests as
-  proof for a newly supported capability.
+- Other operator/controller integrations and application-specific conversion logic
+  need their own live fixtures. The generated scalar-mapping sample is validated;
+  do not infer arbitrary business conversion or broader topology certification.
 
 Keep earlier-phase deployment/provider hardening in its existing backlog in
 [AGENTS.md](../AGENTS.md); this document does not claim those items are complete.
