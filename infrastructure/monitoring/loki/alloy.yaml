@@ -97,3 +97,16 @@ spec:
       - name: data
         persistentVolumeClaim:
           claimName: kp-alloy-data
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alloy
+spec:
+  selector:
+    app.kubernetes.io/name: alloy
+  ports:
+  - name: http
+    port: 12345
+    targetPort: http

@@ -32,3 +32,6 @@ Thumbs.db
 *.tfstate.*
 .terraform/
 *.retry
+
+# Locally generated tutorial video and media exports
+/documentation/tutorial-videos/

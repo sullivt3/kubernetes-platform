@@ -72,6 +72,16 @@ class Settings(BaseSettings):
     backup_identity_file: str | None = None
     recovery_key_directory: str | None = None
 
+    # A shared private filesystem repository outside managed cluster failure domains.
+    observability_directory: str | None = None
+    observability_recipient: str | None = None
+    observability_identity_file: str | None = None
+
+    # Approved outbound notification trust; private destinations require deployment-owner opt-in.
+    notification_allowed_cidrs: Annotated[list[str], NoDecode] = Field(default_factory=list)
+    notification_ca_file: str | None = None
+    notification_allow_test_smtp: bool = False
+
     # --- Infrastructure --------------------------------------------------------
     # Network discovery only scans private, loopback and link-local ranges unless enabled.
     discovery_allow_public_ranges: bool = False
@@ -93,6 +103,9 @@ class Settings(BaseSettings):
     @model_validator(mode="before")
     @classmethod
     def _split_cors(cls, data: dict) -> dict:
+        networks = data.get("notification_allowed_cidrs")
+        if isinstance(networks, str):
+            data["notification_allowed_cidrs"] = [v.strip() for v in networks.split(",") if v.strip()]
         value = data.get("cors_origins") if isinstance(data, dict) else None
         if isinstance(value, str):
             data["cors_origins"] = [o.strip() for o in value.split(",") if o.strip()]
@@ -100,11 +113,17 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _enforce_safe_configuration(self) -> Settings:
+        import ipaddress
+
+        for network in self.notification_allowed_cidrs:
+            ipaddress.ip_network(network)
         protected = self.environment in (Environment.STAGING, Environment.PRODUCTION)
         if protected and self.auth_mode is AuthMode.DEV:
             raise ValueError("AUTH_MODE=dev is not permitted when ENVIRONMENT is staging or production")
         if self.secret_encryption_keys is None:
             raise ValueError("SECRET_ENCRYPTION_KEYS must be set (generate one with: python -m app.cli generate-key)")
+        if protected and self.notification_allow_test_smtp:
+            raise ValueError("Plaintext test SMTP is development/test only")
         if protected and self.orchestration_inline:
             raise ValueError("ORCHESTRATION_INLINE is a test-only setting")
         if self.auth_mode is AuthMode.OIDC:

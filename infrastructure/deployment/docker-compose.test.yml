@@ -2,6 +2,18 @@
 name: kplatform-test
 
 services:
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    profiles: ["notifications"]
+    ports:
+      - "127.0.0.1:11025:1025"
+      - "127.0.0.1:18025:8025"
+    mem_limit: 128m
+    environment:
+      MP_MAX_MESSAGES: 500
+      MP_DISABLE_VERSION_CHECK: "true"
+    # Deliberately no relay configuration: messages are captured locally.
+
   postgres:
     image: postgres:17-alpine
     environment:

@@ -13,6 +13,11 @@ Before making changes:
 3. Distinguish implemented behavior, simulator coverage, live validation, and planned work. Do not infer production readiness from a completed roadmap entry.
 4. Continue the existing architecture and patterns; do not implement all remaining phases in one pass.
 
+**Current status (December 2, 2026):** notifications and bounded observability
+recovery are implemented. Read the December 2 handoff below first; earlier dated
+entries are historical and their pending-work instructions are superseded by
+Thomas’s authorization of these features. Migration head is 0022.
+
 ## Product goal
 
 Build a production-capable, extensible infrastructure provisioning and Kubernetes management platform, comparable in scope to a combination of Rancher, Portainer, Kubernetes Dashboard, and infrastructure automation tools.
@@ -28,7 +33,8 @@ Target environments include existing physical Linux servers over SSH, local Dock
 - **Domain modules:** `backend/app/modules/` contains organizations/identity, credentials, auditing, providers, infrastructure, cluster lifecycle, Kubernetes access and workloads. Networking/storage functionality currently shares the Kubernetes/workload modules; do not create parallel modules just to match a suggested directory tree.
 - **Orchestration:** `backend/app/orchestration/` uses Celery and Redis with PostgreSQL-backed operations, steps, checkpoints, logs and recovery. API, worker and scheduler are separate process roles from the same backend codebase. SSE supplies operation/log updates; WebSockets bridge pod terminals.
 - **Infrastructure:** provider implementations live in `modules/providers/implementations/`; SSH execution and inventory live in `modules/infrastructure/`. Distribution plans and installers live in `modules/cluster_lifecycle/distributions/`.
-- **Persistence:** Alembic migrations live in `backend/migrations/`. Current migration head is `0021` (approved Deployment restart episodes);
+- **Persistence:** Alembic migrations live in `backend/migrations/`. Current migration head is `0022` (external notification destinations/delivery outbox);
+  `0021` added approved Deployment restart episodes;
   `0020` added recurring workflow schedules; `0019` added GitOps hooks/replay receipts/controller reservations: `0016` added interactive session leases, `0017` explicit user/namespace grants and `0018` encrypted transcript chunks.
 - **Deployment:** `infrastructure/deployment/docker-compose.yml` supplies PostgreSQL/Redis and optional backend API/worker/scheduler services. The frontend runs separately. `infrastructure/containers/backend.Dockerfile` packages the backend.
 
@@ -138,7 +144,7 @@ Context reviewed **2026-11-30**. The monitoring/logging milestone is implemented
 | 5 — Lifecycle | Node add/remove, HA, load balancing, upgrades/deletion, cloud VM provisioning, managed EKS/AKS/GKE lifecycle and additional distribution paths implemented, with preview boundaries. |
 | 6 — Networking/storage | Services, Ingress, Gateway API, NetworkPolicies, DNS diagnostics, PV/PVC/StorageClasses/attachments/CSI inventory, NFS CSI lifecycle, quotas and limits implemented. Dedicated CSI integrations beyond NFS are absent. |
 | 7 — Enterprise | **In progress.** OIDC, browser sessions, database-controlled organization/project memberships, application permissions, tenant scoping and administration UI implemented. Validation and further features remain pending. |
-| 8 — Advanced operations | **In progress.** Monitoring/logging, approval-controlled stateless pod replacement and Deployment restart remediation, and Helm release management implemented. Helm covers public/private HTTPS repositories and OCI registries, encrypted authentication, chart/version browsing, editable values reviews and install/upgrade/rollback/uninstall. GitOps HTTPS/SSH sources, manual sync, opt-in automatic reconciliation and guarded pruning are implemented; installed CRD discovery and reviewed instance CRUD are implemented; guarded lifecycle of platform-installed definitions is implemented; reviewed custom workflows with typed run inputs, durable conditional branches, approved daily/weekly schedules, Deployment image updates, rollout undo and CronJob-based Job execution, native/manual storage migration, Service-backed conversion configuration and generated reversible scalar conversion services with reviewed TLS lifecycle are implemented; a focused Command Center summary runner is implemented; selected reviewed command mutations are implemented; interactive administrator and namespace-scoped read-only operator sessions, opt-in approved public HTTPS/OCI access and encrypted output recording are implemented; GitOps Helm/Kustomize rendering, signed webhooks and scoped existing Argo CD/Flux controls are implemented; write-capable scoped profiles and broader workflow actions remain planned. External alert notifications and observability host-loss recovery are scheduled towards the end of Phase 8. |
+| 8 — Advanced operations | **In progress.** Monitoring/logging, approval-controlled stateless pod replacement and Deployment restart remediation, and Helm release management implemented. Helm covers public/private HTTPS repositories and OCI registries, encrypted authentication, chart/version browsing, editable values reviews and install/upgrade/rollback/uninstall. GitOps HTTPS/SSH sources, manual sync, opt-in automatic reconciliation and guarded pruning are implemented; installed CRD discovery and reviewed instance CRUD are implemented; guarded lifecycle of platform-installed definitions is implemented; reviewed custom workflows with typed run inputs, durable conditional branches, approved daily/weekly schedules, Deployment image updates, rollout undo and CronJob-based Job execution, native/manual storage migration, Service-backed conversion configuration and generated reversible scalar conversion services with reviewed TLS lifecycle are implemented; a focused Command Center summary runner is implemented; selected reviewed command mutations are implemented; interactive administrator and namespace-scoped read-only operator sessions, opt-in approved public HTTPS/OCI access and encrypted output recording are implemented; GitOps Helm/Kustomize rendering, signed webhooks and scoped existing Argo CD/Flux controls are implemented; write-capable scoped profiles and broader workflow actions remain planned. External notifications and bounded observability recovery are implemented; uninterrupted timed RTO certification remains open. |
 
 Preview integrations perform real operations; they are not demonstrations. Documentation records live local Docker/kubeadm validation, including HA failover. Cloud providers, Proxmox, vSphere, newer distribution paths and NFS CSI still require relevant live validation. Simulator tests do not establish production readiness.
 
@@ -1548,6 +1554,76 @@ Keycloak on 18080); `bash scripts/checks.sh` selects the test database explicitl
 See `documentation/local-testing.md` for OIDC test accounts and startup commands.
 Check actual service health before running tests; preparation is not proof that
 Docker is running or that the full checks passed.
+
+## December 2, 2026 handoff: notifications and observability recovery
+
+Thomas authorized both features and local SMTP capture, then requested a detailed
+commit and push after final validation. Preserve the tutorial-video `.gitignore`
+rule; generated tutorial media and private validation artifacts remain untracked. Do not restart the project or
+expand into later phases. Read these guides before changing these features:
+
+- `documentation/external-notifications.md`: reviewed email/HTTPS destinations,
+  encrypted credentials, pinned transport/network trust, firing/resolved routing,
+  durable outbox/backoff, rate caps, history and explicit uncertain-delivery retry.
+- `documentation/observability-recovery.md`: encrypted age archives in a shared
+  private off-source filesystem repository, cold consistency/source resume,
+  independent catalog, guarded retention per namespace, fresh-volume restore,
+  retained-restore verification and database-independent offline recovery.
+- `documentation/observability-recovery-plan.md`: destructive drill and limitations.
+
+New modules: `modules/notifications/` and `modules/observability/`; protected API
+routers use matching names. Monitoring/Alerts contain administrator controls.
+Notifications require migration 0022 and API/worker/beat restart. Recovery uses the
+existing encrypted reviewed-operation infrastructure, not another migration.
+Backend containers include age/kubectl and a private shared recovery volume.
+Neither feature grants unattended Kubernetes mutation authority.
+
+Live notification checks passed with Mailpit and a temporary authenticated HTTPS
+receiver: firing/resolved from a disposable Fedora failure, SMTP outage/backoff,
+lost HTTPS acknowledgement and explicit idempotent retry. Mailpit remains healthy
+at localhost:18025 (SMTP 11025, loopback only). The retained local email destination
+is paused; explicit test messages work. No public email relay is configured.
+Temporary HTTPS credentials/destination were removed. Administrator controls work;
+viewer/operator configuration/history requests are denied and controls hidden.
+
+The recovery drill populated four disposable Fedora volumes, backed them up to
+the Mac, destroyed only those verified source volumes and restored onto fresh PVCs
+on a separate Kind node. Final app verification preserved historical metrics/logs,
+recent collection/logs, SQLite integrity and both Grafana 13 dashboards. Proof
+archive ID: `d4d92628-2189-4fe8-85c6-959ff1678774`; successful final verification:
+`4fa756d1-fa07-48d5-9a1e-5abed2fd61f3`. The 24-hour RPO passed (16,739 seconds).
+The 30-minute RTO failed (14,669 seconds), including a usage-limit pause, cold
+startup and earlier failed attempts. **Uninterrupted timed RTO certification
+remains open.** Failures stay in operation history. Fixture source/global RBAC,
+replacement Kind and imported connection were removed. Original Fedora remains
+2 Ready nodes and 17 healthy active pods. Encrypted proof archive and private
+identity stay ignored under `.tools/observability-validation/`; never publish them.
+
+Supported recovery is exactly four single-replica filesystem Deployments with one
+bound PVC each. No HA/statefulset/external Grafana DB/indirect config support is
+implied. Offline Grafana restore avoids startup plugin downloads. Helpers guard
+ownership and paths, restore only into fresh volumes, and never automatically
+switch app connections. Reviews expose actual monitoring RBAC; source nodes/proxy
+access can include command execution even with GET, and is explicitly disclosed.
+Do not describe all restored monitoring RBAC as strictly read-only.
+
+The original Fedora monitoring stack predates explicit persistent Loki WAL and
+Alloy readiness Service prerequisites. Its first real backup needs a reviewed
+selective maintenance update; avoid overwriting managed Alloy collection policies
+by blindly reapplying the whole manifest. The drill used its own compatible stack.
+Scheduled backups, repository replication, real public SMTP delivery, larger data,
+HA/provider/storage combinations and uninterrupted timed recovery remain separate
+operational work. See `documentation/phase-8-remaining.md` for current boundaries.
+
+Final validation: 82 targeted notification/recovery/monitoring backend tests,
+Ruff checks/format, mypy across 208 backend source files, function-body checks
+for all five recovery modules, and 43 frontend tests
+with type/lint/production build passed. Final browser checks passed both feature
+controls and API authorization for administrator/viewer/operator roles. Backend
+image hashes match all 208 current Python source files. Offline CLI inspected all
+four encrypted components without platform database settings. Final checks and
+build evidence are private `.tools/observability-*` logs; feature tests do not
+imply the full backend suite passed.
 
 ## Documentation entry points
 

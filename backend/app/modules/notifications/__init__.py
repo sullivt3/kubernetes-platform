@@ -1,0 +1,1 @@
+"""Reviewed external notification delivery."""

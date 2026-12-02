@@ -21,4 +21,5 @@ from app.modules.kubernetes import (  # noqa: F401
     storage,
 )
 from app.modules.kubernetes import workflows as kubernetes_workflows  # noqa: F401
+from app.modules.observability import service as observability_workflows  # noqa: F401
 from app.orchestration.workflows import system  # noqa: F401

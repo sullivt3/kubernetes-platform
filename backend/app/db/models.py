@@ -17,6 +17,7 @@ from app.modules.helm.models import HelmPlan, HelmRepositoryCredential
 from app.modules.infrastructure.models import Machine, ProviderConnection
 from app.modules.kubernetes.custom_resource_models import CustomResourceReview
 from app.modules.kubernetes.remediation_models import DeploymentRestartRequest, RemediationRequest
+from app.modules.notifications.models import NotificationDelivery, NotificationDestination
 from app.modules.organizations.models import (
     BrowserSession,
     LoginAttempt,
@@ -50,6 +51,8 @@ __all__ = [
     "HelmRepositoryCredential",
     "LoginAttempt",
     "Machine",
+    "NotificationDelivery",
+    "NotificationDestination",
     "Operation",
     "OperationLog",
     "OperationStep",

@@ -36,6 +36,7 @@ celery_app.conf.update(
         "schedule-workflows": {"task": "workflows.schedule", "schedule": 30.0},
         "reconcile-gitops": {"task": "gitops.reconcile", "schedule": 30.0},
         "cleanup-command-sessions": {"task": "command.sessions.reap", "schedule": 10.0},
+        "external-notifications": {"task": "notifications.tick", "schedule": 30.0},
         "scan-remediation": {"task": "remediation.scan", "schedule": 60.0},
     },
     timezone="UTC",
@@ -156,3 +157,14 @@ def schedule_workflows() -> dict:
 
     load_workflows()
     return tick(get_session_factory())
+
+
+@celery_app.task(name="notifications.tick")
+def deliver_notifications() -> dict:
+    from app.core.secrets import get_secret_store
+    from app.db.session import get_session_factory
+    from app.modules.notifications.service import tick
+    from app.orchestration.runtime import load_workflows
+
+    load_workflows()
+    return tick(get_session_factory(), get_secret_store())

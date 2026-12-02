@@ -242,7 +242,16 @@ def collect(api: kc.ClusterAPI, connection: PrometheusService | None) -> dict[st
                     rules.append(
                         {
                             key: rule.get(key)
-                            for key in ("name", "state", "health", "duration", "query", "lastError", "annotations")
+                            for key in (
+                                "name",
+                                "state",
+                                "health",
+                                "duration",
+                                "query",
+                                "lastError",
+                                "annotations",
+                                "labels",
+                            )
                         }
                     )
             coverage["rules"] = "ok"
@@ -250,3 +259,25 @@ def collect(api: kc.ClusterAPI, connection: PrometheusService | None) -> dict[st
             coverage["rules"] = "unavailable"
     findings.sort(key=lambda f: (f["severity"] != "critical", f["source"], f["namespace"] or "", f["name"]))
     return {"observed_at": datetime.now(UTC), "coverage": coverage, "findings": findings, "rules": rules}
+
+
+def collect_certificate(result: dict, target) -> None:
+    """Shared verified serving-certificate observation for UI and notifications."""
+    try:
+        expires = datetime.fromisoformat(kc.serving_certificate_expiry(target))
+        days = (expires - datetime.now(UTC)).days
+        result["coverage"]["certificate"] = "ok"
+        if days < 30:
+            result["findings"].append(
+                {
+                    "source": "certificate",
+                    "name": "API server",
+                    "namespace": None,
+                    "title": "API certificate expires soon",
+                    "severity": "critical" if days < 7 else "warning",
+                    "evidence": f"Verified serving certificate expires {expires.isoformat()} ({days} days).",
+                    "guidance": "Review certificate renewal for this distribution before the expiration date.",
+                }
+            )
+    except Exception:
+        result["coverage"]["certificate"] = "unavailable"

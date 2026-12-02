@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { ClusterScope, LiveError } from "@/features/kubernetes/shared";
 import { api } from "@/lib/api/client";
 import { formatDateTime } from "@/lib/format";
+import { NotificationControls } from "./notifications";
 import { RemediationControls } from "./remediation";
 
 type Report = {
@@ -25,6 +26,7 @@ function ClusterAlerts({ id }: { id: string }) {
   });
   return <div className="space-y-4">
     <RemediationControls id={id} />
+    <NotificationControls clusterId={id} />
     <Button variant="outline" disabled={query.isFetching} onClick={() => query.refetch()}>Refresh checks</Button>
     {query.isPending && <TableSkeleton />}
     {query.isError && <LiveError error={query.error} clusterId={id} onRetry={() => query.refetch()} />}

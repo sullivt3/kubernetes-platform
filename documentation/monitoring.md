@@ -221,3 +221,19 @@ volume recovery from a separate backup or replacement storage. Their storage
 requests describe expected capacity. Node-local directories rely on available
 host disk space. Prometheus's configured retention size and Loki's retention
 period still apply.
+
+
+## External notifications and recovery
+
+Administrators can review email/HTTPS destinations from Alerts. Delivery includes
+firing/resolved episodes, durable retry history and explicit uncertain-delivery
+retry. The local environment captures mail in Mailpit, without public delivery.
+See [external notifications](external-notifications.md).
+
+Monitoring also exposes encrypted off-host cold backup, fresh-storage restore,
+retention, interrupted-source resume and retained-restore verification. The
+[recovery guide](observability-recovery.md) describes the supported four-component
+layout, maintenance prerequisites and failure-domain requirements. The destructive
+fixture drill verified data and dashboards; uninterrupted timed RTO certification
+is still open. Existing volumes surviving a pod restart do not prove host-loss
+recovery.

@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { ClusterScope, LiveError } from "@/features/kubernetes/shared";
 import { api, apiRequest } from "@/lib/api/client";
 import { formatBytes } from "@/lib/format";
+import { RecoveryControls } from "./recovery";
 import { TimeSeriesChart, type Series, type TimeRange } from "./chart";
 
 type Connection = { namespace: string; service: string; port: string; grafana_url: string | null };
@@ -206,7 +207,7 @@ export function MonitoringPage() {
   return (
     <div className="space-y-5">
       <PageHeader eyebrow="Operations" title="Monitoring" description="Historical node and pod metrics from Prometheus." />
-      <ClusterScope>{(clusterId) => <ClusterMonitoring key={clusterId} clusterId={clusterId} />}</ClusterScope>
+      <ClusterScope>{(clusterId) => <div className="space-y-6"><ClusterMonitoring key={clusterId} clusterId={clusterId} /><RecoveryControls clusterId={clusterId} /></div>}</ClusterScope>
     </div>
   );
 }

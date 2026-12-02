@@ -18,7 +18,6 @@ from app.db.session import get_session_factory
 from app.modules.auditing import service as audit
 from app.modules.cluster_lifecycle.models import ClusterLifecycleState
 from app.modules.kubernetes import alerts, monitoring, remediation
-from app.modules.kubernetes import client as kc
 from app.modules.kubernetes import remediation_restart as restarts
 from app.modules.kubernetes.remediation_models import DeploymentRestartRequest, RemediationRequest
 from app.modules.kubernetes.service import KubernetesService, connection_target
@@ -103,25 +102,7 @@ def read_alerts(
         else None
     )
     result = alerts.collect(api, connection)
-    try:
-        target = connection_target(service.session, service.secret_store, cluster)
-        expires = datetime.fromisoformat(kc.serving_certificate_expiry(target))
-        days = (expires - datetime.now(UTC)).days
-        result["coverage"]["certificate"] = "ok"
-        if days < 30:
-            result["findings"].append(
-                {
-                    "source": "certificate",
-                    "name": "API server",
-                    "namespace": None,
-                    "title": "API certificate expires soon",
-                    "severity": "critical" if days < 7 else "warning",
-                    "evidence": f"Verified serving certificate expires {expires.isoformat()} ({days} days).",
-                    "guidance": "Review certificate renewal for this distribution before the expiration date.",
-                }
-            )
-    except Exception:
-        result["coverage"]["certificate"] = "unavailable"
+    alerts.collect_certificate(result, connection_target(service.session, service.secret_store, cluster))
     return result
 
 

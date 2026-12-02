@@ -23,7 +23,7 @@ COPY alembic.ini ./
 RUN pip install --no-deps .
 
 # Never run as root.
-RUN useradd --system --uid 10001 --home /app platform && mkdir -p /var/lib/kplatform/backups && chmod 700 /var/lib/kplatform/backups && chown -R platform /app /var/lib/kplatform
+RUN useradd --system --uid 10001 --home /app platform && mkdir -p /var/lib/kplatform/backups /var/lib/kplatform/observability && chmod 700 /var/lib/kplatform/backups /var/lib/kplatform/observability && chown -R platform /app /var/lib/kplatform
 USER platform
 
 EXPOSE 8000

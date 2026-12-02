@@ -57,8 +57,8 @@ The user can steer the proposed sequence below.
 | 13 | Additional workflow actions | Deployment rollout undo, image updates and CronJob-based Job execution implemented with review, confirmation, completion and recovery; 381 combined checks and real Fedora completion/failure/retry verified; choose further actions individually |
 | 14 | Additional remediation actions | Approved stateless Deployment restart implemented with sustained detection, typed approval, shared cooldown, daily attempt budgets and content-bound recovery; 101 final backend checks, live Fedora/UI recovery and PDB/access refusal verified; further runbooks selected individually |
 | 15 | Generate/package/deploy CRD conversion services | Implemented for explicit reversible scalar mappings between two versions; reviewed source/image, TLS lifecycle, scaling, rollback and guarded cleanup; 37 final converter cases and full live Fedora lifecycle/CA-cutover/orphan cleanup passed; application-specific transforms remain separate |
-| 16 | External alert notifications | Planned; towards end of Phase 8 |
-| 17 | Observability host-loss recovery | Planned; towards end of Phase 8 |
+| 16 | External alert notifications | Implemented; local SMTP/HTTPS delivery and authorization validated |
+| 17 | Observability host-loss recovery | Implemented bounded cold recovery; destructive source-loss drill verified data and dashboards; uninterrupted timed RTO certification remains |
 
 ## 1. Scoped operator interactive sessions
 
@@ -201,8 +201,8 @@ rollback or repeating restart. See [monitoring](monitoring.md#approved-deploymen
 
 Further remediation actions remain individually selected. Stateful deletion,
 node drain/reboot, storage actions and unattended mutation authority remain outside
-this milestone. External notifications and host-loss observability recovery remain
-scheduled towards the end of Phase 8.
+this milestone. External notifications and bounded host-loss observability recovery
+are now implemented; see items 16–17 below.
 
 ## 15. Conversion service generation and deployment
 
@@ -220,20 +220,25 @@ service readiness. Broader HA/provider validation remains separate.
 
 ## 16–17. End-of-phase observability items
 
-**External notifications:** implement reviewed email/webhook destinations,
-encrypted credentials, transport verification and administrator-controlled network
-trust. Define routing, resolved alerts, retries/backoff, deduplication, rate limits,
-delivery history and failed-delivery handling. Test real delivery and recovery from
-destination outages; never expose credentials or sensitive alert payloads in logs.
-Use controlled test destinations before enabling ongoing delivery.
+**External notifications are implemented:** reviewed email/HTTPS destinations,
+encrypted credentials, pinned network trust, routing, firing/resolved episodes,
+durable retries, idempotency keys, rate limits, delivery history and explicit
+uncertain-delivery retry. Local SMTP capture, a real HTTPS receiver, outage/retry,
+and administrator/viewer/operator checks passed. Public email delivery needs a
+real relay and its own verification. See [external notifications](external-notifications.md).
 
-**Host-loss recovery:** inventory Prometheus, Loki, Grafana and Alloy data/config,
-credentials, volume layout and retention. Define backup consistency, encryption,
-off-host storage, retention and measurable recovery-point/recovery-time targets.
-Restore onto replacement storage/host, reconnect collection, and verify historical
-metrics/logs, dashboards, queries and alerts. Record the actual drill and gaps.
-Pod restart with an intact volume and platform database restore do not prove this.
-Prepare a concrete reviewed replacement-host plan before disruptive live testing.
+**Bounded host-loss recovery is implemented:** encrypted off-host filesystem
+archives, cold consistency, guarded source resume, manual retention, fresh
+replacement volumes, offline tools and reviewed retained-restore verification.
+A disposable Fedora source's data was destroyed after backup and restored to a
+separate Kind node. Historical metrics/logs, fresh collection, SQLite integrity
+and two Grafana dashboards passed app verification; fixtures were removed.
+The 24-hour RPO passed. The 30-minute RTO did not pass: elapsed time includes a
+usage-limit pause, slow startup and failed attempts. An uninterrupted timed drill
+remains open. Existing Fedora Loki WAL/Alloy Service prerequisites need a selective
+maintenance update before backing up its original monitoring stack. Filesystem
+replication, scheduled backup and broader HA/provider certification are separate.
+See [recovery guide](observability-recovery.md) and [drill evidence](observability-recovery-plan.md).
 
 ## Validation and operational boundaries still open
 

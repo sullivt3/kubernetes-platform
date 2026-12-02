@@ -14,6 +14,11 @@ common:
     filesystem:
       chunks_directory: /var/loki/chunks
       rules_directory: /var/loki/rules
+ingester:
+  wal:
+    enabled: true
+    dir: /var/loki/wal
+    flush_on_shutdown: true
 schema_config:
   configs:
     - from: "2024-04-01"

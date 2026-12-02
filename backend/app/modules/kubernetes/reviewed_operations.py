@@ -23,7 +23,14 @@ from app.modules.organizations.policy import require
 from app.orchestration.models import Operation
 from app.orchestration.workflow import OperationCancelledError, StepFailedError, StepSkipped
 
-CATEGORIES = {"custom_workflow", "storage_migration", "conversion_webhook", "command_center", "conversion_service"}
+CATEGORIES = {
+    "custom_workflow",
+    "storage_migration",
+    "conversion_webhook",
+    "command_center",
+    "conversion_service",
+    "observability",
+}
 
 
 class ReviewedParams(ConnectParams):

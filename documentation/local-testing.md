@@ -183,3 +183,21 @@ The test covers creation, a second run without reload, changing allowed peers,
 preserving an existing bridge binding and runtime-only port, and owned-policy
 removal. It does not replace live VM/Calico/DNS testing. The stateful regression
 suite is `backend/tests/test_firewall_policies.py` (use the isolated test DB).
+
+
+## Local notification and observability recovery tests
+
+The optional `notifications` Compose profile adds Mailpit with loopback-only SMTP
+on 11025 and inbox at <http://localhost:18025>. Start it with
+`bash scripts/test-services.sh --profile notifications up -d mailpit`. Native
+API/worker settings must opt into development-only plaintext loopback SMTP and
+allow `127.0.0.1/32`; production rejects that test mode. The retained local email
+destination is paused and can send an explicit test message. No public SMTP relay
+is configured. See [notifications](external-notifications.md).
+
+Recovery requires age/kubectl, a private off-source repository shared by API and
+worker, and a separately held recovery identity. Private drill artifacts are under
+ignored `.tools/observability-validation/`; never publish the identity, kubeconfigs,
+staging data or Secret-bearing fixture manifests. The encrypted proof archive is
+retained. The disposable recovery Kind cluster was removed after app verification;
+the original Fedora cluster remains. See [drill results and timing limits](observability-recovery-plan.md).
