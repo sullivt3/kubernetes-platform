@@ -58,7 +58,7 @@ The user can steer the proposed sequence below.
 | 14 | Additional remediation actions | Approved stateless Deployment restart implemented with sustained detection, typed approval, shared cooldown, daily attempt budgets and content-bound recovery; 101 final backend checks, live Fedora/UI recovery and PDB/access refusal verified; further runbooks selected individually |
 | 15 | Generate/package/deploy CRD conversion services | Implemented for explicit reversible scalar mappings between two versions; reviewed source/image, TLS lifecycle, scaling, rollback and guarded cleanup; 37 final converter cases and full live Fedora lifecycle/CA-cutover/orphan cleanup passed; application-specific transforms remain separate |
 | 16 | External alert notifications | Implemented; local SMTP/HTTPS delivery and authorization validated |
-| 17 | Observability host-loss recovery | Implemented bounded cold recovery; destructive source-loss drill verified data and dashboards; uninterrupted timed RTO certification remains |
+| 17 | Observability host-loss recovery | Implemented bounded cold recovery; destructive drill verified data/dashboards; full engine RTO passed (3m05s) with Grafana profile; reused archive failed RPO age check; product controls/fresh-point validation pending |
 
 ## 1. Scoped operator interactive sessions
 
@@ -234,8 +234,18 @@ A disposable Fedora source's data was destroyed after backup and restored to a
 separate Kind node. Historical metrics/logs, fresh collection, SQLite integrity
 and two Grafana dashboards passed app verification; fixtures were removed.
 The 24-hour RPO passed. The 30-minute RTO did not pass: elapsed time includes a
-usage-limit pause, slow startup and failed attempts. An uninterrupted timed drill
-remains open. Existing Fedora Loki WAL/Alloy Service prerequisites need a selective
+usage-limit pause, slow startup and failed attempts. An uninterrupted rerun also failed on Grafana readiness after 31m05s, with no
+usage pause and with images prepared before timing. Its final application/dashboard
+checks did not complete. The December 6 investigation confirmed
+resource stalls and an undersized fixture; its proposed sizing/readiness/diagnostic
+fix is documented in [the recovery plan](observability-recovery-plan.md#grafana-investigation-and-proposed-fix--december-6-2026).
+The subsequently authorized focused Grafana test passed (30 seconds to Ready,
+78 seconds through initial verification, plus a successful short stability check),
+without WAL. The subsequent full engine drill passed all four services and
+verification in **3m05s**, meeting its 30-minute RTO. The unchanged archive was
+~4d2h old, so that run failed the 24-hour RPO age check. Candidate overrides were
+applied only by the private drill harness; persistent reviewed product controls
+and fresh-point RPO validation remain pending. Existing Fedora Loki WAL/Alloy Service prerequisites need a selective
 maintenance update before backing up its original monitoring stack. Filesystem
 replication, scheduled backup and broader HA/provider certification are separate.
 See [recovery guide](observability-recovery.md) and [drill evidence](observability-recovery-plan.md).

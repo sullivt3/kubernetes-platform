@@ -141,7 +141,18 @@ The [December 2 drill](observability-recovery-plan.md) destroyed only disposable
 source data and verified restoration onto replacement storage. Historical metrics
 and logs, fresh collection, SQLite integrity and two dashboards passed. RPO passed;
 the 30-minute RTO was missed, including a usage-limit pause and startup failures.
-An uninterrupted timed recovery drill remains open. A pod restart with an intact PVC is not a host-loss
+A subsequent uninterrupted rerun also missed the target: Grafana remained unready
+and the operation timed out after 31 minutes 5 seconds from approval, despite
+preparing images before timing. Final application/dashboard verification did not
+complete on that rerun. A December 6 Grafana-only diagnostic then passed with
+corrected sizing/probe settings, without enabling WAL. A subsequent full
+four-service engine drill using the same candidate profile passed all data,
+collection and dashboard checks in **3 minutes 5 seconds**, meeting the 30-minute
+RTO under its prepared-fixture conditions. Its reused archive was about four days
+old, so the 24-hour RPO age check failed. These were disposable engine-harness
+overrides; persistent product review controls and fresh-point RPO validation
+remain pending. See [drill evidence](observability-recovery-plan.md) for timing,
+resource pressure and operational limits. A pod restart with an intact PVC is not a host-loss
 recovery test. Additional storage providers, HA layouts and physical-host failover
 remain separate certifications.
 

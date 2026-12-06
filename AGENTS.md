@@ -13,8 +13,9 @@ Before making changes:
 3. Distinguish implemented behavior, simulator coverage, live validation, and planned work. Do not infer production readiness from a completed roadmap entry.
 4. Continue the existing architecture and patterns; do not implement all remaining phases in one pass.
 
-**Current status (December 2, 2026):** notifications and bounded observability
-recovery are implemented. Read the December 2 handoff below first; earlier dated
+**Current status (December 6, 2026):** notifications and bounded observability
+recovery are implemented. Read the latest December 6 full-drill handoff below
+first, plus `documentation/observability-recovery-plan.md`; earlier dated
 entries are historical and their pending-work instructions are superseded by
 Thomas’s authorization of these features. Migration head is 0022.
 
@@ -1624,6 +1625,121 @@ image hashes match all 208 current Python source files. Offline CLI inspected al
 four encrypted components without platform database settings. Final checks and
 build evidence are private `.tools/observability-*` logs; feature tests do not
 imply the full backend suite passed.
+
+## December 2, 2026 follow-up: uninterrupted recovery timing
+
+Thomas authorized a focused timed rerun using the retained encrypted archive and
+a fresh disposable Kind cluster. **It failed the 30-minute target without any
+usage-limit pause.** Operation `688f3098-aeae-4e6b-b6b9-cc5371d52be9` ran from
+22:08:55Z to 22:39:59Z: 1,865 seconds from approval, rounded. Preparation/import,
+archive checksum validation and all five pinned image downloads occurred before
+timing. Four fresh-volume copies passed digest checks; Prometheus/Loki/Alloy were
+Ready around two minutes. Grafana remained Running/unready with zero restarts,
+health-probe timeouts and no response within a ten-second direct health request.
+No deployment/resource/probe changes or restore replay occurred during the run.
+Final historical/live application and dashboard verification did not complete.
+The initial data-recovery proof remains valid; this new run is a separate failure.
+
+Grafana's archived limits were one CPU/384 MiB, requests 10m/64 MiB and a one-second
+readiness timeout. It used approximately 0.89 CPU cores and 383.5 MiB total memory
+(278.9 MiB working set) on the four-CPU/~4-GiB Docker environment. Resource pressure
+is a hypothesis, not an established cause. Investigate Grafana startup/health
+latency before another timed attempt. See `documentation/observability-recovery-plan.md`.
+Private diagnostics and outcome are ignored under `.tools/observability-timed/`.
+Cleanup removed the disposable cluster/volumes and imported connection; failed
+operation history remains. Final checks: both Fedora nodes Ready/SSH reachable,
+17 healthy active pods, local API/UI/Mailpit and Docker data services healthy, no
+Kind clusters remaining. The original monitoring stack and encrypted archive
+checksum were unchanged.
+No application source code changed during this rerun; docs record the outcome.
+Do not claim the 30-minute recovery target is met or blame this rerun on the
+previous usage-limit interruption. These follow-up documentation changes have
+not been committed or pushed.
+
+## December 6, 2026: Grafana investigation only
+
+Thomas requested investigation and a planned fix, **no retest**. No runtime or
+application-source changes were made. The detailed evidence and implementation
+sequence are appended to `documentation/observability-recovery-plan.md`.
+Saved CRI PSI now confirms Grafana resource stalls: over 115.393 seconds, memory
+full stalls were 21.961 seconds (19.03%), CPU full stalls 39.238 seconds (34.00%),
+and major page faults increased by 13,882. Other containers' sampled memory-full
+60-second averages were zero. CRI PSI totals are nanoseconds, not Summary API
+microseconds. The fixture generator forced Grafana below its documented minimum
+with a 384-MiB limit, and restore preserved that specification. This is a concrete
+setup defect; resource starvation is evidenced, not merely inferred from usage.
+Its exact causal contribution versus database/CPU contention remains unisolated.
+The archive uses rollback-mode SQLite, without database env overrides; WAL is a
+possible secondary improvement, not a proven fix. HTTP listening began ~9m22s
+after container start, followed by internal resource/database/indexing deadlines.
+
+Plan: reviewed explicit sizing (candidate requests 500m/512Mi, limits 2CPU/1GiB),
+capacity checks, five-second DB-aware readiness, safe pressure/latency diagnostics,
+and one remaining-time budget. Remove the fixture's blanket cap. Keep WAL as a
+separate reviewed experiment only if sizing leaves database latency. Preserve the
+pinned image, database, source and archive; do not weaken health checks or extend
+the 30-minute success criterion. Implementation and live validation await further
+user direction. No cluster/container/service was started, and no drill was run.
+
+## December 6, 2026 follow-up: focused Grafana drill passed
+
+Thomas subsequently authorized the Grafana-only diagnostic, superseding the prior
+no-retest instruction for this focused scope. **No full drill was run.** A fresh
+Kind node/PVC restored the same archive and pinned Grafana image with requests
+500m/512Mi, limits 2CPU/1GiB and a five-second DB-aware readiness timeout. SQLite
+remained rollback/delete mode, with the same offline plugin settings. Docker and
+the original Fedora environment were not resized or modified.
+
+The main diagnostic passed in 78.162 seconds; Grafana became Ready 30 seconds after
+deployment. Five HTTP 200/database-ok samples had median 17.4ms/max 72.3ms. SQLite
+integrity and both archived dashboard UIDs passed, with zero restarts. A follow-up
+133-second stability/verification check also passed: nine healthy samples (max
+86.4ms), zero restarts and both UIDs/integrity reverified. Memory-full PSI was 0%
+in both measured windows, versus 19.03% in the failed run; later CPU-full PSI was
+1.004%, with only one additional major page fault. Startup working set peaked near
+878MiB, while later working-set samples stayed at/below 320MiB. This supports the
+sizing correction, not simply a longer probe timeout. See full timing/limits in
+`documentation/observability-recovery-plan.md`.
+
+Private state/logs are ignored under `.tools/grafana-focused/`. The owned cluster
+and PVCs were removed. This isolated test omitted the other three monitoring
+services, so full-stack load, data-source queries, collection and the overall
+30-minute target remain unverified. The old archive's age was not an RPO test.
+WAL was unnecessary for the successful focused run. Product code/manifests still
+preserve archived sizing: reviewed overrides/capacity checks are planned, not yet
+implemented. Implement those when requested, then run the full drill only when
+requested. Do not claim persistent product fixes or full RTO certification from
+this component result. Documentation changes remain uncommitted/unpushed.
+
+## December 6, 2026: full recovery engine RTO passed with Grafana profile
+
+Thomas then authorized the full four-service rerun. It passed every runtime/data
+verification in **185.160 seconds (3m05s)** with the focused Grafana settings:
+requests 500m/512Mi, limits 2CPU/1GiB, readiness timeout 5s. SQLite stayed rollback
+mode; images and archive were unchanged. All four services Ready, volume-content
+digests/historical metric+log digests matched, fresh collection/logs verified,
+Grafana integrity and both dashboard UIDs preserved, zero restarts. Five health
+responses were 2.4–58.4ms. First restoration/live checks finished at 140.486s;
+the clock continued through all later validation and helper cleanup.
+
+**RTO passed; RPO did not.** The reused December 2 archive was ~4d2h old (352,813s
+at final completion), beyond the default 24h RPO. Do not change archive timestamps
+or call this an all-benchmarks pass. See `documentation/observability-recovery-plan.md`.
+Grafana memory-full PSI was 1.682% in the sampled interval; peak cache-inclusive
+usage 1,005MiB and working set 756MiB. Sizing helped, but pressure/headroom and
+production capacity must not be described as solved for arbitrary workloads.
+
+Private state/evidence: `.tools/observability-full-profile/`. The test harness
+called existing engine restore/verify functions using only an in-memory candidate
+Grafana pod profile. It did not implement persistent app review/UI settings or
+exercise a new Celery operation. Product code/manifests still preserve archived
+sizing. Next implementation remains reviewed overrides/capacity/diagnostic controls;
+current results establish the full engine's RTO for this prepared fixture/profile.
+Fresh-point RPO validation and broader HA/provider/endurance certification remain
+separate. Owned Kind cluster/volumes removed; original Fedora 2 Ready/17 healthy
+active pods. No original monitoring/cutover changes. Thomas subsequently authorized
+committing and pushing these investigation/drill documents; earlier dated
+uncommitted-status notes describe their historical snapshots.
 
 ## Documentation entry points
 
