@@ -10,6 +10,7 @@ import hashlib
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import delete, func, select
 
@@ -463,14 +464,31 @@ def tick(session_factory, store):
                     session.commit()
                     failed += 1
                     continue
-                api = api_for(session, store, cluster)
-                connection = (
-                    monitoring.PrometheusService.model_validate(cluster.prometheus_connection)
-                    if cluster.prometheus_connection
-                    else None
-                )
-                report = alerts.collect(api, connection)
-                alerts.collect_certificate(report, connection_target(session, store, cluster))
+                report: dict[str, Any] = {"findings": [], "coverage": {}}
+                api = None
+                try:
+                    api = api_for(session, store, cluster)
+                    connection = (
+                        monitoring.PrometheusService.model_validate(cluster.prometheus_connection)
+                        if cluster.prometheus_connection
+                        else None
+                    )
+                    report = alerts.collect(api, connection)
+                    alerts.collect_certificate(report, connection_target(session, store, cluster))
+                except Exception:
+                    # Backup failures must remain deliverable during a target API outage.
+                    pass
+                finally:
+                    if api is not None:
+                        api.close()
+                try:
+                    from app.modules.observability.scheduling import notification_report
+
+                    backup_report = notification_report(session, store, cluster)
+                    report["findings"] = [*report["findings"], *backup_report["findings"]]
+                    report["coverage"] = {**report["coverage"], **backup_report["coverage"]}
+                except Exception:
+                    report["coverage"]["backups"] = "unavailable"
                 observe(session, store, dest, report)
                 session.commit()
                 checked += 1

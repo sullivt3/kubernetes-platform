@@ -69,6 +69,7 @@ class DestinationInput(BaseModel):
             "targets",
             "certificate",
             "rules",
+            "backups",
         }:
             raise ValueError("Unknown alert source")
         return self

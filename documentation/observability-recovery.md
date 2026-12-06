@@ -103,8 +103,9 @@ flags. RTO excludes human review and provisioning the replacement host/cluster.
 Stale backups require explicit acknowledgement. These are targets, not guarantees.
 Retention is a separate reviewed deletion of expired archives, protects the two
 newest points per source namespace and requires a fresh point within RPO for the
-namespace being expired. No automatic backup schedule,
-expiry or off-site replication is configured by this feature.
+namespace being expired. Recurring cold backups are now available through
+[administrator-approved schedules](observability-schedules.md). Automatic expiry
+and off-site repository replication are not configured by this feature.
 
 ## Reviewed Grafana settings, admission and diagnostics
 
@@ -228,9 +229,17 @@ Design references: [Prometheus storage](https://prometheus.io/docs/prometheus/la
 
 ## Existing Fedora installation
 
-The original running stack predates explicit persistent Loki WAL settings and the
-Alloy readiness Service now included in the manifests. Recovery review refuses
-an unsupported layout before pausing it. Apply these prerequisites through a
-reviewed selective maintenance update before its first backup. Reapplying the
-entire Alloy manifest can overwrite managed collection policies; preserve those
-policies. The completed destructive drill used its own isolated compatible stack.
+The original running stack received selective maintenance on December 6, 2026:
+explicit persistent Loki WAL settings and an internal Alloy readiness Service.
+Historical metrics/log digests and fresh collection passed; collector policy,
+namespace grants and all four PVC identities were preserved. Recovery inventory
+and the administrator backup review now accept the original stack. With Thomas's
+explicit payload/destination approval, its first real backup completed through the
+browser/API/worker: recovery point `09c3de68-4fb3-4450-bd20-c5085ac02c19`.
+Independent decryption, component/content hashes, archived Grafana SQLite/two
+dashboard checks, source resumption and historical/fresh collection all passed.
+The encrypted archive is about 42.4 MiB; the worker backup took about 2m21s.
+This was not a new destructive restore or recovery-time measurement.
+See the [original-stack runbook and validation record](fedora-monitoring-backups.md).
+Reapplying the entire Alloy manifest can overwrite managed collection policies.
+Earlier destructive recovery drills used an isolated compatible stack.

@@ -12,6 +12,8 @@ import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api/client";
 import { formatBytes, formatDateTime } from "@/lib/format";
 
+import { BackupSchedules } from "./backup-schedules";
+
 type Backup = { id: string; cluster_name: string; namespace: string; data_at: string; bytes: number; components: Record<string, { files: number; bytes: number }> };
 type GrafanaSettings = { cpu_request_millicores: number; cpu_limit_millicores: number; memory_request_mib: number; memory_limit_mib: number; readiness_timeout_seconds: number };
 type Diagnostic = { sampled_at: string; components: Record<string, { ready: boolean; restarts: number; states: string[] }>; probe_failures: Record<string, number>; metrics_available: boolean; grafana_metrics?: { working_set_bytes: number | null; pressure_full_avg60_percent: Record<string, number | null> } };
@@ -33,6 +35,7 @@ function Controls({ clusterId }: { clusterId: string }) {
   return <section className="space-y-4 rounded-lg border p-4">
     <h2 className="font-semibold">Observability recovery</h2>
     <p className="text-sm text-muted-foreground">Encrypted cold backups of Prometheus, Loki, Grafana and Alloy, including all four persistent volumes and configuration. Backups pause collection. Restore uses a new namespace and fresh volumes on a replacement node. Current monitoring connections stay in place.</p>
+    <BackupSchedules clusterId={clusterId} />
     {catalog.isError && <p role="alert" className="text-sm">{catalog.error instanceof Error ? catalog.error.message : "Recovery catalog unavailable."}</p>}
     {catalog.data && <>
       <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => { setForm({ ...initial }); setReview(null); }}>Back up monitoring</Button><Button variant="outline" onClick={() => { setForm({ ...initial, action: "retention" }); setReview(null); }}>Review retention</Button></div>

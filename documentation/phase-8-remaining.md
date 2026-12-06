@@ -248,9 +248,16 @@ applied only by the private drill harness at that stage. Reviewed product
 settings, capacity admission and safe diagnostics are now implemented. The fresh
 browser/API/worker drill subsequently passed **both** targets: backup age 14m18s
 and complete restore/verification ~2m35s, including deliberate loss of the isolated
-source volumes, dashboard identities and fresh collection checks. Existing Fedora Loki WAL/Alloy Service prerequisites need a selective
-maintenance update before backing up its original monitoring stack. Filesystem
-replication, scheduled backup and broader HA/provider certification are separate.
+source volumes, dashboard identities and fresh collection checks. Original Fedora
+Loki WAL/Alloy Service maintenance passed on December 6 with historical/fresh data,
+collector-policy/grant and PVC identity checks. Its first real browser/API/worker
+backup also passed after explicit payload/destination approval: encrypted archive,
+decryption/content hashes, Grafana SQLite/two dashboards, source resumption and
+historical/fresh collection verified. See [original-stack status](fedora-monitoring-backups.md). Filesystem
+replication and broader HA/provider certification are separate. Administrator-reviewed
+daily/weekday cold-backup schedules, pause/reapproval, source binding and overlap/missed-run
+safeguards, backup-age visibility and outbox failure/staleness notifications are
+implemented; see [scheduled backups](observability-schedules.md). Retention remains manual.
 See [recovery guide](observability-recovery.md) and [drill evidence](observability-recovery-plan.md).
 
 ## Validation and operational boundaries still open

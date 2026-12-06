@@ -34,6 +34,7 @@ celery_app.conf.update(
         "probe-clusters": {"task": "clusters.probe", "schedule": 60.0},
         "probe-machines": {"task": "machines.probe", "schedule": float(settings.machine_probe_interval_seconds)},
         "schedule-workflows": {"task": "workflows.schedule", "schedule": 30.0},
+        "schedule-monitoring-backups": {"task": "observability.schedule", "schedule": 30.0},
         "reconcile-gitops": {"task": "gitops.reconcile", "schedule": 30.0},
         "cleanup-command-sessions": {"task": "command.sessions.reap", "schedule": 10.0},
         "external-notifications": {"task": "notifications.tick", "schedule": 30.0},
@@ -168,3 +169,13 @@ def deliver_notifications() -> dict:
 
     load_workflows()
     return tick(get_session_factory(), get_secret_store())
+
+
+@celery_app.task(name="observability.schedule")
+def schedule_observability() -> dict:
+    from app.db.session import get_session_factory
+    from app.modules.observability.scheduling import tick
+    from app.orchestration.runtime import load_workflows
+
+    load_workflows()
+    return tick(get_session_factory())

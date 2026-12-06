@@ -13,10 +13,43 @@ from app.core.principal import Principal
 from app.modules.kubernetes import reviewed_operations as tasks
 from app.modules.kubernetes.custom_resource_models import CustomResourceReview
 from app.modules.kubernetes.service import KubernetesService
+from app.modules.observability import scheduling
 from app.modules.observability import service as recovery
 from app.orchestration.models import Operation
 
 router = APIRouter(prefix="/clusters/{cluster_id}/observability-recovery", tags=["observability-recovery"])
+
+
+@router.get("/schedules")
+def schedules(
+    cluster_id: uuid.UUID,
+    response: Response,
+    principal: Principal = Depends(get_principal),
+    service: KubernetesService = Depends(get_kubernetes_service),
+):
+    response.headers["Cache-Control"] = "no-store"
+    return scheduling.inventory(service, principal, cluster_id)
+
+
+@router.post("/schedules")
+def configure_schedule(
+    cluster_id: uuid.UUID,
+    body: scheduling.Approval,
+    principal: Principal = Depends(get_principal),
+    service: KubernetesService = Depends(get_kubernetes_service),
+):
+    return scheduling.configure(service, principal, cluster_id, body)
+
+
+@router.post("/schedules/{schedule_id}/pause")
+def pause_schedule(
+    cluster_id: uuid.UUID,
+    schedule_id: uuid.UUID,
+    body: scheduling.Pause,
+    principal: Principal = Depends(get_principal),
+    service: KubernetesService = Depends(get_kubernetes_service),
+):
+    return scheduling.pause(service, principal, cluster_id, schedule_id, body)
 
 
 class Approval(BaseModel):

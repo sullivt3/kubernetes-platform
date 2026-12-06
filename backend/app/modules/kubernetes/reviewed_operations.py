@@ -78,6 +78,8 @@ def submit(service, principal, cluster_id, review_id, confirm, category, operati
         raise ConfirmationRequiredError("Repeat the reviewed target name to confirm")
     if row.specification.get("operation_id"):
         return service.operations.get(principal, uuid.UUID(row.specification["operation_id"]))
+    if row.specification.get("schedule_approved"):
+        raise InvalidStateError("This review already granted recurring authority; prepare a new review")
     if row.expires_at < datetime.now(UTC):
         raise InvalidStateError("Review expired; review again")
     row.specification = {**row.specification, "approved": True}

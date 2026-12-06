@@ -1,0 +1,485 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kubernetes Platform — Project, Operations &amp; HA Guide</title>
+<style>
+@page { size: A4; margin: 17mm 16mm 18mm; }
+* { box-sizing: border-box; }
+body { margin: 0; color: #233347; font: 9.8pt/1.42 Arial, Helvetica, sans-serif; }
+h1,h2,h3 { color: #102c46; line-height: 1.18; break-after: avoid; }
+h1 { font-size: 25pt; margin: 8px 0 15px; letter-spacing: -.7px; }
+h2 { font-size: 13pt; margin: 16px 0 7px; }
+h3 { font-size: 11pt; margin: 13px 0 5px; }
+p { margin: 0 0 8px; orphans: 3; widows: 3; }
+ul,ol { margin: 7px 0 12px; padding-left: 20px; }
+li { margin-bottom: 6px; }
+section { break-before: page; }
+section:first-of-type { break-before: auto; }
+.eyebrow { color: #087f82; text-transform: uppercase; letter-spacing: 1.8px; font-size: 9pt; font-weight: bold; }
+.deck { font-size: 12pt; line-height: 1.5; color: #4a6075; margin-bottom: 20px; }
+.note { padding: 10px 13px; border-left: 4px solid #07969a; background: #eef8f8; margin: 13px 0; break-inside: avoid; }
+.boundary { padding: 10px 12px; background: #fff6e9; border-left: 4px solid #c18725; margin: 12px 0; break-inside: avoid; }
+table { width: 100%; border-collapse: collapse; font-size: 8.8pt; margin: 10px 0 13px; }
+thead { display: table-header-group; }
+th { text-align: left; background: #173b56; color: white; font-size: 8.5pt; letter-spacing: .15px; }
+td,th { padding: 6px 8px; vertical-align: top; border: 1px solid #d7e2e9; }
+tr { break-inside: avoid; }
+tbody tr:nth-child(even) { background: #f3f7fa; }
+a { color: #08767d; text-decoration: none; overflow-wrap: anywhere; }
+code { font: 8.6pt/1.4 'Courier New', monospace; color: #16536a; overflow-wrap: anywhere; }
+pre { font: 8.8pt/1.5 'Courier New', monospace; white-space: pre-wrap; padding: 13px; background: #edf3f7; border: 1px solid #d7e2e9; break-inside: avoid; }
+.source { color: #64758a; font-size: 8.3pt; margin-top: 15px; border-top: 1px solid #d7e2e9; padding-top: 8px; }
+.small { font-size: 9pt; }
+.cover { padding-top: 24mm; }
+.cover h1 { font-size: 46pt; line-height: 1.03; margin-top: 22px; }
+.cover .subtitle { font-size: 21pt; line-height: 1.3; color: #436176; max-width: 90%; margin-top: 20px; }
+.cover .line { width: 70px; height: 6px; background: #07969a; margin: 26px 0; }
+.cover .meta { margin-top: 25px; font-size: 10pt; color: #526a80; }
+.cover .note { margin-top: 32px; }
+.toc td:first-child { width: 42px; font-weight: bold; color: #087f82; }
+.toc td { padding: 5px 9px; }
+.metrics { display: flex; gap: 12px; margin: 18px 0; }
+.metric { flex: 1; padding: 14px; background: #edf6f7; border-top: 3px solid #07969a; }
+.metric strong { display: block; font-size: 22pt; color: #123d55; }
+svg { width: 100%; height: auto; margin: 12px 0; }
+.checklist li { margin-bottom: 8px; }
+#references { font-size: 9pt; }
+#references table { font-size: 8.2pt; }
+#references td, #references th { padding: 4.5px 7px; }
+@media screen { body { max-width: 820px; margin: 30px auto; padding: 0 35px; background: white; } section { margin-bottom: 60px; } }
+</style>
+</head>
+<body>
+<section class="cover" id="cover">
+<div class="eyebrow">Project documentation · December 6, 2026</div>
+<h1>Kubernetes<br>Platform</h1>
+<div class="line"></div>
+<div class="subtitle">Project overview, feature reference,<br>practical usage &amp; high availability</div>
+<p class="deck" style="margin-top:28px">An operator’s guide to the platform as implemented, with a realistic path from a working lab to a resilient production deployment.</p>
+<div class="meta"><b>Prepared for Thomas</b><br>Repository baseline: <code>2314679</code><br>Scope: implemented platform through the latest Phase 8 recovery controls<br>Document filename: <code>kube-platfrom.pdf</code></div>
+<div class="note"><b>How to interpret this guide</b><br>Implemented features, local validation and proposed production architecture are identified separately. HA means high availability. A completed feature or successful lab drill does not certify every provider, storage system or failure scenario.</div>
+<p class="source">This is a documentation snapshot, not a new runtime inspection. It contains no credentials or private environment values. The editable companion is <code>documentation/kube-platfrom.html</code>.</p>
+</section>
+
+<section id="contents">
+<div class="eyebrow">Reading guide</div><h1>What’s inside</h1>
+<p>Read chapters 1–3 for the project and its architecture, chapters 4–16 for usage, and chapters 17–23 for HA applicability, readiness and operational planning. Links in this PDF open chapters or source material.</p>
+<table class="toc"><thead><tr><th>No.</th><th>Chapter</th><th>Purpose</th></tr></thead><tbody>
+<tr><td>1</td><td><a href="#overview">Project overview</a></td><td>Goals, users and scope</td></tr>
+<tr><td>2</td><td><a href="#architecture">Architecture and operation model</a></td><td>How the parts fit together</td></tr>
+<tr><td>3</td><td><a href="#features">Feature and maturity map</a></td><td>Delivered capabilities and boundaries</td></tr>
+<tr><td>4</td><td><a href="#machines">Machines and infrastructure</a></td><td>Registration, provisioning and health</td></tr>
+<tr><td>5</td><td><a href="#create">Create and provision a cluster</a></td><td>From inventory to verified Kubernetes</td></tr>
+<tr><td>6</td><td><a href="#import">Import an existing cluster</a></td><td>Connect and inspect without rebuilding</td></tr>
+<tr><td>7</td><td><a href="#workloads">Workloads, networking and storage</a></td><td>Daily resource administration</td></tr>
+<tr><td>8</td><td><a href="#security">Identity, tenancy and security</a></td><td>Who can access what</td></tr>
+<tr><td>9</td><td><a href="#monitoring">Monitoring and log investigation</a></td><td>Metrics, dashboards and searchable logs</td></tr>
+<tr><td>10</td><td><a href="#alerts">Alerts, notifications and remediation</a></td><td>Detection, delivery and approved response</td></tr>
+<tr><td>11</td><td><a href="#helm">Helm release management</a></td><td>Install, upgrade, history and rollback</td></tr>
+<tr><td>12</td><td><a href="#gitops">GitOps and external controllers</a></td><td>Repeatable, source-driven delivery</td></tr>
+<tr><td>13</td><td><a href="#workflows">Custom operational workflows</a></td><td>Variables, branches, schedules and recovery</td></tr>
+<tr><td>14</td><td><a href="#crds">CRDs and conversion services</a></td><td>Extending APIs with guarded lifecycle</td></tr>
+<tr><td>15</td><td><a href="#commands">Command Center</a></td><td>Reviewed commands and scoped sessions</td></tr>
+<tr><td>16</td><td><a href="#backup">Backup and disaster recovery</a></td><td>Three distinct protection domains</td></tr>
+<tr><td>17</td><td><a href="#ha-cluster">HA for managed Kubernetes</a></td><td>Control planes, workers and applications</td></tr>
+<tr><td>18</td><td><a href="#ha-management">HA for the management platform</a></td><td>Reference architecture and validation gaps</td></tr>
+<tr><td>19</td><td><a href="#failures">Failure scenarios and real-world fit</a></td><td>Expected response and responsibilities</td></tr>
+<tr><td>20</td><td><a href="#production">Production adoption and daily operations</a></td><td>Practical readiness gates</td></tr>
+<tr><td>21</td><td><a href="#troubleshooting">Troubleshooting and recovery decisions</a></td><td>Symptoms, checks and next actions</td></tr>
+<tr><td>22</td><td><a href="#status">Project status and next priorities</a></td><td>Evidence and remaining work</td></tr>
+<tr><td>23</td><td><a href="#references">Glossary and source index</a></td><td>Terms and deeper documentation</td></tr>
+</tbody></table>
+<p class="small">UI labels follow the repository guides at this baseline. Individual controls depend on the selected organization, project, cluster, permissions and configured integrations.</p>
+</section>
+
+<section id="overview"><div class="eyebrow">01 · Project overview</div><h1>One interface for the<br>infrastructure lifecycle</h1>
+<p class="deck">Kubernetes Platform joins machine provisioning, Kubernetes installation and day-to-day cluster operations in a unified web application.</p>
+<p>The project’s goal is a production-capable, extensible management platform with a scope comparable to a combination of infrastructure automation, Rancher-style cluster management and Kubernetes administration tools. It already implements substantial end-to-end workflows; it is an existing product under continued development.</p>
+<h2>The problems it addresses</h2>
+<p>Operating Kubernetes usually spans several systems: a hypervisor or cloud console, SSH, Linux package managers, kubeadm, kubectl, Helm, Git, monitoring and backup tooling. This platform connects these tasks through common identity, tenant context, operation history and approval patterns. An administrator can follow a failed provisioning or deployment step from the UI into its tracked operation rather than guessing which script last ran.</p>
+<table><thead><tr><th>Audience</th><th>Typical use</th></tr></thead><tbody>
+<tr><td>Infrastructure administrators</td><td>Register hosts, provision VMs, verify prerequisites, build clusters and maintain node lifecycle.</td></tr>
+<tr><td>Platform and SRE teams</td><td>Manage cluster upgrades, delivery policies, operational workflows, monitoring, access and disaster recovery.</td></tr>
+<tr><td>Application operators</td><td>Inspect workloads, investigate logs, manage approved deployments and use assigned cluster/project capabilities.</td></tr>
+<tr><td>Viewers and stakeholders</td><td>Inspect permitted resources, cluster health and posture without mutation or Secret access.</td></tr>
+</tbody></table>
+<h2>A practical end-to-end journey</h2>
+<p>An infrastructure administrator registers Linux machines using an SSH credential, confirms their host identity and inspection results, and creates a cluster. An operator then deploys a release or connects a GitOps application. Monitoring and logs help investigate runtime behavior. Approved runbooks handle a narrow set of recovery actions, while encrypted backups protect the management database and supported observability data.</p>
+<div class="note"><b>Core design principle:</b> the management application operates outside the failure domain of the clusters it manages. A target cluster outage should leave the administration interface available for investigation and recovery.</div>
+<h2>What remains environment-specific</h2>
+<p>Availability, performance and support depend on the actual provider, distribution, network, identity provider and storage combination. Preview integrations execute real changes, but require their own target-environment qualification. The platform does not automatically make applications, storage or its own dependencies highly available.</p>
+<p class="source">Repository basis: AGENTS.md; README.md; documentation/cluster-integrations.md.</p></section>
+
+<section id="architecture"><div class="eyebrow">02 · Architecture</div><h1>Shared state, durable operations,<br>separate execution roles</h1>
+<svg viewBox="0 0 720 280" role="img" aria-label="Browser to Next.js to FastAPI, with database, Redis, worker and scheduler connecting to managed infrastructure">
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8" fill="#6b879b"/></marker></defs>
+<g fill="#edf6f7" stroke="#9bb8c7"><rect x="0" y="12" width="125" height="54" rx="7"/><rect x="165" y="12" width="160" height="54" rx="7"/><rect x="365" y="12" width="160" height="54" rx="7"/><rect x="575" y="12" width="140" height="54" rx="7"/><rect x="365" y="110" width="160" height="54" rx="7"/><rect x="575" y="110" width="140" height="54" rx="7"/><rect x="165" y="110" width="160" height="54" rx="7"/><rect x="165" y="212" width="550" height="54" rx="7"/></g>
+<g fill="#183d55" font-family="Arial" font-size="15" text-anchor="middle"><text x="62" y="45">Browser</text><text x="245" y="45">Next.js UI / proxy</text><text x="445" y="45">FastAPI API</text><text x="645" y="45">PostgreSQL</text><text x="445" y="143">Celery workers</text><text x="645" y="143">Redis</text><text x="245" y="143">Scheduler</text><text x="440" y="244">SSH hosts · Provider APIs · Kubernetes APIs · Recovery repository</text></g>
+<g stroke="#6b879b" stroke-width="2" marker-end="url(#arrow)"><path d="M125 39 H162"/><path d="M325 39 H362"/><path d="M525 39 H572"/><path d="M487 66 L598 109"/><path d="M575 137 H528"/><path d="M325 137 H362"/><path d="M445 164 V209"/></g></svg>
+<p>The frontend uses Next.js 16, React 19 and TypeScript. FastAPI and Pydantic provide the backend API. SQLAlchemy and Alembic manage PostgreSQL persistence. Celery workers execute long-running work; Redis supplies the broker and change notifications. A separate scheduler drives periodic work and recovery tasks.</p>
+<h2>Why a modular monolith?</h2>
+<p>Domain modules share one backend codebase and a consistent authorization and operation model. Provider code handles substrate APIs; the host executor handles SSH; distribution implementations translate a cluster specification into installation and lifecycle steps. Keeping those concerns separate makes a new provider or distribution easier to add without duplicating business logic.</p>
+<h2>The operation is the unit of accountability</h2>
+<p>Long-running actions have persistent operations, ordered steps, checkpoints, progress and logs. The UI can follow work after a request ends. Recovery logic can recognize completed steps and owned changes. Exclusivity guards prevent overlapping platform changes to the same cluster where required.</p>
+<p>For reviewed actions, the server freezes the intended target, relevant identity/content and inputs in encrypted records. The worker checks the applicable permissions and preconditions again. Review is therefore more than a confirmation screen: it binds what is approved to what is later executed.</p>
+<div class="boundary"><b>Operational semantics:</b> these are coordinated workflows, not distributed transactions. Cancellation cannot retract requests Kubernetes or a provider already accepted. Retry behavior belongs to the particular workflow; uncertain or changed targets can require a new review.</div>
+<p class="source">Source map: backend/app/api; backend/app/modules; backend/app/orchestration; frontend/features. See architecture.md for the foundational design; later feature guides supersede its historical phase descriptions.</p></section>
+
+<section id="features"><div class="eyebrow">03 · Capability map</div><h1>What the platform delivers</h1>
+<p>The table describes implemented product areas at this repository baseline. “Implemented” identifies available code and documented workflows; it does not mean unrestricted support or production certification.</p>
+<table><thead><tr><th>Area</th><th>Implemented capabilities</th><th>Important boundary</th></tr></thead><tbody>
+<tr><td>Inventory and connectivity</td><td>Cluster import, machines, inspection, live health, nodes, namespaces, pods and events.</td><td>Reachability and health are observations, not permanent guarantees.</td></tr>
+<tr><td>Provisioning</td><td>SSH registration, Local Docker machines and provider API integrations.</td><td>Proxmox, vSphere and cloud paths retain preview/live qualification limits.</td></tr>
+<tr><td>Cluster lifecycle</td><td>kubeadm, local cluster paths, native K3s/RKE2 and managed cloud lifecycle; node add/remove, upgrades and deletion where supported.</td><td>Distribution/provider combinations differ; Kind/k3d upgrades use recreation.</td></tr>
+<tr><td>Workloads and configuration</td><td>Resource lists/details, YAML review/apply, actions, deployment form, logs and pod terminals.</td><td>Not every Kubernetes resource has a dedicated form or full dynamic explorer.</td></tr>
+<tr><td>Networking and storage</td><td>Services, Ingress, Gateway API, NetworkPolicies, DNS checks, PV/PVC/CSI inventory, NFS CSI lifecycle, quotas and limits.</td><td>Storage durability and backend HA remain infrastructure responsibilities.</td></tr>
+<tr><td>Enterprise access</td><td>OIDC, sessions, organizations/projects, permissions, audit, RBAC inventory and security posture reports.</td><td>Reports are bounded observations; application roles are distinct from Kubernetes RBAC.</td></tr>
+<tr><td>Observability</td><td>Prometheus charts, Grafana links, Loki search, namespace collection controls, alerts and approved remediation.</td><td>Collector coverage and retention depend on actual configuration.</td></tr>
+<tr><td>Delivery</td><td>Helm release lifecycle; native GitOps, reconciliation/pruning, SSH, rendering, signed hooks and existing Argo CD/Flux controls.</td><td>One controller ownership model per reserved destination; no general Git write-back.</td></tr>
+<tr><td>Advanced operations</td><td>Typed workflows, branching, schedules, selected actions, reviewed commands, scoped sessions and encrypted output recordings.</td><td>Bounded action catalog; scoped operator sessions are read-only.</td></tr>
+<tr><td>API extensions</td><td>CRD discovery and guarded lifecycle/instance CRUD, storage migration, conversion configuration and scalar-mapping converters.</td><td>Generated conversion does not support arbitrary business transforms.</td></tr>
+<tr><td>Protection</td><td>Encrypted platform archives, Velero integration, notification outbox and bounded observability recovery.</td><td>These protect separate domains; observability cold restore is not HA failover.</td></tr>
+</tbody></table>
+<p class="source">Feature-specific guides and phase-8-remaining.md define current limits. Older roadmap paragraphs can describe earlier implementation snapshots.</p></section>
+
+<section id="machines"><div class="eyebrow">04 · Machines and infrastructure</div><h1>Start with trustworthy inventory</h1>
+<h2>Register a server you already own</h2>
+<ol><li>Create or select an SSH credential in the intended organization/project. Use the correct account and keep private key material in encrypted credential storage.</li><li>Add the machine with a stable address and SSH endpoint. Confirm host identity through the application’s host-key workflow. Verify the first fingerprint through a trusted channel when security matters.</li><li>Open inspection results. Check supported OS, architecture, systemd, privilege availability, CPU, memory, disk, swap, network and repository access.</li><li>Resolve failing prerequisites before choosing the machine for cluster creation. Inspection success does not prove it has enough capacity for every workload you may later install.</li></ol>
+<p>Conventional Fedora 43, 44 and 45 hosts are supported by inspection and the SSH installer. Repository selection distinguishes Fedora, RHEL, CentOS-compatible Rocky/AlmaLinux, Ubuntu and Debian. DNF5 and Fedora zram behavior have specific handling. Consult the Fedora guide for package checks versus full machine/boot validation.</p>
+<h2>Provision through a provider</h2>
+<p>A provider connection supplies infrastructure access; a provisioning SSH key supplies subsequent in-guest access. The workflow creates a machine record, requests the instance, waits for its address and SSH, pins the host key and inspects the result. Provider templates, cloud networks and other prerequisites must already meet the selected integration contract.</p>
+<p>Only platform-owned infrastructure is eligible for its destructive lifecycle actions. Ownership markers prevent adopting or deleting unrelated machines that happen to share a name. Existing SSH machines are registered inventory, not provisioned assets the application can power-cycle or destroy through a hypervisor.</p>
+<h2>Address changes and live state</h2>
+<p>For a registered SSH machine, use <b>Update address</b> instead of deleting and recreating its inventory entry. This preserves the machine/cluster binding and pinned host key, audits the change and queues inspection. Active operations can block the update.</p>
+<div class="boundary"><b>Kubernetes networking is separate.</b> Updating inventory does not repair a node’s advertised IP, API endpoint, certificate SANs or routes. Establish stable addresses before cluster installation. For an existing cluster, plan and validate a networking change at both layers.</div>
+<p>Machine connection health is observed separately from preparation and cluster assignment. An unreachable or deleted VM remains visible as unavailable when probes establish the failure. “Unassigned” means it has no cluster role; it does not mean a machine is currently reachable. Diagnose expired observations and failed probes before reusing inventory.</p>
+<p class="source">Detailed sources: cluster-integrations.md; fedora.md; AGENTS.md machine health and address guidance.</p></section>
+
+<section id="create"><div class="eyebrow">05 · Create and provision</div><h1>Build a cluster with<br>observable installation steps</h1>
+<h2>Before opening the wizard</h2>
+<p>Decide on a distribution, provider, Kubernetes version, control-plane/worker layout, API endpoint, pod/service CIDRs, CNI and storage. Ensure CIDRs do not overlap existing host, VPN or site networks. Machines need stable addressing, adequate real host resources and required connectivity. For HA, define independent failure domains and a stable API load-balancing endpoint first.</p>
+<ol><li><b>Select context and path.</b> In the cluster creation flow, choose the intended organization/project, distribution and provider. Use existing inspected machines or supported provisioning pools.</li><li><b>Assign roles and configuration.</b> Select control-plane and worker machines, version, CNI and advanced options. HA control planes need a supported endpoint arrangement and an odd control-plane count.</li><li><b>Review validation.</b> Read prerequisites, warnings and the generated plan. Correct failures instead of bypassing them. Provisioned pools create their machines through separate tracked operations.</li><li><b>Start and follow the operation.</b> Open the operation detail view. A stalled stage should be investigated by its failing node and step rather than by creating a second cluster operation.</li><li><b>Confirm the outcome.</b> Require API readiness, all expected nodes, per-node CNI readiness, DNS smoke checks and registered cluster access before treating installation as complete.</li></ol>
+<h2>What kubeadm installation actually does</h2>
+<p>The plan waits for machines, validates and prepares the OS, installs/configures containerd, resolves and pins Kubernetes packages, initializes the first control plane, installs the CNI, joins remaining control planes and workers, configures nodes, waits for readiness, runs smoke checks and registers encrypted cluster access.</p>
+<p>Package versions are checked. Each node must run a real host-network CRI sandbox before init/join. After joining, the installer requires a Ready networking pod on each selected node. An ordinary temporary pod on every selected node must resolve the Kubernetes service through cluster DNS. Initial CNI rollout passing alone cannot prove worker networking.</p>
+<h2>Optional local kubectl configuration</h2>
+<p>For kubeadm, <b>Configure kubectl for a Linux user</b> targets an existing account on the first control plane. It merges administrator configuration into that account’s <code>~/.kube/config</code>, uses private permissions and backs up an existing file. It does not create the account or configure each administrator’s individual identity.</p>
+<div class="boundary">A partially failed install can leave valid packages, a running control plane or joined nodes. Resume the tracked operation when its recovery contract permits. Deleting an application record is not a general substitute for resetting a partially installed cluster.</div>
+<p class="source">Detailed procedure and distribution matrix: cluster-integrations.md. Installer/firewall and HA implementation details: architecture.md.</p></section>
+
+<section id="import"><div class="eyebrow">06 · Import an existing cluster</div><h1>Connect without rebuilding</h1>
+<p class="deck">Import connects the management application to Kubernetes that already exists. It does not reinstall the cluster or provision its underlying hosts.</p>
+<ol><li><b>Prepare access.</b> Obtain a valid kubeconfig for the existing cluster through your normal administration process. Understand the identity and permissions it grants.</li><li><b>Check reachability from the backend and workers.</b> The API address must work from the management environment, not only from your laptop. A localhost endpoint refers to the process or container using it.</li><li><b>Register in the intended scope.</b> Choose the organization/project and the import workflow. Supply the connection configuration through the protected application form. Keep raw kubeconfig material out of tickets and public documents.</li><li><b>Validate TLS and authentication.</b> Confirm the CA, expected server name and endpoint. Resolve certificate or network problems rather than treating an insecure connection as the normal setup.</li><li><b>Inspect the connected cluster.</b> Confirm nodes, namespaces, workloads and events match the intended environment. Check which actions the registered Kubernetes identity can actually perform.</li><li><b>Add optional integrations.</b> Connect Prometheus and Loki Services separately; register Helm/GitOps sources and other integrations only when needed.</li></ol>
+<h2>Imported access versus lifecycle ownership</h2>
+<p>A connected cluster supports features allowed by the platform role and the Kubernetes credential. Connection alone does not establish that the application owns its nodes, provisioned VMs, networking or distribution lifecycle. Review the available actions and supported path before assuming the application can upgrade or delete infrastructure.</p>
+<h2>Example: bring an existing production environment under observation</h2>
+<p>Begin with a non-production project and an appropriately scoped cluster credential. Verify read-only inventory and monitoring first. Map organizations/projects to operational ownership, then introduce writes through reviewed deployment or GitOps workflows. Record the credential’s required permissions and rotation process before expanding use.</p>
+<div class="note"><b>Two permission layers apply.</b> A viewer cannot mutate through the application even if its registered cluster credential is powerful. Conversely, an application operator cannot make an action succeed if the Kubernetes credential lacks the required authorization.</div>
+<h2>Acceptance checklist</h2>
+<ul><li>Correct cluster identity and endpoint, with certificate validation intact.</li><li>Expected node and namespace inventory; unavailable APIs are understood.</li><li>Viewer, operator and administrator access checked in the intended project.</li><li>Credential rotation, endpoint changes and outage procedures documented.</li><li>Clear agreement on which team or controller owns subsequent resource changes.</li></ul>
+<p class="source">Further reading: README.md; enterprise-administration.md; configuration.md; monitoring.md; logging.md.</p></section>
+
+<section id="workloads"><div class="eyebrow">07 · Day-to-day administration</div><h1>Workloads, networking<br>and storage</h1>
+<h2>Workloads and configuration changes</h2>
+<p>Select the correct cluster and namespace before inspecting Deployments, StatefulSets, DaemonSets, Jobs, CronJobs, pods and supporting configuration. Resource details, events and readiness indicators help separate a failed application from scheduling, image pull, storage or network problems.</p>
+<p>Use the deployment creation form for its supported path, or the YAML workflow for supported manifests. Review dry-run/diff results and the target before applying. A successful API write means Kubernetes accepted the request; inspect rollout status and pod readiness to establish whether the application actually became usable.</p>
+<h2>Networking</h2>
+<p>The platform exposes Services, Ingress, Gateway API, NetworkPolicies and DNS diagnostics. A declared Service or Ingress does not by itself establish external reachability. Its controller, endpoints, load balancer, DNS records, certificate and firewall path must all exist and work in the environment.</p>
+<p>For kubeadm on active firewalld hosts, the installer reconciles cluster-owned host-input and pod-forwarding policies. Calico IP-in-IP uses numeric protocol 4 allowances restricted to inspected peer addresses. Forwarding is bounded to the configured pod network. Ownership guards and reload preservation protect unrelated configuration, including VM bridge bindings.</p>
+<h2>Storage</h2>
+<p>Inspect StorageClasses, PVs, PVCs, attachments and CSI inventory before deploying stateful workloads. NFS CSI lifecycle is implemented; other dedicated storage integrations remain separate. A bound PVC shows a storage assignment, not proof that data survives disk loss, site loss or a failed storage controller.</p>
+<table><thead><tr><th>Question</th><th>What to verify</th></tr></thead><tbody>
+<tr><td>Will it schedule?</td><td>Resource requests, taints/tolerations, affinity, topology and available volume attachment.</td></tr>
+<tr><td>Will it serve traffic?</td><td>Readiness, matching Service selectors, endpoints, ingress/gateway controller and network policy.</td></tr>
+<tr><td>Will data survive a node loss?</td><td>Actual backend replication, accessibility from replacement nodes and tested application recovery.</td></tr>
+<tr><td>What does deletion remove?</td><td>Owner references, retention/reclaim policy, finalizers, chart semantics and the specific action’s preview.</td></tr>
+</tbody></table>
+<h2>A disciplined change loop</h2>
+<p>Observe current state, identify the owner, prepare a review, approve the precise target, follow the operation, validate readiness and record the result. If GitOps or another controller owns the resource, change its source of truth or deliberately coordinate the intervention so reconciliation does not undo the repair.</p>
+<div class="boundary">Quotas, limits, policy declarations and local persistent directories are useful controls. None substitutes for physical capacity planning, redundant storage or an application-consistent backup.</div>
+<p class="source">Sources: cluster-integrations.md; architecture.md; monitoring.md; feature modules under backend/app/modules/kubernetes and workloads.</p></section>
+
+<section id="security"><div class="eyebrow">08 · Identity and security</div><h1>Explicit access at every layer</h1>
+<p>Production authentication uses OIDC authorization code flow with PKCE. Browser sessions use opaque tokens, with hashes stored server-side, protected cookies and CSRF checks for cookie-authenticated changes. Identity-provider claims identify a user; database-controlled memberships determine application privileges.</p>
+<h2>Organizations, projects and roles</h2>
+<table><thead><tr><th>Role</th><th>Intended responsibility</th></tr></thead><tbody>
+<tr><td>Platform administrator</td><td>Platform-wide administration and actions across organizations.</td></tr>
+<tr><td>Organization administrator</td><td>Membership, projects, audit and resource operations within an organization, subject to feature-specific checks.</td></tr>
+<tr><td>Operator</td><td>Resource operations in granted scope, including sensitive capabilities such as Secret reveal and terminals where permitted.</td></tr>
+<tr><td>Viewer</td><td>Read permitted resources and redacted metadata without writes, Secret reveals or terminals.</td></tr>
+<tr><td>Member + project grant</td><td>Use organization membership with explicit project operator/viewer access when organization-wide access is inappropriate.</td></tr>
+</tbody></table>
+<p>Select organization/project in the top bar or account context controls. An organization operator/viewer grant covers its projects. A project contains whole clusters; it is not a namespace isolation boundary within one cluster. Scoped interactive credentials provide a separate, narrower session profile.</p>
+<h2>Initial setup and revocation</h2>
+<p>Configure the HTTPS public URL, issuer, browser client and separate API audience. Bootstrap an administrator by exact trusted identity or the audited CLI recovery path, then assign memberships through Administration. Use the enterprise guide for the complete procedure. Local test accounts are not production identities.</p>
+<p>Disabling a platform user revokes their platform sessions. IdP-side disablement alone does not immediately revoke an already established local session. For urgent removal, disable platform access as well. Already accepted asynchronous operations have workflow-specific continuation and reauthorization behavior; do not assume removing a membership universally rolls back or cancels them.</p>
+<h2>Inspection and audit</h2>
+<p>Security pages show Kubernetes Roles/bindings, service accounts, Pod Security labels and supported admission declarations. Security reporting produces timestamped findings with severity filters, source coverage and JSON export. It does not calculate all effective RBAC, evaluate every admission rule or replace a compliance assessment.</p>
+<div class="note">Credential payloads, reviewed sensitive plans and selected outputs use encrypted storage with key IDs and rotation. Keep retained decryption keys recoverable. Auditing records accountability; it does not make arbitrary terminal output safe to share.</div>
+<p class="source">Detailed identity configuration, role semantics and remaining hardening: enterprise-administration.md and configuration.md.</p></section>
+
+<section id="monitoring"><div class="eyebrow">09 · Monitoring and logging</div><h1>From a symptom to evidence</h1>
+<h2>Connect metrics and dashboards</h2>
+<ol><li>Deploy or identify Prometheus with the required exporters and kubelet metrics. Confirm actual scrape health and the intended retention policy.</li><li>In <b>Operations → Monitoring</b>, select the cluster and connect the namespace, Service and HTTP port, such as an internal Prometheus Service on port 9090.</li><li>Ensure the registered Kubernetes credential can use the selected Service proxy. The platform queries through the cluster API; it does not need a public Prometheus endpoint.</li><li>Set the Grafana browser base URL if dashboards are available. Grafana uses its own access controls; the link does not grant a Grafana login.</li></ol>
+<p>Charts cover node/pod CPU and memory plus available disk and network metrics, with 1-, 6- and 24-hour ranges. Missing data can mean a missing exporter, absent labels, scrape failure or lack of retained samples. Inspect coverage before interpreting an empty chart as a healthy or idle system. Interface totals can include bridges and count traffic more than once.</p>
+<h2>Live pod logs versus retained log search</h2>
+<p>A pod’s <b>Logs</b> tab streams from a running pod through Kubernetes. <b>Operations → Logs</b> searches data previously collected into Loki. Loki can retain logs after a pod disappears, but it only contains streams its collector actually ingested.</p>
+<ol><li>Connect Loki by cluster-local namespace, Service and HTTP port.</li><li>Choose a lookback: 15 minutes, 1 hour or 6 hours.</li><li>Search within the Namespace dropdown and select a result. Pod options follow the namespace; Container options follow namespace and pod.</li><li>Use the literal, case-sensitive <b>Contains text</b> filter to narrow the lines, then search. Results are newest first and bounded to 200 entries; long lines are shortened.</li></ol>
+<h2>Choose collection scope explicitly</h2>
+<p>The managed Alloy integration can reconcile owned collection permissions and configuration for selected namespaces. Select <b>Collected namespaces</b> and follow the tracked rollout. Deselecting a namespace stops future collection after rollout; it does not immediately erase retained Loki data. Existing grants owned by another installation remain separate.</p>
+<div class="boundary"><b>Privacy and durability:</b> logs can contain credentials or application data. Limit reader access, collection scope and retention. PVC persistence protects against a pod replacement only to the extent of the backend; node-local monitoring volumes require off-host recovery for host loss.</div>
+<p class="source">Detailed setup and metric/label requirements: monitoring.md and logging.md. The local Fedora stack is a lab configuration, not a production HA reference.</p></section>
+
+<section id="alerts"><div class="eyebrow">10 · Detection and response</div><h1>Alerts with controlled action</h1>
+<h2>Observe first</h2>
+<p>The Alerts page combines Kubernetes health findings, API certificate checks, supported Prometheus measurements and rule states. Coverage is explicit: missing metrics or failed reads are unknown coverage, not proof of recovery. Prometheus rules evaluate independently; some in-app observations refresh while the page is open.</p>
+<h2>Configure external notifications</h2>
+<p>Administrators configure email or HTTPS destinations, severity/source selection, sustain interval, resolved events and attempt budgets. Transport verification reviews TLS and resolved addresses before typed approval. Enable ongoing delivery only when recurring messages are intended. Credential rotation or destination changes require a fresh review.</p>
+<p>A durable outbox tracks firing/resolved episodes and delivery history, with bounded backoff. A lost acknowledgement is uncertain and requires reviewed retry rather than a silent resend. Stable Message-ID or Idempotency-Key supports receiver-side deduplication; exactly-once email delivery is not guaranteed. SMTP acceptance is also distinct from inbox delivery.</p>
+<div class="note"><b>Current lab:</b> email is captured by local Mailpit. No public SMTP relay or external mailbox delivery has been configured or certified. Real email requires an approved relay, sender identity, TLS and privately stored authentication.</div>
+<h2>Remediation means detection plus human approval</h2>
+<table><thead><tr><th>Runbook</th><th>Supported behavior</th><th>Refusals and limits</th></tr></thead><tbody>
+<tr><td>Replace an unhealthy stateless pod</td><td>Sustained failure creates a proposal. An administrator approves one attempt; worker rechecks identity and evicts through the Eviction API, then verifies replacement.</td><td>PDBs apply. Stateful, privileged, local/persistent-data and other excluded pods are refused. No forced deletion.</td></tr>
+<tr><td>Rolling restart a stateless Deployment</td><td>Separately enabled proposal, exact typed approval, sustained failure, healthy sibling, safe rollout strategy, shared cooldown and daily attempt budget.</td><td>Requires zero unavailable and positive surge; refuses any matching PDB because a Deployment rollout does not use eviction protection.</td></tr>
+</tbody></table>
+<p>Policy changes revoke outstanding authority. Resource drift, access loss, changed identities or exhausted budgets stop actions. Failed attempts remain visible with guidance; the system does not repeatedly restart workloads unattended, repair application configuration or reboot hosts.</p>
+<h2>Use in an incident process</h2>
+<p>Confirm the symptom, examine source coverage and rollout state, assess capacity/disruption, approve a narrowly justified action and verify the outcome. Escalate recurring failures to application or infrastructure owners instead of treating restart as a permanent fix.</p>
+<p class="source">Detailed safeguards: monitoring.md; external-notifications.md. Notifications and remediation use different approvals and authority.</p></section>
+
+<section id="helm"><div class="eyebrow">11 · Helm</div><h1>Manage releases<br>through reviewed plans</h1>
+<h2>Installation prerequisites</h2>
+<p>The backend worker runs the pinned Helm runtime; a user does not need Helm installed in their browser. A release is installed into a namespace on the selected managed cluster. The worker needs network access to the chart source, and the cluster credential needs the permissions the chart’s resources require.</p>
+<ol><li>Add a repository in the Helm management UI. Supported sources include public/private HTTPS repositories and OCI registries. Use encrypted credentials and reviewed trust settings for approved private endpoints.</li><li>Choose a chart and exact version. Confirm the repository URL is the actual chart index or appropriate OCI path rather than a project’s website.</li><li>Select the cluster, an existing namespace and a release name unique there. Create the namespace separately if necessary.</li><li>Review defaults and edit values YAML for the environment: image, replicas, resources, Service and persistence settings as applicable.</li><li>Prepare the Helm plan. Inspect action, target, version and rendered resource inventory. For actions that require it, type the release name to confirm.</li><li>Follow the operation to completion, then inspect the release history and workload readiness. Exercise the application endpoint before accepting the deployment.</li></ol>
+<h2>Upgrade and rollback</h2>
+<p>Upgrade can reuse installed values with new overrides or reset values explicitly. Reviews bind the selected artifact, submitted values and current release identity/revision. Form edits invalidate the review. Stored values and sensitive plans stay encrypted rather than appearing in ordinary operation results.</p>
+<p>History exposes revision, chart/application version, status and update time. A successful older revision can be selected for rollback, creating a new revision. Rollback changes Kubernetes resources and release values; it does not restore an external database or undo an application’s schema migrations.</p>
+<h2>Failure, interruption and removal</h2>
+<p>Install/upgrade uses the executor’s wait and rollback-on-failure behavior, but timeout, cancellation or a failed rollback can leave a pending/failed release. Inspect that state before generating another action. Recovery can recognize an already committed owned revision and refuses to blindly repeat uncertain changes.</p>
+<div class="boundary">Uninstall follows Helm/chart ownership and retention semantics. CRDs, retained volumes and resources marked to keep can remain. Hook execution is disabled by default and requires explicit enablement. Choose trusted charts: they can create powerful or cluster-scoped resources.</div>
+<p>Coordinate external Helm users during review/execution. The platform’s cluster lock does not fence an administrator using Helm from another workstation.</p>
+<p class="source">Authoritative guide: helm.md. GitOps Helm rendering is a separate manifest delivery mode and does not create Helm release history.</p></section>
+
+<section id="gitops"><div class="eyebrow">12 · GitOps</div><h1>Deliver from an immutable source</h1>
+<h2>Native applications</h2>
+<p>In <b>Workloads → GitOps</b>, create an application with an HTTPS or SSH repository, branch, relative source directory, renderer and one existing destination namespace. The platform fetches an immutable commit and prepares an encrypted resource plan. SSH authentication includes explicit host-key verification; credentials are never embedded in a public repository URL.</p>
+<ol><li>Choose plain YAML/JSON, a Helm chart or a Kustomize overlay from the reviewed source tree.</li><li>Keep the directory limited to the intended manifests. Native delivery rejects cluster-scoped resources and several ambiguous or unsafe inventory forms.</li><li>Review the pinned commit, resource inventory, dry-run results and any proposed removals before manual sync.</li><li>After validating manual operation, explicitly approve automatic reconciliation and its supported policy. Treat pruning as deletion authority and review it separately.</li><li>Watch operation history, drift and ownership. Source/configuration changes can pause automation and invalidate prior authority.</li></ol>
+<h2>Rendering is deliberately bounded</h2>
+<p>Helm rendering uses source-pinned values and vendored exact dependencies; it does not download dependencies or invoke plugins. Kustomize supports local bases/overlays in the pinned tree and refuses remote bases, exec plugins and other unrestricted expansion. Rendering produces Kubernetes manifests for the native engine, not a Helm-managed release.</p>
+<h2>Push triggers and external controllers</h2>
+<p>Signed GitHub/GitLab/generic webhooks verify the source and deduplicate deliveries. A valid push advances an already approved policy; it does not approve a new one or bypass review. Public reachability and TLS for the webhook endpoint must be provisioned independently.</p>
+<p>The platform can discover/register supported existing Argo CD Applications and Flux Kustomization/GitRepository resources, report status and perform supported reviewed controls. It does not install their controllers, migrate their credentials or implement every controller API. Flux HelmRelease, Argo ApplicationSets and broader source/plugin patterns are outside this integration.</p>
+<div class="note"><b>One writer model per destination.</b> Native applications and external-controller registrations reserve their supported destination scope to avoid competing ownership. Do not let multiple independent controllers continuously rewrite the same objects.</div>
+<h2>How this helps HA operations</h2>
+<p>Source-pinned delivery makes configuration reconstruction and incident review more repeatable. It can recreate declared resources on a prepared replacement cluster, but it does not recover application data, cluster credentials, cloud networks or external secrets by itself. Git repository availability and controller recovery belong in the disaster plan.</p>
+<p class="source">Full limits and procedures: gitops.md and gitops-integrations.md. Git write-back remains deferred.</p></section>
+
+<section id="workflows"><div class="eyebrow">13 · Custom workflows</div><h1>Repeat an operation safely</h1>
+<p>Open <b>Operations → Custom workflows</b>. Administrators manage reusable bounded definitions; authorized cluster writers review and run them. Definitions contain 1–20 steps and use a supported action catalog rather than arbitrary scripts.</p>
+<table><thead><tr><th>Capability</th><th>Practical use</th></tr></thead><tbody>
+<tr><td>Cluster check</td><td>Require API/node health before a sequence continues.</td></tr>
+<tr><td>Scale / restart / wait</td><td>Adjust a supported workload, restart a Deployment and observe readiness or completion.</td></tr>
+<tr><td>Set image / rollout undo</td><td>Review a single-container Deployment image update or an explicit earlier revision, then verify rollout.</td></tr>
+<tr><td>Run Job from CronJob</td><td>Execute an existing template with tracked terminal completion and guarded recovery.</td></tr>
+<tr><td>Typed inputs and branches</td><td>Use validated non-secret scalar parameters and bounded conditions with durable decisions/skips.</td></tr>
+<tr><td>Daily/weekly scheduling</td><td>Approve recurring authority with a timezone, frozen inputs and target identities, pause/reapproval and defined missed-run behavior.</td></tr>
+</tbody></table>
+<h2>Example operating pattern</h2>
+<p>A team defines a workflow that checks the cluster, updates one Deployment image and waits for readiness. Typed variables constrain the namespace, workload, image and timeout. The run review shows resolved values and planned mutations. Typing the workflow name approves that reviewed run; it does not authorize arbitrary future edits.</p>
+<p>For a CronJob-based task, choose a template with application-level idempotency and clear success/failure behavior. Kubernetes Job completion is the observed execution outcome; the application still owns external side effects such as payments, database writes or email.</p>
+<h2>Scheduling deserves a separate review</h2>
+<p>Recurring runs use administrator-approved daily/weekly rules. Consider timezone/DST behavior, duplicate scheduler delivery, overlapping targets and what should happen when the system is down. The implementation skips missed or busy runs according to its documented policy rather than promising a catch-up backlog. Template, target or access changes can stop recurring work and require reapproval.</p>
+<h2>Recovery and limits</h2>
+<p>Each step has a checkpoint. Decisions and skips are durable, and waits retain their original timer across retry. Mutation markers and content checks can recognize the exact accepted write; drift or an uncertain outcome may block replay. Definitions, immutable payloads and sensitive content are encrypted.</p>
+<div class="boundary"><b>A workflow is not an all-or-nothing transaction.</b> Failure or cancellation retains completed changes. There is no automatic reverse sequence. Add explicit readiness checks and application recovery procedures where needed; do not assume scaling or image rollback restores data.</div>
+<p class="source">Syntax, branch predicates, action limits and scheduling behavior: custom-workflows.md.</p></section>
+
+<section id="crds"><div class="eyebrow">14 · Extensible APIs</div><h1>CRDs, migration<br>and conversion</h1>
+<h2>Discover and manage custom resources</h2>
+<p>The custom resource interface discovers installed definitions and supports reviewed instance CRUD. Guarded definition lifecycle applies to definitions installed through the platform. Existing third-party operators remain owned by their normal installation process; discovery does not grant permission to rewrite their schema or delete their data.</p>
+<h2>Understand three different changes</h2>
+<table><thead><tr><th>Change</th><th>What it means</th><th>What it does not establish</th></tr></thead><tbody>
+<tr><td>CRD schema/version configuration</td><td>Declares versions, validation and which version is used for storage.</td><td>That existing persisted instances have all been rewritten.</td></tr>
+<tr><td>Stored-object migration</td><td>Rewrites supported instances through the selected version using guarded native/manual paths.</td><td>A general database migration or transformation of every external system.</td></tr>
+<tr><td>Conversion webhook</td><td>Translates representations when the API server serves different versions.</td><td>Correct business semantics merely because its Service is Ready.</td></tr>
+</tbody></table>
+<h2>Generated conversion service</h2>
+<p>The implemented generator accepts exactly two versions with explicit reversible one-to-one mappings of scalar <code>spec</code> fields. Compatible type, bounds, defaults and requiredness must agree. The sample maps <code>message → text</code> and <code>count → replicas</code>. Arbitrary nested transforms, arrays, splitting/merging and business logic require an application-owned converter.</p>
+<p>Review freezes generated source/contract, image digest, target identities and TLS assets. Deployment uses non-root containers and bounded resources without Kubernetes API credentials. The platform deploys the service separately from enabling conversion on the CRD. This separation allows testing readiness, API-server TLS trust and actual cross-version round trips before relying on it.</p>
+<h2>Production responsibilities</h2>
+<p>Test real objects through both versions and preserve UID, values, defaults and status. Test loss of one converter replica and API-server access from every control-plane path. Plan serving certificate renewal and CA replacement before expiry. Renewal and scale are reviewed actions, not unattended certificate management.</p>
+<p>Generated services support 1–3 replicas, default 2, but count alone does not demonstrate HA. Confirm placement across actual failure domains, spare rollout capacity and dependency reachability. Cleanup refuses referenced converters and preserves guarded ownership/finalizers; do not delete a serving endpoint while a CRD still needs it.</p>
+<div class="boundary">The validated sample proves the bounded scalar contract, not arbitrary application conversion, every topology or every controller. A failed conversion service can interrupt reads/writes for dependent resources even while the Kubernetes API itself is healthy.</div>
+<p class="source">Guides: custom-resources.md; crd-operations.md; generated-conversion-services.md. Sample contracts: infrastructure/conversion/.</p></section>
+
+<section id="commands"><div class="eyebrow">15 · Command Center</div><h1>Choose the right access mode</h1>
+<h2>Reviewed command runner</h2>
+<p>In <b>Operations → Command center</b>, enter a supported command, review its canonical form/target and type the required cluster or target name. Results are timestamped snapshots, not a continuously attached shell. Output/history are restricted and sensitive plans/results encrypted.</p>
+<pre>kubectl get nodes
+kubectl get pods -n default
+helm list -n default
+helm history example-release -n default
+kubectl scale deployment example --replicas=3 -n default
+kubectl rollout restart deployment example -n default</pre>
+<p>The runner implements an explicit parser and action allowlist. Kubernetes reads use the platform REST client; this is not arbitrary shell execution. Selected mutations have server dry runs or Helm simulation, target identity/content checks and replay safeguards. A completed review does not grant unrestricted kubectl access.</p>
+<h2>Interactive sessions</h2>
+<table><thead><tr><th>Mode</th><th>Authority</th><th>Use</th></tr></thead><tbody>
+<tr><td>Administrator</td><td>Explicitly acknowledged cluster-admin in a disposable runtime.</td><td>Trusted emergency or advanced operations with clear accountability.</td></tr>
+<tr><td>Scoped operator</td><td>Short-lived, pod-bound credential for one assigned namespace and an explicit read allowlist.</td><td>Restricted inspection without Secret access, pod logs, writes, exec/proxy or other namespace access.</td></tr>
+</tbody></table>
+<p>The runtime image is digest-pinned and must be pullable on eligible nodes. Session preparation, one-time attachment, lease/expiry, heartbeat and cleanup are separate stages. Disconnecting ends attachment; created changes outside the disposable runtime are not rolled back. Revocation and cleanup are not instantaneous during a cluster outage.</p>
+<h2>External repositories and recordings</h2>
+<p>Default networking is restricted. Administrators can approve supported public HTTPS/OCI repository destinations using pinned addresses and bounded trust. This is IP-based destination control, not a promise that all hostnames sharing an IP are isolated.</p>
+<p>Transcript recording is opt-in with consent, encrypts output before display and has a documented 24-hour expiry. Output can include echoed input and secrets; encryption and access controls are essential. It is not a complete Kubernetes API audit trail or guaranteed secret redaction.</p>
+<div class="boundary">A cluster-admin shell can create persistent credentials and change the cluster. The disposable container is an access lifecycle mechanism, not a hostile-code sandbox against an administrator. Namespace-scoped read-only sessions do not redefine operator powers elsewhere in the application.</div>
+<p class="source">Full syntax and runtime/recovery limits: command-center.md; interactive-command-center.md; command-center-recovery.md.</p></section>
+
+<section id="backup"><div class="eyebrow">16 · Recovery</div><h1>Protect three different domains</h1>
+<table><thead><tr><th>Domain</th><th>Implemented protection</th><th>Separate prerequisites</th></tr></thead><tbody>
+<tr><td>Management platform</td><td>age-encrypted PostgreSQL archive with credential keyring; offline restore and restored-copy validation.</td><td>Off-host archives/identity, deployment and OIDC configuration, database roles and compatible binaries.</td></tr>
+<tr><td>Kubernetes workloads</td><td>Velero backup/restore inventory and requests through the application.</td><td>Installed compatible Velero, off-cluster repository and appropriate volume backup/snapshot provider.</td></tr>
+<tr><td>Observability stack</td><td>Cold encrypted archive and fresh-storage restore for the supported four-service layout.</td><td>Independent worker/repository, age identity, prepared replacement cluster/node and working StorageClass.</td></tr>
+</tbody></table>
+<h2>Platform database recovery</h2>
+<p>Use <b>Operations → Backup &amp; restore → Platform</b> as a platform administrator. Keep private identities separately recoverable. Offline recovery checks archive integrity and credential decryption before publishing a recovered database. Browser sessions are discarded and interrupted operations cancelled to prevent automatic replay of infrastructure changes.</p>
+<p>Cutover requires stopping old API/worker/scheduler roles, configuring recovered keys/database and a fresh or dedicated empty Redis database, restoring identity-provider connectivity and checking the platform before restarting work. VM disks, external databases and identity-provider state are outside this archive.</p>
+<h2>Observability recovery contract</h2>
+<p>The supported layout is four single-replica filesystem Deployments: Prometheus, Loki, SQLite Grafana and Alloy, each with one bound PVC. Backup pauses collection/writers for consistency, encrypts data/configuration and resumes the source under identity guards. Loki needs an explicitly persistent WAL; Alloy needs persistent positions and a readiness Service.</p>
+<p>Restore targets a new namespace, fresh PVCs and a reviewed node/StorageClass. Optional Grafana tuning is reviewed, bound into the plan and admitted against current capacity. All phases share one remaining-time budget. Verification includes volume digests, historical metrics/logs, fresh collection, Grafana SQLite integrity and archived dashboard identities. Failure retains accepted data for inspection; verification is separate from replaying a restore.</p>
+<div class="metrics"><div class="metric"><strong>14m18s</strong>Fresh drill backup age<br>Default RPO: 24 hours</div><div class="metric"><strong>~2m35s</strong>Approval to verified result<br>Default RTO: 30 minutes</div></div>
+<p class="small">The December 6 fresh browser/API/worker drill passed both targets after deliberate loss of isolated source volumes. Worker verification was 153.818 seconds. This benchmark excludes replacement-host/cluster provisioning and human review; it is not a full business-service outage guarantee.</p>
+<p class="source">Detailed boundaries and drill history: backup-restore.md; observability-recovery.md; observability-recovery-plan.md. Scheduling/replication of observability archives and HA layouts remain separate work.</p></section>
+
+<section id="ha-cluster"><div class="eyebrow">17 · Real-world HA · Managed clusters</div><h1>Availability needs<br>independent failure domains</h1>
+<p class="deck">The platform supplies lifecycle mechanisms. Your infrastructure design determines whether a failed host, storage system or zone can be survived.</p>
+<h2>Control plane</h2>
+<p>For a conventional stacked-etcd kubeadm design, use three control-plane nodes on independent physical failure domains behind a stable API endpoint. Three members tolerate one unavailable member while retaining majority. External etcd is a different topology with additional machines and operational responsibilities; it is not automatically provided by selecting three control planes. See <a href="https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/ha-topology/">Kubernetes HA topology guidance</a>.</p>
+<p>The implemented kubeadm path supports kube-vip or supported load-balancer arrangements. Kube-vip’s ARP VIP requires an appropriate shared network and working failover behavior. Native K3s/RKE2 uses an existing external TCP load balancer; RKE2 also needs the supported registration port. A stable endpoint must be reachable from nodes and management processes and covered by API TLS configuration.</p>
+<h2>Workers and applications</h2>
+<p>Spread redundant application replicas across nodes and relevant zones using suitable scheduling rules. Define readiness, rolling update behavior and enough spare capacity to reschedule after a loss. PDBs limit supported voluntary disruptions; they do not prevent hardware failure or control every rollout. See <a href="https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/">topology spread constraints</a> and <a href="https://kubernetes.io/docs/tasks/run-application/configure-pdb/">PodDisruptionBudget guidance</a>.</p>
+<h2>Storage and supporting services</h2>
+<p>A local PV can preserve data through pod restart while failing to follow a workload after host loss. Choose an actual replicated or independently recoverable storage backend, test node/zone access and application consistency, and protect external databases separately. DNS, ingress, image registries, CNI and webhook services can each become a service dependency.</p>
+<table><thead><tr><th>HA misconception</th><th>Design implication</th></tr></thead><tbody>
+<tr><td>Three VMs on one hypervisor are three failure domains.</td><td>Place replicas across physical hosts and shared dependency boundaries.</td></tr>
+<tr><td>A healthy API means the application is available.</td><td>Test user traffic, data writes and dependencies independently.</td></tr>
+<tr><td>A backup is equivalent to automatic failover.</td><td>Define acceptable data loss and total recovery time; test restoration separately.</td></tr>
+</tbody></table>
+<div class="note"><b>Qualification sequence:</b> validate steady state, a single worker loss, a control-plane/VIP leader loss, storage disruption and restoration. Record the actual topology and user-visible impact. The local two-node Fedora lab is a functional integration environment, not an HA deployment.</div>
+<p class="source">Platform support: cluster-integrations.md and architecture.md. HA recommendations above are deployment design guidance; official Kubernetes references support the underlying quorum, placement and disruption concepts.</p></section>
+
+<section id="ha-management"><div class="eyebrow">18 · Real-world HA · Management plane</div><h1>The manager needs<br>its own resilience plan</h1>
+<p>The repository’s Compose deployment supplies one database, one Redis service and individual backend roles for development. It is not a turnkey HA deployment. Production redundancy must cover the application and every dependency it requires.</p>
+<svg viewBox="0 0 720 215" role="img" aria-label="Proposed production management architecture with load balancer, redundant frontend/API roles, workers, scheduler and redundant data services">
+<g fill="#edf6f7" stroke="#9bb8c7"><rect x="5" y="8" width="710" height="40" rx="6"/><rect x="5" y="72" width="220" height="54" rx="6"/><rect x="250" y="72" width="220" height="54" rx="6"/><rect x="495" y="72" width="220" height="54" rx="6"/><rect x="5" y="153" width="710" height="54" rx="6"/></g><g fill="#183d55" font-family="Arial" text-anchor="middle"><text x="360" y="34" font-size="16">Redundant TLS ingress / load balancer · separate management infrastructure</text><text x="115" y="96" font-size="15">Frontend / API replicas</text><text x="115" y="114" font-size="12">proposed + validate</text><text x="360" y="96" font-size="15">Workers across hosts</text><text x="360" y="114" font-size="12">recovery + fencing tests</text><text x="605" y="96" font-size="15">One active scheduler</text><text x="605" y="114" font-size="12">controlled failover</text><text x="360" y="177" font-size="15">HA PostgreSQL · resilient Redis · independent IdP · durable archive repository</text><text x="360" y="196" font-size="12">shared configuration and recoverable keys · independent failure domains</text></g><g stroke="#6b879b" stroke-width="2"><path d="M115 48 V72 M360 48 V72 M605 48 V72 M115 126 V153 M360 126 V153 M605 126 V153"/></g></svg>
+<h2>Application replicas and execution roles</h2>
+<p>A proposed HA deployment places frontend/API replicas behind redundant ingress and distributes workers across management hosts. Before relying on this, test browser sessions, CSRF, SSE, WebSockets, shared keys, API restart, worker loss and concurrent operation exclusion. Multi-instance behavior is a qualification requirement, not a claim established by this documentation.</p>
+<p>Use one active scheduler unless a separately tested leader-election/fencing design controls failover. Do not scale Celery beat blindly. Test duplicate dispatch, abandoned work, lease expiry and uncertain accepted writes under real process failure. Run schema migrations as a controlled deployment step rather than letting many replicas race the development startup command.</p>
+<h2>Stateful dependencies</h2>
+<p>Use PostgreSQL replication/failover appropriate to the deployment and test transaction loss and recovery. PostgreSQL’s <a href="https://www.postgresql.org/docs/current/high-availability.html">HA and replication documentation</a> describes the underlying choices; this project does not provision that architecture. Configure resilient Redis and qualify client reconnect/broker behavior. PostgreSQL operation history alone does not eliminate broker loss or duplicate-delivery concerns.</p>
+<p>The IdP, DNS, TLS termination, secret key distribution and archive filesystem need independent resilience and recovery. All process replicas must use compatible configuration and retained decryption keys. A backup repository on the same failed management disk is not an off-host recovery path.</p>
+<div class="boundary"><b>Deployment proposal, not completed certification:</b> load-balanced management replicas, database/broker failover, scheduler failover, cross-host shared archives and extended outage behavior still need an explicit topology, implementation where needed and live tests. Preserve the rule that the manager is outside the clusters it must recover.</div>
+<p class="source">Basis: architecture.md; infrastructure/deployment/docker-compose.yml; configuration.md; phase-8-remaining.md. This diagram is a proposed production design.</p></section>
+
+<section id="failures"><div class="eyebrow">19 · Failure planning</div><h1>What happens when<br>something actually fails?</h1>
+<table><thead><tr><th>Scenario</th><th>Platform contribution</th><th>Environment/team responsibility</th></tr></thead><tbody>
+<tr><td>Worker VM disappears</td><td>Machine probes and cluster views expose unavailability; workload state/events aid diagnosis.</td><td>Restore underlying infrastructure or add replacement capacity; ensure rescheduling and recoverable volumes.</td></tr>
+<tr><td>One HA control plane fails</td><td>Supported endpoint/lifecycle design can retain access; operations show health.</td><td>Prove quorum and load-balancer/VIP failover in the actual topology, then replace the node safely.</td></tr>
+<tr><td>All VMs share a failed host</td><td>Independent manager can remain reachable for recovery work.</td><td>Provide a second physical failure domain, replacement capacity and accessible backups.</td></tr>
+<tr><td>Application crashes repeatedly</td><td>Alerts, logs and narrow approved remediation proposals.</td><td>Determine cause; repair configuration, image, dependency or host rather than repeat restarts indefinitely.</td></tr>
+<tr><td>Monitoring host/storage lost</td><td>Supported cold restore to fresh PVCs plus historical/live verification.</td><td>Provide replacement cluster/node/storage, independent archive/key access and safe cutover.</td></tr>
+<tr><td>Management API or worker stops</td><td>Durable operations/checkpoints and feature-specific replay safeguards.</td><td>Restart safely; inspect uncertain writes, connectivity and duplicate-delivery behavior.</td></tr>
+<tr><td>Management database lost</td><td>Encrypted platform archive and offline recovery CLI.</td><td>Restore database/keyring, IdP/configuration and fresh broker context; reconcile cancelled operations.</td></tr>
+<tr><td>IdP unavailable</td><td>Local sessions have their existing lifetime and checks.</td><td>Maintain identity infrastructure and an audited recovery procedure; do not switch production to dev auth.</td></tr>
+<tr><td>SMTP acknowledgement lost</td><td>Uncertain delivery, durable history and explicit reviewed retry.</td><td>Assess possible duplicates and receiver idempotency; distinguish transport from user receipt.</td></tr>
+<tr><td>Cluster endpoint permanently changes</td><td>Identity and cleanup guards prevent silent adoption of a different target.</td><td>Use a reviewed same-cluster recovery procedure; do not bypass checks or falsely mark resources removed.</td></tr>
+</tbody></table>
+<h2>Where the platform is especially useful</h2>
+<p>For an on-premises team, it links host inventory, repeatable installation, application delivery and incident evidence. For a multi-team organization, projects and explicit grants provide a common administrative boundary. For regulated operations, review/audit history supports change accountability, although compliance still requires organization-specific policies and evidence.</p>
+<p>Managed cloud environments can use supported lifecycle paths and common operational views, but provider preview status and account-specific networking/IAM must be qualified. An edge or branch deployment benefits from consistent workflows; intermittent connectivity and local storage still need explicit recovery design.</p>
+<p class="source">This matrix combines implemented contracts from the feature guides with proposed operational responsibilities; it is not a guarantee of automatic recovery for every row.</p></section>
+
+<section id="production"><div class="eyebrow">20 · Adoption and operations</div><h1>Move from lab to production<br>with measurable gates</h1>
+<h2>Gate 1 — Define the service and failure model</h2>
+<p>List managed clusters, applications, data stores and owners. Agree availability targets, acceptable data loss and end-to-end recovery time. Include detection, approval, replacement infrastructure, image pulls, restore and user validation in the business recovery timeline. Identify hypervisors, switches, storage and identity dependencies shared by apparently separate nodes.</p>
+<h2>Gate 2 — Qualify the exact integration</h2>
+<p>Choose a supported provider/distribution path and pin compatible versions. In staging, exercise create/import, scale, upgrade, delete, failed-step recovery and credential rotation. Record actual node OS, CNI, storage and cloud API behavior. Simulator coverage provides regression confidence; only target-environment tests establish that combination’s live behavior.</p>
+<h2>Gate 3 — Establish secure access and change control</h2>
+<p>Configure production HTTPS/OIDC, explicit memberships, least-privilege cluster/provider credentials and private secret distribution. Verify viewer/operator/admin denials with direct API checks, not only hidden buttons. Assign source-of-truth ownership for Helm, GitOps and external controllers. Define emergency shell consent and recording/retention policy.</p>
+<h2>Gate 4 — Protect data and dependencies</h2>
+<p>Back up platform state/keyrings, IdP configuration/data, workload volumes and external databases through their appropriate mechanisms. Place archives and identities off the protected source failure domain. Test a clean restore without relying on a running original platform. Define repository replication and scheduled backup operations explicitly; bounded observability recovery does not currently configure them.</p>
+<h2>Gate 5 — Exercise availability and failover</h2>
+<p>Test a worker loss, control-plane leader loss, storage interruption, API/worker restart, database/broker failover and identity outage in controlled staging. Observe user-facing service impact as well as component readiness. Test active terminal cleanup and token/pod deadlines through outages before relying on their protection in broader topologies.</p>
+<table><thead><tr><th>Cadence</th><th>Suggested operator routine</th></tr></thead><tbody>
+<tr><td>Daily</td><td>Review failed operations, machine/cluster health, alert coverage, outbox failures and latest successful recovery points.</td></tr>
+<tr><td>Before a change</td><td>Confirm target/context, spare capacity, source owner, reviewed plan, data protection and rollback/recovery path.</td></tr>
+<tr><td>After a change</td><td>Verify actual readiness, application traffic, metrics/logs and retained data; record the operation and outcome.</td></tr>
+<tr><td>Periodically</td><td>Review access, credentials/certificates, image provenance, retention, restore drills and version compatibility.</td></tr>
+</tbody></table>
+<p class="source">These are proposed operating practices, not automated schedules installed by this guide. Use the detailed feature guides to implement each procedure.</p></section>
+
+<section id="troubleshooting"><div class="eyebrow">21 · Troubleshooting</div><h1>Start at the failing layer</h1>
+<table><thead><tr><th>Symptom</th><th>Checks and next action</th></tr></thead><tbody>
+<tr><td>Docker containers run, site unavailable</td><td>Check frontend on port 3000, API readiness on 8000 and the frontend BACKEND_URL. Data containers do not automatically start native UI/API/worker/beat processes. The dev Compose app profile does not provide the separate frontend.</td></tr>
+<tr><td>Operation never starts</td><td>Check worker, broker, operation dispatch and applicable target lock. Periodic work additionally requires the scheduler. Avoid submitting duplicate mutations just because polling failed.</td></tr>
+<tr><td>kubectl calls localhost and is refused</td><td>Check current context and KUBECONFIG. On a kubeadm control plane, authorized use of /etc/kubernetes/admin.conf can confirm the issue; configure the intended user’s private ~/.kube/config. Running as root selects root’s home, not another user’s configuration.</td></tr>
+<tr><td>Node reports CNI not installed</td><td>Inspect that node’s CNI DaemonSet/init logs, image cache, runtime and CNI configuration. Initial control-plane rollout does not prove the worker’s plugin is installed.</td></tr>
+<tr><td>Nodes Ready but pod DNS fails</td><td>Inspect per-node pod tests, CoreDNS endpoints, CNI tunnels/routes and host forwarding. For Calico IP-in-IP, verify peer-only numeric protocol 4 plus the correct forwarding policy.</td></tr>
+<tr><td>Log search disabled or empty</td><td>Check selected cluster, Loki connection, permissions, lookback, namespace labels and collected namespaces. Use live pod logs to distinguish an ingestion gap from a silent application.</td></tr>
+<tr><td>Monitoring charts have gaps</td><td>Check exporter availability, labels, scrape failures and retention. Check source coverage rather than converting missing data into a healthy result.</td></tr>
+<tr><td>Helm review or operation refused</td><td>Check repository/index URL, exact version, existing namespace, credentials/trust, release revision drift and pending/failed release state. Prepare a fresh review when inputs or targets change.</td></tr>
+<tr><td>Grafana restore unready</td><td>Inspect safe diagnostics, resources, probe latency and node pressure. Use reviewed sizing/capacity controls; preserve DB-aware health checks. Do not alter archive data or restart the recovery timer to manufacture a pass.</td></tr>
+<tr><td>UI loses a request during a mutation</td><td>Read the durable operation state. A proxy reset is not proof the worker stopped. Recover status read-only; replay only through the workflow’s documented recovery path.</td></tr>
+</tbody></table>
+<h2>Local development reference</h2>
+<p>The prepared test setup uses a frontend, native API/worker/scheduler and isolated Docker data services. Common lab ports are UI 3000, API 8000, PostgreSQL 55432, Redis 56379, Keycloak 18080 and Mailpit inbox 18025. These are development conventions, not production public endpoints.</p>
+<div class="boundary">The backend test fixtures recreate/truncate their dedicated test schema. Use only a disposable test database and selected test URLs. Never point the test suite at the development inventory or a production database.</div>
+<p class="source">Startup and browser harness details: local-testing.md. Do not publish ignored environment files, passwords, raw kubeconfigs or private validation artifacts when collecting diagnostics.</p></section>
+
+<section id="status"><div class="eyebrow">22 · Current position</div><h1>Delivered work and<br>the remaining boundary</h1>
+<p>Foundation, connectivity, workload operations, machine provisioning, installation, lifecycle, networking/storage and enterprise capabilities form an extensive implemented baseline. Phase 8 has delivered monitoring/logging, Helm, GitOps extensions, reviewed automation, CRD operations, Command Center, notifications and bounded observability recovery. Roadmap phase headings alone are less precise than each guide’s supported contract.</p>
+<h2>Latest recovery milestone</h2>
+<p>The latest committed feature adds reviewed Grafana sizing/readiness settings, frozen-plan binding, worker-side capacity admission, safe partial diagnostics, a single recovery budget and full verification inside the primary restore. The fresh drill exercised browser approval, API and Celery execution, off-host backup, deliberate loss of isolated source data and restore to fresh storage on a replacement cluster.</p>
+<p>Historical metrics/logs, fresh collection, SQLite integrity and both dashboard UIDs passed. All four components were Ready with zero restarts. Both default targets passed together: backup age 858 seconds and worker restore/verification 153.818 seconds. Earlier failed or older-archive runs remain documented; this success does not erase their evidence.</p>
+<h2>Validation evidence at this baseline</h2>
+<table><thead><tr><th>Check</th><th>Recorded result</th></tr></thead><tbody>
+<tr><td>Targeted recovery/notifications/monitoring backend tests</td><td>105 passed; not a claim that the entire backend suite ran for this change.</td></tr>
+<tr><td>Frontend tests and checks</td><td>43 tests, typecheck, lint and production build passed.</td></tr>
+<tr><td>Backend static/build checks</td><td>Ruff checks/format; mypy across 210 source files and body checks for seven recovery modules; backend image/source parity passed.</td></tr>
+<tr><td>Live controls and authorization</td><td>Typed review, edit invalidation, capacity refusal before resource creation, deployed profile and viewer/operator denial verified.</td></tr>
+</tbody></table>
+<h2>Priorities for the next qualification work</h2>
+<ol><li><b>Original monitoring maintenance:</b> selectively update persistent Loki WAL and Alloy readiness prerequisites before its first real-stack backup, preserving managed collection policies.</li><li><b>Production deployment:</b> specify and test management replicas, scheduler control, database/broker failover, shared archive durability and secret distribution.</li><li><b>Topology coverage:</b> qualify managed clouds, HA replicas, alternative CNI/storage and provider/distribution combinations in their actual environments.</li><li><b>Recovery operations:</b> define schedules/replication, larger-data endurance and total management-loss/session expiry tests. Real public SMTP remains separately configurable.</li></ol>
+<div class="note">Additional workflow/remediation actions, write-capable scoped profiles, broader controller APIs and arbitrary conversion logic are extensions selected individually. This document does not authorize implementation or infrastructure changes.</div>
+<p class="source">Current backlog: phase-8-remaining.md. Latest commit: <a href="https://github.com/sullivt3/kubernetes-platform/commit/2314679bbeb35296764caed98626c1a2d3fa7bf7">2314679</a>. Detailed evidence: observability-recovery-plan.md.</p></section>
+
+<section id="references"><div class="eyebrow">23 · Reference</div><h1>Terms and source index</h1>
+<table><thead><tr><th>Term</th><th>Meaning in this guide</th></tr></thead><tbody>
+<tr><td>HA / failure domain</td><td>Service continuity through defined failures / infrastructure dependencies that can fail together.</td></tr>
+<tr><td>RPO / RTO</td><td>Acceptable data-loss window / recovery-time target. Always state what clock and prerequisites the measurement includes.</td></tr>
+<tr><td>CNI / CSI</td><td>Kubernetes networking / storage driver integration interfaces.</td></tr>
+<tr><td>PV / PVC / StorageClass</td><td>Persistent volume / a workload’s volume claim / a provisioning policy for storage.</td></tr>
+<tr><td>etcd / quorum</td><td>Kubernetes’ consistent state store / majority required for its consensus decisions.</td></tr>
+<tr><td>OIDC / RBAC</td><td>Identity federation protocol / role-based authorization. Application roles and cluster RBAC are different layers.</td></tr>
+<tr><td>Review / dry run</td><td>A frozen proposed action bound to inputs and identity / non-persisting validation or simulation within the supported workflow.</td></tr>
+<tr><td>UID / resourceVersion</td><td>Kubernetes object identity / concurrency token used to reject stale changes.</td></tr>
+<tr><td>PDB / GitOps / CRD</td><td>PodDisruptionBudget / source-driven configuration delivery / an extension defining a Kubernetes resource API.</td></tr>
+</tbody></table>
+<h2>Repository documentation</h2>
+<p class="small">Paths below are relative to <code>documentation/</code>, except the root files. Read the guide matching the task for exact prerequisites, settings and restrictions.</p>
+<table><thead><tr><th>Topic</th><th>Source files</th></tr></thead><tbody>
+<tr><td>Project and setup</td><td>../README.md; ../AGENTS.md; architecture.md; configuration.md; local-testing.md; api.md</td></tr>
+<tr><td>Infrastructure and access</td><td>cluster-integrations.md; fedora.md; enterprise-administration.md</td></tr>
+<tr><td>Observability and protection</td><td>monitoring.md; logging.md; external-notifications.md; backup-restore.md; observability-recovery.md; observability-recovery-plan.md</td></tr>
+<tr><td>Delivery and automation</td><td>helm.md; gitops.md; gitops-integrations.md; custom-workflows.md</td></tr>
+<tr><td>Extended APIs and sessions</td><td>custom-resources.md; crd-operations.md; generated-conversion-services.md; command-center.md; interactive-command-center.md; command-center-recovery.md</td></tr>
+<tr><td>Remaining scope</td><td>phase-8-remaining.md, plus the boundaries in each feature guide.</td></tr>
+</tbody></table>
+<h2>External primary references</h2>
+<p class="small">Reviewed December 6, 2026. These support general deployment concepts, not claims of platform certification.</p>
+<ul class="small"><li><a href="https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/ha-topology/">Kubernetes: options for highly available topology</a></li><li><a href="https://kubernetes.io/docs/tasks/run-application/configure-pdb/">Kubernetes: specifying a disruption budget</a></li><li><a href="https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/">Kubernetes: pod topology spread constraints</a></li><li><a href="https://www.postgresql.org/docs/current/high-availability.html">PostgreSQL: high availability, load balancing and replication</a></li></ul>
+<p class="source">Authored from committed project documentation and the implementation handoff at baseline 2314679. Generated PDF content is selectable/searchable; this HTML is retained for future revisions. No runtime changes, new infrastructure operations or new deployment guarantees are introduced by this publication.</p>
+</section>
+</body>
+</html>

@@ -18,6 +18,7 @@ from app.modules.infrastructure.models import Machine, ProviderConnection
 from app.modules.kubernetes.custom_resource_models import CustomResourceReview
 from app.modules.kubernetes.remediation_models import DeploymentRestartRequest, RemediationRequest
 from app.modules.notifications.models import NotificationDelivery, NotificationDestination
+from app.modules.observability.models import ObservabilitySchedule
 from app.modules.organizations.models import (
     BrowserSession,
     LoginAttempt,
@@ -53,6 +54,7 @@ __all__ = [
     "Machine",
     "NotificationDelivery",
     "NotificationDestination",
+    "ObservabilitySchedule",
     "Operation",
     "OperationLog",
     "OperationStep",

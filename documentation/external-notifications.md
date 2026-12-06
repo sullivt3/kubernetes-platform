@@ -18,6 +18,14 @@ Payloads contain a schema version, unique delivery `event_id`, opaque episode `a
 
 Supported sources are Kubernetes nodes/pods/deployments/events/API, verified API certificate expiry, Prometheus CPU/memory/disk/network/scrape targets and firing Prometheus rules. Rule names are used only for internal identity; annotation contents are not exported. Sustain checks default to 60 seconds, in addition to any Prometheus rule duration.
 
+The `backups` source adds fixed summaries for failed/cancelled scheduled monitoring
+backups, missing/stale recovery points on enabled schedules and authority requiring
+reapproval. It uses database/repository observations, including during cluster API
+outages, and exports no namespace/schedule identities or archive contents. Select
+this source explicitly or use all sources. Destinations remain separately approved;
+creating a backup schedule never enables a notification destination. See
+[schedule behavior](observability-schedules.md).
+
 The scheduler observes enabled destinations and dispatches due messages every 30 seconds. The durable database outbox has a 500-message limit per destination and at most 20 destinations per cluster. One destination lock serializes sending, pausing and configuration changes. Attempts are at least 30 seconds apart and constrained by a fixed one-hour attempt window. Transient, confirmed failures use exponential backoff, up to five attempts. Pending events expire after 24 hours. Terminal history is retained for 30 days and inventory shows the latest 100 deliveries.
 
 A lost acknowledgement or interrupted send is **uncertain**, and is not silently resent. **Review retry** requires the destination name and acknowledges possible duplication. SMTP retries retain their Message-ID; webhook retries retain their Idempotency-Key. Receivers must implement idempotency if they need duplicate suppression. Exactly-once email delivery cannot be guaranteed. Deleting a destination removes its encrypted configuration and history; audit metadata remains.

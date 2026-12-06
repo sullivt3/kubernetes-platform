@@ -234,6 +234,17 @@ Monitoring also exposes encrypted off-host cold backup, fresh-storage restore,
 retention, interrupted-source resume and retained-restore verification. The
 [recovery guide](observability-recovery.md) describes the supported four-component
 layout, maintenance prerequisites and failure-domain requirements. The destructive
-fixture drill verified data and dashboards; uninterrupted timed RTO certification
-is still open. Existing volumes surviving a pod restart do not prove host-loss
-recovery.
+fixture drill verified data and dashboards. The subsequent fresh browser/API/worker
+drill passed both default RPO/RTO targets within the supported recovery contract.
+The original Fedora stack then received selective WAL/Alloy maintenance and its
+first encrypted off-host backup, with archive integrity and source collection
+verified. See the [original-stack backup record](fedora-monitoring-backups.md).
+Existing volumes surviving a pod restart do not prove host-loss recovery; broader
+HA/provider/storage certification remains separate.
+
+Administrators can also configure [scheduled cold backups](observability-schedules.md)
+with explicit recurring approval, timezone/weekday rules and pause/reapproval.
+Schedule cards show completed-point age against RPO. The external notification
+`backups` source reports failures and missing/stale recovery points through separately
+approved destinations. Scheduling does not enable automatic retention or repository
+replication.

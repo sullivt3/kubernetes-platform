@@ -13,11 +13,11 @@ Before making changes:
 3. Distinguish implemented behavior, simulator coverage, live validation, and planned work. Do not infer production readiness from a completed roadmap entry.
 4. Continue the existing architecture and patterns; do not implement all remaining phases in one pass.
 
-**Current status (December 6, 2026):** notifications and bounded observability
-recovery are implemented. Read the latest December 6 reviewed-controls handoff below
+**Current status (December 6, 2026):** notifications, bounded observability
+recovery and administrator-approved backup schedules are implemented. Read the latest December 6 scheduling handoff below
 first, plus `documentation/observability-recovery-plan.md`; earlier dated
 entries are historical and their pending-work instructions are superseded by
-Thomas’s authorization of these features. Migration head is 0022.
+Thomas’s authorization of these features. Migration head is 0023.
 
 ## Product goal
 
@@ -34,7 +34,7 @@ Target environments include existing physical Linux servers over SSH, local Dock
 - **Domain modules:** `backend/app/modules/` contains organizations/identity, credentials, auditing, providers, infrastructure, cluster lifecycle, Kubernetes access and workloads. Networking/storage functionality currently shares the Kubernetes/workload modules; do not create parallel modules just to match a suggested directory tree.
 - **Orchestration:** `backend/app/orchestration/` uses Celery and Redis with PostgreSQL-backed operations, steps, checkpoints, logs and recovery. API, worker and scheduler are separate process roles from the same backend codebase. SSE supplies operation/log updates; WebSockets bridge pod terminals.
 - **Infrastructure:** provider implementations live in `modules/providers/implementations/`; SSH execution and inventory live in `modules/infrastructure/`. Distribution plans and installers live in `modules/cluster_lifecycle/distributions/`.
-- **Persistence:** Alembic migrations live in `backend/migrations/`. Current migration head is `0022` (external notification destinations/delivery outbox);
+- **Persistence:** Alembic migrations live in `backend/migrations/`. Current migration head is `0023` (reviewed observability backup schedules); `0022` added external notification destinations/delivery outbox;
   `0021` added approved Deployment restart episodes;
   `0020` added recurring workflow schedules; `0019` added GitOps hooks/replay receipts/controller reservations: `0016` added interactive session leases, `0017` explicit user/namespace grants and `0018` encrypted transcript chunks.
 - **Deployment:** `infrastructure/deployment/docker-compose.yml` supplies PostgreSQL/Redis and optional backend API/worker/scheduler services. The frontend runs separately. `infrastructure/containers/backend.Dockerfile` packages the backend.
@@ -1789,6 +1789,86 @@ This completes the controls/fresh-point validation gap for the bounded fixture.
 Original-stack maintenance prerequisites, scheduling/replication and broader
 HA/provider/endurance certification stay separate. Thomas subsequently authorized committing and pushing these implementation
 changes after validation. See the updated guide/roadmap/drill evidence.
+
+## December 6, 2026: original Fedora backup maintenance
+
+Thomas authorized completing the original stack's backup prerequisites. Applied
+only a versioned Loki configuration with explicit persistent WAL/flush-on-shutdown
+and an internal Alloy readiness Service. Paused Alloy briefly, prepared Loki's
+graceful flush, switched its config reference and resumed collection. Retired the
+unused old Loki ConfigMap after active-reference checks; exact private rollback
+copy retained. Historical metric/log digests, fresh collection, effective running
+WAL, unchanged collector Deployment/configuration, namespace grants and four PVC
+UID/spec checks passed. Application inventory and administrator backup review pass.
+No application source changes. See `documentation/fedora-monitoring-backups.md`.
+
+Thomas subsequently explicitly approved the original monitoring payload (including
+Grafana's admin Secret) to the existing age-encrypted private Mac repository,
+satisfying the earlier automatic-review authorization requirement. A fresh real
+browser/API/Celery backup succeeded: operation
+`4b1afef8-15a5-4ca2-81a6-4b595771b99b`, point
+`09c3de68-4fb3-4450-bd20-c5085ac02c19`, 44,432,152 encrypted bytes, worker
+23:06:31.210–23:08:52.597 UTC (~2m21s). Independent age decryption, all four archive
+hashes and recomputed content/ownership digests, Grafana SQLite/two dashboard UIDs,
+source resumption and historical/fresh metrics/logs passed. All three retained
+archive checksums matched catalogs. This is an original-stack backup, not a new
+destructive restore/RTO certification; scheduling/replication remain separate.
+Private state/rollback/evidence live in ignored `.tools/fedora-backup-maintenance/`.
+Temporary decrypted staging, kubeconfig, log-check pod and helpers were removed;
+final Fedora state was 2 Ready nodes and 17 healthy active pods. Reconstruct
+temporary access through the existing protected connection when later needed.
+Preserve existing untracked `documentation/kube-platfrom.html` and `.pdf`.
+
+## December 6, 2026: scheduled monitoring backups complete
+
+Thomas requested scheduling, pause/resume, overlap prevention, failure notifications
+and backup-age visibility, and explicitly chose **validate, then leave paused**.
+Migration 0023 adds encrypted recurring authority per cluster/namespace. New module
+`modules/observability/scheduling.py` reuses the existing timezone/weekday rule,
+creates fresh source-bound reviews, skips missed/busy starts and fences duplicate
+ticks. Approver/scope/source/PVC/PV/node/configuration/recipient/repository/helper
+changes stop execution before pause. Failed/cancelled runs pause future scheduling;
+a tick also checks terminal failure if its best-effort status hook was missed.
+Pausing queued/future starts allows an already started cold backup to finish source
+resumption. Re-enable requires a fresh review; old scheduled approval cannot also
+be submitted manually. Platform database recovery pauses restored schedules and
+increments revisions, with compatibility for archives predating this table.
+
+Monitoring UI adds schedule review/typed approval, pause/reapproval, next/last run,
+operation links and Fresh/Stale/Missing point age against RPO. Notifications add
+the `backups` source, independent of target API availability, using fixed redacted
+failure/staleness summaries and separately approved destinations.
+Failure observations remain deliverable during repository outages; unavailable
+coverage never establishes recovery. No automatic
+retention or repository replication. See `documentation/observability-schedules.md`.
+
+Checks: 169 shared scheduling/recovery/notifications/workflow/schema regressions,
+one additional API-outage notification test, and 38 follow-up scheduler/platform
+recovery/notification cases passed (overlapping runs, not additive totals).
+Ruff/format, whole-backend mypy 212 files, body checks for nine observability
+modules, 43 frontend tests/type/lint/production build and backend packaging passed.
+
+Live real-clock beat/worker validation rejected a benign unmounted ConfigMap drift
+before pausing services: `e347424f-43e9-4a61-968a-32b79c13b93d`. A temporary local
+Mailpit destination captured the fixed failure payload by delivery event ID.
+After removing the exact owned marker, real GUI edit invalidation and typed
+reapproval passed. Scheduled backup `0a5e2ffa-48dc-49cc-8239-a3c289a32a1e` succeeded,
+point `c5f834e1-e017-4b16-a0da-f839590e32df`, 50,762,024 encrypted bytes, worker
+23:40:08.214–23:43:09.248 UTC (~3m01s). Independent decryption/component/content
+digests, archived SQLite/two dashboards, source resumption and historical/fresh
+collection passed. Viewer/operator schedule read/write/pause APIs denied and
+controls hidden. Schedule `b395aece-ad82-470d-aeee-9298d2b6372e` is **paused**;
+its validation clock time is not a recommended production schedule.
+
+Original Fedora: 2 Ready nodes, 17 healthy active pods, original config/grants and
+volume identities preserved; all four retained encrypted archive checksums match
+catalogs. Test marker/log pod/notification destination, decrypted staging and
+temporary kubeconfig removed. Private evidence: `.tools/observability-scheduling-validation/`.
+UI/backend images tagged `kplatform-test-{ui,backend}:observability-schedules`;
+native process IDs continue in `.tools/notifications-validation/local-pids.json`.
+Preserve earlier uncommitted maintenance docs and tutorial PDF/HTML. Do not publish
+private keys, env/password files or raw artifacts. Thomas subsequently authorized
+committing and pushing this feature, maintenance records and the project guide.
 
 ## Documentation entry points
 

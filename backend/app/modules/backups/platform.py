@@ -81,6 +81,17 @@ def create(archive: Path, database_url: str, keyring: str, recipient: str) -> No
         os.link(sealed, archive)  # atomic publication, never overwrite an existing backup
 
 
+def _pause_recovered_backup_schedules(db: psycopg.Connection) -> None:
+    # Old archives may predate this table. A recovered manager must not silently
+    # resume exports against the same source as the original management plane.
+    table = db.execute("SELECT to_regclass('public.observability_schedules')").fetchone()
+    if table and table[0] is not None:
+        db.execute("""UPDATE public.observability_schedules
+                      SET enabled=false, next_run_at=NULL, revision=revision+1,
+                          observation='{"status":"Reapproval required",
+                          "reason":"Platform recovery requires new recurring backup approval"}'::jsonb""")
+
+
 def _restore_database(
     admin: psycopg.Connection, admin_url: str, database: str, dump: Path, keys: FernetSecretStore, marker: str
 ) -> None:
@@ -110,6 +121,7 @@ def _restore_database(
                     keys.unseal(SealedSecret(key_id, bytes(ciphertext)))
             db.execute("DELETE FROM public.browser_sessions")
             db.execute("DELETE FROM public.login_attempts")
+            _pause_recovered_backup_schedules(db)
             db.execute("""UPDATE public.operation_steps SET status='cancelled', finished_at=now()
                           WHERE status IN ('pending','running') AND operation_id IN
                           (SELECT id FROM public.operations

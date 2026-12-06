@@ -147,7 +147,7 @@ def protected_points(rows):
     }
 
 
-def review(service, principal, cluster_id, body):
+def build_review(service, principal, cluster_id, body):
     cluster = admin(service, principal, cluster_id)
     root, settings = configured()
     scope_principal = SimpleNamespace(organization_id=cluster.organization_id, project_id=cluster.project_id)
@@ -168,6 +168,7 @@ def review(service, principal, cluster_id, body):
         "rto_minutes": body.rto_minutes,
         "retention_days": body.retention_days,
         "recipient": settings.observability_recipient,
+        "repository": str(root),
         "notice": "Cold backup pauses collection. Restore creates a new namespace and fresh PVCs; "
         "it retains accepted resources on failure. Application connections are not changed.",
     }
@@ -339,6 +340,11 @@ def review(service, principal, cluster_id, body):
             "Delete only reviewed expired archives. The two newest recovery points per source namespace are protected. "
             "No automatic expiry is enabled."
         )
+    return cluster, name, payload, summary
+
+
+def review(service, principal, cluster_id, body):
+    cluster, name, payload, summary = build_review(service, principal, cluster_id, body)
     return tasks.persist(service, principal, cluster, CATEGORY, name, payload, summary)
 
 
@@ -355,6 +361,10 @@ def execute(ctx):
     def check():
         # Recheck database grants and cancellation before every tool action/wait.
         tasks.access(ctx, CATEGORY)
+        if payload.get("schedule"):
+            from app.modules.observability.scheduling import guard
+
+            guard(ctx, payload["schedule"])
 
     with ctx.db() as session:
         from app.modules.kubernetes.custom_resource_models import CustomResourceReview
