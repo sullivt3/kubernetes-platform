@@ -214,11 +214,14 @@ def probe(contract):
     if loki.get("status") != "success" or not loki.get("data", {}).get("result"):
         raise ValueError("Historical log probe has no lines")
     logs = sorted(loki["data"]["result"], key=lambda r: json.dumps(r, sort_keys=True))
+    health_started = time.monotonic()
     grafana = get("grafana", "/api/health")
+    health_latency = round((time.monotonic() - health_started) * 1000, 3)
     if grafana.get("database") != "ok":
         raise ValueError("Grafana database unhealthy")
     get("alloy", "/-/ready", raw=True)
     result = {
+        "grafana_health_latency_ms": health_latency,
         "point": point,
         "start": start,
         "end": end,

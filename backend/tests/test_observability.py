@@ -719,3 +719,390 @@ def test_recovery_discloses_powerful_source_node_proxy_grants():
     assert summary["node_proxy_access"]
     assert "command execution" in summary["rbac_notice"]
     assert summary["rbac"][0]["rules"] == [rule]
+
+
+def recovery_profile_bundle():
+    return {
+        "objects": [],
+        "data_at": engine.stamp(),
+        "components": {
+            name: {
+                "node_uid": "source-node",
+                "image": "registry/monitor@sha256:" + "a" * 64,
+                "deployment": {
+                    "metadata": {"name": name},
+                    "spec": {
+                        "template": {
+                            "spec": {
+                                "containers": [
+                                    {
+                                        "name": name,
+                                        "image": "registry/monitor@sha256:" + "a" * 64,
+                                        "resources": {
+                                            "requests": {"cpu": "10m", "memory": "64Mi"},
+                                            "limits": {"cpu": "1", "memory": "384Mi"},
+                                        },
+                                        "readinessProbe": {
+                                            "httpGet": {"path": "/api/health", "port": "http"},
+                                            "timeoutSeconds": 1,
+                                        },
+                                        "env": [{"name": "PRIVATE_VALUE", "value": "private-grafana-value"}],
+                                    }
+                                ]
+                            }
+                        }
+                    },
+                },
+            }
+            for name in engine.COMPONENTS
+        },
+    }
+
+
+def recovery_capacity_kube(pods=None):
+    node = {
+        "metadata": {"uid": "replacement-node"},
+        "status": {
+            "conditions": [{"type": "Ready", "status": "True"}],
+            "allocatable": {"cpu": "4", "memory": "8Gi", "pods": "110"},
+        },
+    }
+    return SimpleNamespace(
+        get=lambda resource, *_, **__: node if resource == "node" else {"metadata": {"uid": "storage-class"}},
+        command=lambda *_, **__: json.dumps({"items": pods or []}).encode(),
+        check=lambda: None,
+        report=lambda *_: None,
+        node=node,
+    )
+
+
+def test_reviewed_grafana_profile_is_narrow_copy_and_preserve_is_default():
+    from app.modules.observability import planning
+
+    bundle = recovery_profile_bundle()
+    assert planning.apply(bundle, None) == bundle
+    changed = planning.apply(bundle, planning.GrafanaSettings())
+    before, after = planning.describe(bundle), planning.describe(changed)
+    assert before["resources"]["limits"]["memory"] == "384Mi"
+    assert after["resources"]["limits"] == {"cpu": "2000m", "memory": "1024Mi"}
+    assert after["readiness_timeout_seconds"] == 5
+    assert changed["components"]["prometheus"] == bundle["components"]["prometheus"]
+    container = changed["components"]["grafana"]["deployment"]["spec"]["template"]["spec"]["containers"][0]
+    assert (
+        container["env"]
+        == bundle["components"]["grafana"]["deployment"]["spec"]["template"]["spec"]["containers"][0]["env"]
+    )
+    assert "private-grafana-value" not in json.dumps(after)
+    assert service.RecoveryInput(action="restore").grafana_settings is None
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"cpu_request_millicores": 3000},
+        {"memory_request_mib": 2048},
+        {"memory_limit_mib": 384},
+        {"readiness_timeout_seconds": 0},
+        {"readiness_timeout_seconds": 16},
+        {"memory_limit_mib": "1024"},
+        {"cpu_limit_millicores": True},
+        {"image": "unreviewed"},
+    ],
+)
+def test_grafana_profile_rejects_unsafe_or_ambiguous_values(patch):
+    from pydantic import ValidationError
+
+    from app.modules.observability.planning import GrafanaSettings
+
+    with pytest.raises(ValidationError):
+        GrafanaSettings.model_validate(patch)
+
+
+def test_profile_cannot_be_applied_to_backup_or_weaken_a_custom_health_probe():
+    from pydantic import ValidationError
+
+    from app.modules.observability import planning
+
+    with pytest.raises(ValidationError):
+        service.RecoveryInput(grafana_settings=planning.GrafanaSettings())
+    bundle = recovery_profile_bundle()
+    bundle["components"]["grafana"]["deployment"]["spec"]["template"]["spec"]["containers"][0]["readinessProbe"] = {
+        "tcpSocket": {"port": 3000}
+    }
+    with pytest.raises(ValidationFailedError, match="/api/health"):
+        planning.apply(bundle, planning.GrafanaSettings())
+
+
+def test_capacity_accounts_for_sidecar_init_overhead_and_pending_reservations():
+    from app.modules.observability import planning
+
+    spec = {
+        "containers": [{"resources": {"requests": {"memory": "128Mi"}}}],
+        "initContainers": [
+            {"restartPolicy": "Always", "resources": {"requests": {"memory": "64Mi"}}},
+            {"resources": {"requests": {"memory": "512Mi"}}},
+        ],
+        "overhead": {"memory": "32Mi"},
+    }
+    assert planning.pod_request(spec, "memory") == 608 * 1024**2
+    k = recovery_capacity_kube([{"spec": spec, "status": {"phase": "Pending"}}])
+    report = planning.capacity(k, planning.apply(recovery_profile_bundle(), planning.GrafanaSettings()), "target")
+    assert report["existing_memory_requests_bytes"] == 608 * 1024**2
+    assert report["existing_and_pending_pods"] == 1
+    k.node["status"]["allocatable"]["memory"] = "2Gi"
+    with pytest.raises(ValidationFailedError, match="memory"):
+        planning.capacity(k, planning.apply(recovery_profile_bundle(), planning.GrafanaSettings()), "target")
+
+
+@pytest.mark.parametrize("value", ["invalid", "-1Gi", "NaN", "Infinity", "1e9999", ""])
+def test_admission_never_interprets_bad_quantities_as_free_capacity(value):
+    from app.modules.observability import planning
+
+    with pytest.raises(ValidationFailedError):
+        planning.quantity(value)
+
+
+def test_capacity_rejects_pressure_missing_inventory_and_pod_slot_exhaustion():
+    from app.modules.observability import planning
+
+    k = recovery_capacity_kube()
+    bundle = recovery_profile_bundle()
+    k.node["status"]["conditions"].append({"type": "MemoryPressure", "status": "True"})
+    with pytest.raises(ValidationFailedError, match="pressure"):
+        planning.capacity(k, bundle, "target")
+    k.node["status"]["conditions"].pop()
+    k.node["status"]["allocatable"]["pods"] = "4"
+    with pytest.raises(ValidationFailedError, match="pod slots"):
+        planning.capacity(k, bundle, "target")
+    k.node["status"]["allocatable"]["pods"] = "110"
+    k.command = lambda *_: b'{"items":[],"metadata":{"continue":"more"}}'
+    with pytest.raises(ValidationFailedError, match="complete"):
+        planning.capacity(k, bundle, "target")
+
+
+def test_profile_and_capacity_are_visible_and_encrypted_review_is_frozen(setup, monkeypatch):
+    from app.core.secrets import SealedSecret
+    from app.modules.kubernetes.custom_resource_models import CustomResourceReview
+    from app.modules.observability import planning
+
+    _client, session, principal, svc, cid = setup
+    service.get_settings().observability_identity_file = "private-identity"
+    k = recovery_capacity_kube()
+    old_get = k.get
+    k.get = lambda resource, *a, **kw: [] if resource == "namespaces" else old_get(resource, *a, **kw)
+
+    @contextmanager
+    def fake_kube(*_, **__):
+        yield k
+
+    monkeypatch.setattr(service, "kube", fake_kube)
+    bundle = recovery_profile_bundle()
+    monkeypatch.setattr(engine, "unpack", lambda *_: bundle)
+    monkeypatch.setattr(
+        service,
+        "selected",
+        lambda *_: {"data_at": engine.stamp(), "sha256": "archive", "cluster_name": "source", "components": {}},
+    )
+    bundle["scope"] = {"organization_id": str(principal.organization_id), "project_id": None}
+    body = service.RecoveryInput(
+        action="restore",
+        namespace="restored",
+        node="target",
+        storage_class="standard",
+        backup_id=uuid.uuid4(),
+        grafana_settings=planning.GrafanaSettings(),
+    )
+    summary = service.review(svc, principal, cid, body)
+    assert summary["grafana_settings"]["archived"]["resources"]["limits"]["memory"] == "384Mi"
+    assert summary["grafana_settings"]["effective"]["resources"]["limits"]["memory"] == "1024Mi"
+    assert summary["capacity"]["node_uid"] == "replacement-node"
+    assert "private-grafana-value" not in json.dumps(summary, default=str)
+    row = session.get(CustomResourceReview, summary["id"])
+    payload = json.loads(svc.secret_store.unseal(SealedSecret(row.key_id, row.ciphertext)))
+    body.grafana_settings.memory_limit_mib = 4096
+    assert payload["input"]["grafana_settings"]["memory_limit_mib"] == 1024
+    assert payload["grafana_plan_sha256"] == engine.digest(
+        planning.apply(bundle, planning.GrafanaSettings())["components"]["grafana"]["deployment"]
+    )
+
+
+def test_worker_rechecks_capacity_and_plan_before_any_restore_writes(setup, monkeypatch, tmp_path):
+    import time
+
+    from app.modules.observability import planning
+
+    _client, _session, principal, _svc, _cid = setup
+    bundle = recovery_profile_bundle()
+    body = service.RecoveryInput(
+        action="restore",
+        node="target",
+        storage_class="standard",
+        backup_id=uuid.uuid4(),
+        grafana_settings=planning.GrafanaSettings(),
+    )
+    payload = {
+        "recovery_contract_version": 2,
+        "node_uid": "replacement-node",
+        "storage_class_uid": "storage-class",
+        "grafana_plan_sha256": engine.digest(
+            planning.apply(bundle, body.grafana_settings)["components"]["grafana"]["deployment"]
+        ),
+    }
+
+    @contextmanager
+    def fake_db():
+        yield SimpleNamespace(get=lambda *_: None)
+
+    results = []
+    ctx = SimpleNamespace(
+        db=fake_db,
+        operation_id=uuid.uuid4(),
+        organization_id=principal.organization_id,
+        params=SimpleNamespace(review_id=uuid.uuid4()),
+        set_result=results.append,
+    )
+    monkeypatch.setattr(service.tasks, "progress", lambda *_args, **_kw: None)
+    monkeypatch.setattr(service, "selected", lambda *_: {})
+    monkeypatch.setattr(engine, "unpack", lambda *_: bundle)
+    writes = []
+    monkeypatch.setattr(engine, "restore", lambda *_a, **_k: writes.append(True))
+    k = recovery_capacity_kube()
+    k.node["status"]["allocatable"]["memory"] = "1Gi"
+    settings = SimpleNamespace(observability_identity_file="identity")
+    with pytest.raises(ValidationFailedError, match="memory"):
+        service.restore_operation(ctx, k, body, payload, tmp_path, settings, None, time.monotonic())
+    assert writes == [] and results[-1]["status"] == "failed"
+    k.node["status"]["allocatable"]["memory"] = "8Gi"
+    payload["grafana_plan_sha256"] = "tampered"
+    with pytest.raises(InvalidStateError, match="plan changed"):
+        service.restore_operation(ctx, k, body, payload, tmp_path, settings, None, time.monotonic())
+    assert writes == []
+    payload["grafana_plan_sha256"] = engine.digest(
+        planning.apply(bundle, body.grafana_settings)["components"]["grafana"]["deployment"]
+    )
+    snapshot = {"components": {"grafana": {"ready": False, "restarts": 0}}}
+    monkeypatch.setattr(service.diagnostics, "collect", lambda *_: snapshot)
+
+    def failed_restore(*_args, **_kwargs):
+        k.on_wait()
+        raise InvalidStateError("Recovery readiness timed out")
+
+    monkeypatch.setattr(engine, "restore", failed_restore)
+    with pytest.raises(InvalidStateError, match="timed out"):
+        service.restore_operation(ctx, k, body, payload, tmp_path, settings, None, time.monotonic())
+    assert results[-1]["diagnostics"] == snapshot
+
+
+def test_recovery_budget_is_shared_and_expired_waits_never_call_predicate(monkeypatch):
+    import time
+
+    calls = []
+    k = engine.Kube("unused")
+    k.deadline = time.monotonic() - 1
+    with pytest.raises(InvalidStateError, match="budget expired"):
+        engine.wait(k, lambda: calls.append("predicate"), 1800)
+    assert calls == []
+    k.deadline = time.monotonic() + 3
+
+    def run(args, **kw):
+        assert 0 < kw["timeout"] <= 3
+        assert args[3].startswith("--request-timeout=")
+        calls.append(args)
+        return b"{}"
+
+    monkeypatch.setattr(engine, "run", run)
+    k.command("get", "pods")
+    assert len(calls) == 1
+
+
+def test_diagnostics_omit_logs_specs_messages_and_other_namespaces():
+    from app.modules.observability import diagnostics
+
+    pod = {
+        "metadata": {"uid": "owned", "name": "grafana-pod", "labels": {"app.kubernetes.io/name": "grafana"}},
+        "status": {"containerStatuses": [{"state": {"waiting": {"reason": "PRIVATE_VALUE"}}, "restartCount": 2}]},
+    }
+    dep = {
+        "metadata": {"name": "grafana"},
+        "spec": {
+            "selector": {"matchLabels": {"app.kubernetes.io/name": "grafana"}},
+            "template": {"spec": {"containers": [{"name": "grafana"}]}},
+        },
+        "status": {"availableReplicas": 0},
+    }
+    event = {
+        "involvedObject": {"uid": "owned"},
+        "reason": "Unhealthy",
+        "count": 4,
+        "message": "timeout Authorization: PRIVATE_VALUE",
+    }
+    raw = {
+        "pods": [
+            {
+                "podRef": {"uid": "other", "namespace": "other", "name": "PRIVATE_VALUE"},
+                "containers": [{"name": "grafana", "PRIVATE_VALUE": True}],
+            },
+            {
+                "podRef": {"uid": "owned", "namespace": "ours", "name": "grafana-pod"},
+                "containers": [{"name": "grafana", "memory": {"workingSetBytes": 1024}}],
+            },
+        ]
+    }
+    k = SimpleNamespace(
+        get=lambda resource, **_: {"pods": [pod], "deployments": [dep], "events": [event]}[resource],
+        command=lambda *_, **__: json.dumps(raw).encode(),
+    )
+    report = diagnostics.collect(k, "ours", "node", {"grafana": "grafana"})
+    assert "PRIVATE_VALUE" not in json.dumps(report)
+    assert report["probe_failures"] == {"timeout": 4}
+    assert report["components"]["grafana"]["restarts"] == 2
+    assert report["grafana_metrics"]["working_set_bytes"] == 1024
+    assert diagnostics.number(float("nan")) is None
+    k.command = lambda *_, **__: (_ for _ in ()).throw(PermissionDeniedError("no proxy access"))
+    assert not diagnostics.collect(k, "ours", "node", {"grafana": "grafana"})["metrics_available"]
+
+
+def test_offline_restore_uses_same_validated_profile_and_admission(tmp_path, monkeypatch, capsys):
+    from app.modules.observability import cli, planning
+
+    bundle = recovery_profile_bundle()
+    monkeypatch.setattr(engine, "unpack", lambda *_: bundle)
+    admitted = []
+    monkeypatch.setattr(
+        planning, "capacity", lambda _k, plan, _node: admitted.append(planning.describe(plan)) or {"ok": True}
+    )
+
+    def restore(_k, plan, *_a, **_kw):
+        assert planning.describe(plan)["resources"]["limits"]["memory"] == "1536Mi"
+        assert _k.deadline is not None
+        return {"status": "verified"}
+
+    monkeypatch.setattr(engine, "restore", restore)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "recovery",
+            "restore",
+            "--archive",
+            str(tmp_path / "archive"),
+            "--identity",
+            str(tmp_path / "identity"),
+            "--kubeconfig",
+            str(tmp_path / "config"),
+            "--namespace",
+            "new",
+            "--node",
+            "target",
+            "--storage-class",
+            "standard",
+            "--confirm",
+            "new",
+            "--grafana-memory-limit-mib",
+            "1536",
+        ],
+    )
+    cli.main()
+    result = json.loads(capsys.readouterr().out)
+    assert result["grafana_settings"] == admitted[0]
+    assert result["capacity"] == {"ok": True}
+    assert planning.describe(bundle)["resources"]["limits"]["memory"] == "384Mi"

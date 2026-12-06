@@ -89,7 +89,7 @@ namespace FQDNs and exact quoted namespace values in configuration are rewritten
 Other application-specific topology references need review/manual adjustment.
 
 Before workloads start, all four volume digests and ownership are checked and
-Grafana SQLite integrity/dashboard inventory is checked, including Grafana 13 resource-store dashboards. Optional offline Grafana restore disables automatic plugin downloads/update checks and uses bundled signing keys; recovered plugin files remain available. The readiness budget follows the reviewed RTO target, up to 30 minutes. See [Grafana configuration](https://grafana.com/docs/grafana/latest/setup-grafana/configure-grafana/).
+Grafana SQLite integrity/dashboard inventory is checked, including Grafana 13 resource-store dashboards. Optional offline Grafana restore disables automatic plugin downloads/update checks and uses bundled signing keys; recovered plugin files remain available. New restore reviews use one worker-start-to-final-verification budget, capped at 30 minutes. Decryption, admission, helpers, readiness and all data/dashboard checks share that budget; waits do not restart it. See [Grafana configuration](https://grafana.com/docs/grafana/latest/setup-grafana/configure-grafana/).
 
 After startup, probes compare
 historical Prometheus `up` samples and Loki query results at the frozen pre-backup
@@ -105,6 +105,55 @@ Retention is a separate reviewed deletion of expired archives, protects the two
 newest points per source namespace and requires a fresh point within RPO for the
 namespace being expired. No automatic backup schedule,
 expiry or off-site replication is configured by this feature.
+
+## Reviewed Grafana settings, admission and diagnostics
+
+When restoring from Monitoring, **Override archived Grafana sizing and readiness
+timeout** is optional. Off preserves the archive. On proposes requests of 500m CPU
+and 512 MiB memory, limits of 2 CPUs and 1 GiB, and a five-second readiness timeout.
+The review shows archived/effective settings and the replacement capacity budget
+before typed approval. Editing a field discards the prepared review. Images,
+SQLite mode, database contents and unrelated workload settings are preserved.
+
+The API uses strict integer fields under `grafana_settings` on a `restore` review:
+
+```json
+{
+  "cpu_request_millicores": 500,
+  "cpu_limit_millicores": 2000,
+  "memory_request_mib": 512,
+  "memory_limit_mib": 1024,
+  "readiness_timeout_seconds": 5
+}
+```
+
+CPU requests/limits must be within 100–16,000m / 100–32,000m, memory requests/limits
+within 128–32,768 MiB / 512–65,536 MiB, and the readiness timeout within 1–15 seconds.
+Requests cannot exceed limits. Overrides require the existing HTTP `/api/health`
+probe; they cannot replace it with a TCP-only check. These bounds are validation
+limits, not claims that any target can support those settings. The suggested
+profile passed the bounded test fixture; production sizing needs its own budget.
+
+The effective plan is bound into the encrypted review. Before creating resources,
+the worker checks that plan again and repeats capacity admission against the same
+node/StorageClass identities. Admission checks Ready/schedulable state, pressure
+conditions, CPU reservations, restored memory budgets and pod slots. Existing
+active pods and unassigned pending reservations count, including init/sidecar and
+overhead requirements. The memory budget uses restored limits where supplied,
+plus helper/reserve headroom. Inventories must be complete and quantities valid.
+It does not reserve capacity atomically or establish physical VM/storage capacity;
+other host applications and changes after admission still require monitoring.
+
+Recovery cards link to operations, show current phases and expose bounded
+administrator-only diagnostics: component readiness/restarts, categorized probe
+failures, sampled Grafana memory/CPU/page faults and pressure averages when the
+existing credentials permit node summary access. Metrics are best effort; the
+feature adds no node-proxy grants. Unavailable readings stay unavailable. Raw logs,
+Secret-bearing specs, HTTP headers and event messages are excluded. The latest
+authorized snapshot remains in review progress after failure or budget expiry.
+Normal completion now includes archived dashboard-UID and live SQLite checks in
+the same restore operation; separate retained verification remains available.
+Older pending reviews may require a new review after a recovery-helper update.
 
 ## Offline recovery without the platform database
 
@@ -126,6 +175,16 @@ python -m app.modules.observability.cli restore \
 --node replacement-node --confirm monitoring-recovered` checks an owned retained
 restore without recopying data. Offline verification has no original operation
 timer and reports RTO as unmeasured.
+
+Offline `restore` also supports `--rto-minutes` (default 30, execution capped at
+30 minutes) and the five explicit `--grafana-cpu-request-millicores`,
+`--grafana-cpu-limit-millicores`, `--grafana-memory-request-mib`,
+`--grafana-memory-limit-mib`, and `--grafana-readiness-timeout-seconds` options.
+Without Grafana flags it preserves archived settings. Supplying any Grafana flag
+enables the validated profile, filling omitted values with the suggested defaults
+above. The CLI shares profile validation, capacity admission and the restore
+verification budget; it prints effective settings/capacity in its result. These
+flags are rejected for other actions. No WAL or image override is provided.
 
 `resume-source --pause-state /private/working-ID/pause-state.json --kubeconfig
 /secure/source.yaml --confirm SOURCE-NAMESPACE` removes only owned transfer helpers
@@ -149,10 +208,15 @@ corrected sizing/probe settings, without enabling WAL. A subsequent full
 four-service engine drill using the same candidate profile passed all data,
 collection and dashboard checks in **3 minutes 5 seconds**, meeting the 30-minute
 RTO under its prepared-fixture conditions. Its reused archive was about four days
-old, so the 24-hour RPO age check failed. These were disposable engine-harness
-overrides; persistent product review controls and fresh-point RPO validation
-remain pending. See [drill evidence](observability-recovery-plan.md) for timing,
-resource pressure and operational limits. A pod restart with an intact PVC is not a host-loss
+old, so the 24-hour RPO age check failed. The reviewed controls have since been implemented
+and exercised through the real browser/API/worker path with a newly created
+off-host backup and destructive loss of only the disposable source volumes.
+**Both default targets passed:** backup age 858 seconds and complete worker
+restore/verification 153.818 seconds (154.746 seconds from UI approval to terminal
+operation). Historical data, fresh collection, SQLite integrity, both dashboard
+identities and zero restarts were verified. The UI displayed both target results;
+viewer/operator requests were denied. See [drill evidence](observability-recovery-plan.md)
+for scope and retained historical failures. A pod restart with an intact PVC is not a host-loss
 recovery test. Additional storage providers, HA layouts and physical-host failover
 remain separate certifications.
 

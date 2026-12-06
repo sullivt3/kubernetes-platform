@@ -14,7 +14,7 @@ Before making changes:
 4. Continue the existing architecture and patterns; do not implement all remaining phases in one pass.
 
 **Current status (December 6, 2026):** notifications and bounded observability
-recovery are implemented. Read the latest December 6 full-drill handoff below
+recovery are implemented. Read the latest December 6 reviewed-controls handoff below
 first, plus `documentation/observability-recovery-plan.md`; earlier dated
 entries are historical and their pending-work instructions are superseded by
 Thomas’s authorization of these features. Migration head is 0022.
@@ -1740,6 +1740,55 @@ separate. Owned Kind cluster/volumes removed; original Fedora 2 Ready/17 healthy
 active pods. No original monitoring/cutover changes. Thomas subsequently authorized
 committing and pushing these investigation/drill documents; earlier dated
 uncommitted-status notes describe their historical snapshots.
+
+## December 6, 2026: reviewed recovery controls and fresh app drill complete
+
+Thomas authorized completing the controls and validating a fresh backup through
+the app/worker. Implemented optional strict `grafana_settings` with archived versus
+effective preview, encrypted compiled-plan binding, worker-side revalidation and
+capacity admission, shared offline flags, one remaining-time budget, phase updates
+and safe partial diagnostics. Defaults preserve archived sizing; no image/SQLite
+mode overrides. New restores verify both dashboard UIDs and live SQLite integrity
+inside the primary operation. Recovery cards show primary target results, phases,
+operation links and scoped readiness/restart/pressure diagnostics. Metrics are
+best effort with existing credentials; raw event messages/specs/logs are excluded.
+Planning/admission: `modules/observability/planning.py`; safe diagnostics:
+`diagnostics.py`; runtime/service/engine/CLI and monitoring recovery UI updated.
+No migration beyond 0022. Fresh reviews are required after helper changes.
+
+Checks passed: 105 targeted recovery/notifications/monitoring backend tests,
+Ruff checks/format, mypy 210 files, function-body checks 7 recovery modules,
+43 frontend tests plus type/lint/production build. Packaged backend matches all
+210 source files. Original clean tree was preserved; no user changes were present.
+
+The real browser reviewed/typed-approved a fresh off-host backup of an isolated
+Fedora source namespace with four owned volumes. Original monitoring was untouched.
+Backup op `28350d09-6ab2-45c8-a685-3cba8d3fe2d5`; point
+`40677abb-b8cd-40cb-bf6b-e324d220b99b`. After archive checks, only those verified
+source volumes were erased and their namespace/PVCs/PVs removed. A new imported
+Kind node restored through the real UI/API/Celery worker with the reviewed profile.
+Restore op `5f6c57e4-b219-4225-a5e9-b467bbff6568` succeeded: worker verification
+153.818s, approval-to-terminal 154.746s (~2m35s), backup age 858s (14m18s).
+**Both default RPO/RTO passed together.** Historical metrics/logs, fresh collection,
+Grafana integrity and both dashboard UIDs passed; four Ready pods, zero restarts,
+health latency 4.952ms. Actual deployed settings and refusal-before-namespace
+creation were checked. Edit invalidation, typed confirmation, administrator UI
+results and viewer/operator API denial/hidden controls passed. A local proxy reset
+interrupted harness polling; status was recovered read-only without write replay
+or worker interruption. No general proxy fix is claimed.
+
+Disposable source/replacement resources, imported connection, private kubeconfig
+copies and stopped UI rollback container were removed. Updated UI is running;
+original Fedora 2 Ready nodes/17 healthy pods and local data services remain good.
+Original and fresh encrypted archive checksums unchanged. Private evidence:
+`.tools/observability-controls-live/`; native process PIDs remain in ignored
+`.tools/notifications-validation/local-pids.json`. Builds tagged
+`kplatform-test-ui:observability-controls` and `kplatform-test-backend:observability-controls`.
+Do not read/print private env/password/key files or publish raw artifacts.
+This completes the controls/fresh-point validation gap for the bounded fixture.
+Original-stack maintenance prerequisites, scheduling/replication and broader
+HA/provider/endurance certification stay separate. Thomas subsequently authorized committing and pushing these implementation
+changes after validation. See the updated guide/roadmap/drill evidence.
 
 ## Documentation entry points
 

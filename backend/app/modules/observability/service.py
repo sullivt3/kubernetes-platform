@@ -16,13 +16,13 @@ from types import SimpleNamespace
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.core.config import get_settings
 from app.core.errors import InvalidStateError, NotFoundError, ValidationFailedError
 from app.modules.kubernetes import reviewed_operations as tasks
 from app.modules.kubernetes.custom_resources import DNS
-from app.modules.observability import engine, runtime
+from app.modules.observability import diagnostics, engine, planning, runtime
 from app.modules.organizations.policy import require
 from app.orchestration.workflow import OperationTarget, StepDefinition, WorkflowDefinition, workflow_registry
 
@@ -48,6 +48,13 @@ class RecoveryInput(BaseModel):
     rpo_hours: int = Field(default=24, ge=1, le=720)
     rto_minutes: int = Field(default=30, ge=1, le=1440)
     retention_days: int = Field(default=30, ge=1, le=3650)
+    grafana_settings: planning.GrafanaSettings | None = None
+
+    @model_validator(mode="after")
+    def restore_only_settings(self):
+        if self.grafana_settings is not None and self.action != "restore":
+            raise ValueError("Grafana settings apply only to a new restore")
+        return self
 
 
 def configured():
@@ -210,6 +217,17 @@ def review(service, principal, cluster_id, body):
                 raise InvalidStateError("Archive scope differs from the recovery catalog")
             if node["metadata"]["uid"] in {p["node_uid"] for p in bundle["components"].values()}:
                 raise ValidationFailedError("Choose a replacement node outside the source node identity")
+            effective = planning.apply(bundle, body.grafana_settings)
+            admission = planning.capacity(k, effective, body.node)
+        payload.update(
+            recovery_contract_version=2,
+            grafana_plan_sha256=engine.digest(effective["components"]["grafana"]["deployment"]),
+        )
+        summary.update(
+            grafana_settings={"archived": planning.describe(bundle), "effective": planning.describe(effective)},
+            capacity=admission,
+            timing="One worker-start-to-final-verification budget; includes decryption, helpers and dashboard checks",
+        )
         summary.update(engine.rbac_summary(bundle))
         payload.update(
             archive_sha256=row["sha256"], node_uid=node["metadata"]["uid"], storage_class_uid=sc["metadata"]["uid"]
@@ -371,33 +389,7 @@ def execute(ctx):
                     "Restore was already attempted. Inspect retained resources; "
                     "review a different fresh namespace instead of replaying writes."
                 )
-            selected(root, SimpleNamespace(organization_id=ctx.organization_id, project_id=project_id), body.backup_id)
-            if (
-                k.get("node", body.node)["metadata"]["uid"] != payload["node_uid"]
-                or k.get("storageclass", body.storage_class)["metadata"]["uid"] != payload["storage_class_uid"]
-            ):
-                raise InvalidStateError("Replacement node or storage class changed")
-            tasks.progress(ctx, started=True)
-            with tempfile.TemporaryDirectory(prefix="restore-", dir=root) as folder:
-                bundle = engine.unpack(
-                    root / (str(body.backup_id) + ".age"), Path(settings.observability_identity_file), Path(folder)
-                )
-                result = engine.restore(
-                    k,
-                    bundle,
-                    Path(folder),
-                    body.namespace,
-                    body.node,
-                    body.storage_class,
-                    str(ctx.params.review_id),
-                    offline_grafana=body.offline_grafana,
-                    timeout_seconds=min(1800, body.rto_minutes * 60),
-                )
-                result["restore_seconds"] = round(time.monotonic() - operation_started)
-                result.update(
-                    rpo_target_met=result["rpo_seconds"] <= body.rpo_hours * 3600,
-                    rto_target_met=result["restore_seconds"] <= body.rto_minutes * 60,
-                )
+            result = restore_operation(ctx, k, body, payload, root, settings, project_id, operation_started)
         elif body.action == "verify":
             tasks.progress(ctx, started=True)
             selected(root, SimpleNamespace(organization_id=ctx.organization_id, project_id=project_id), body.backup_id)
@@ -472,9 +464,104 @@ def execute(ctx):
                     path.unlink()
                 (root / (row["id"] + ".json")).unlink(missing_ok=True)
             result = {"expired": len(payload["expired"])}
-    tasks.progress(ctx, finished=True)
+    tasks.progress(ctx, finished=True, phase="complete")
     ctx.set_result(result)
     return result
+
+
+def restore_operation(ctx, k, body, payload, root, settings, project_id, operation_started):
+    """Review-bound plan, fresh admission, complete verification and partial diagnostics."""
+    modern = payload.get("recovery_contract_version") == 2
+    last_sample = float("-inf")
+    snapshot: dict[str, Any] = {}
+    names: dict[str, str] = {}
+    effective = None
+    if modern:
+        from app.orchestration.models import Operation
+
+        with ctx.db() as session:
+            operation = session.get(Operation, ctx.operation_id)
+            if operation and operation.started_at:
+                # Include work performed by the runner before this function.
+                operation_started = min(
+                    operation_started,
+                    time.monotonic() - max(0, (datetime.now(UTC) - operation.started_at).total_seconds()),
+                )
+        k.deadline = operation_started + min(1800, body.rto_minutes * 60)
+
+    def capture(force=False):
+        nonlocal last_sample, snapshot
+        if not modern or not names or (not force and time.monotonic() - last_sample < 20):
+            return
+        engine.check_budget(k)
+        last_sample = time.monotonic()
+        snapshot = diagnostics.collect(k, body.namespace, body.node, names)
+        tasks.progress(ctx, diagnostics=snapshot, elapsed_seconds=round(time.monotonic() - operation_started, 3))
+
+    k.on_wait = capture
+    try:
+        selected(root, SimpleNamespace(organization_id=ctx.organization_id, project_id=project_id), body.backup_id)
+        if (
+            k.get("node", body.node)["metadata"]["uid"] != payload["node_uid"]
+            or k.get("storageclass", body.storage_class)["metadata"]["uid"] != payload["storage_class_uid"]
+        ):
+            raise InvalidStateError("Replacement node or storage class changed")
+        k.report("decrypting_recovery_point")
+        with tempfile.TemporaryDirectory(prefix="restore-", dir=root) as folder:
+            bundle = engine.unpack(
+                root / (str(body.backup_id) + ".age"), Path(settings.observability_identity_file), Path(folder)
+            )
+            effective = planning.apply(bundle, body.grafana_settings)
+            if modern:
+                if engine.digest(effective["components"]["grafana"]["deployment"]) != payload["grafana_plan_sha256"]:
+                    raise InvalidStateError("Reviewed Grafana restore plan changed; review again")
+                k.report("checking_replacement_capacity")
+                admission = planning.capacity(k, effective, body.node)
+                tasks.progress(ctx, capacity=admission)
+                names = {c: part["deployment"]["metadata"]["name"] for c, part in effective["components"].items()}
+            tasks.progress(ctx, started=True)
+            result = engine.restore(
+                k,
+                effective,
+                Path(folder),
+                body.namespace,
+                body.node,
+                body.storage_class,
+                str(ctx.params.review_id),
+                offline_grafana=body.offline_grafana,
+                timeout_seconds=min(1800, body.rto_minutes * 60),
+            )
+            capture(force=True)
+            engine.check_budget(k)
+            result["restore_seconds"] = round(time.monotonic() - operation_started, 3)
+            result["rpo_seconds"] = round(
+                (datetime.now(UTC) - datetime.fromisoformat(bundle["data_at"])).total_seconds()
+            )
+            result.update(
+                rpo_target_met=result["rpo_seconds"] <= body.rpo_hours * 3600,
+                rto_target_met=result["restore_seconds"] <= body.rto_minutes * 60,
+            )
+            if modern:
+                result.update(
+                    diagnostics=snapshot,
+                    grafana_settings=planning.describe(effective),
+                    capacity=admission,
+                    recovery_contract_version=2,
+                )
+            return result
+    except Exception:
+        # Do not issue privileged reads after revocation/deadline. Preserve the last
+        # authorized snapshot; it remains available even when no result is committed.
+        failed = {
+            "status": "failed",
+            "diagnostics": snapshot,
+            "restore_seconds": round(time.monotonic() - operation_started, 3),
+            "rto_target_met": False,
+            "accepted_resources_retained": True,
+        }
+        tasks.progress(ctx, phase="failed", diagnostics=snapshot, elapsed_seconds=failed["restore_seconds"])
+        ctx.set_result(failed)
+        raise
 
 
 def safe_execute(ctx):

@@ -58,7 +58,7 @@ The user can steer the proposed sequence below.
 | 14 | Additional remediation actions | Approved stateless Deployment restart implemented with sustained detection, typed approval, shared cooldown, daily attempt budgets and content-bound recovery; 101 final backend checks, live Fedora/UI recovery and PDB/access refusal verified; further runbooks selected individually |
 | 15 | Generate/package/deploy CRD conversion services | Implemented for explicit reversible scalar mappings between two versions; reviewed source/image, TLS lifecycle, scaling, rollback and guarded cleanup; 37 final converter cases and full live Fedora lifecycle/CA-cutover/orphan cleanup passed; application-specific transforms remain separate |
 | 16 | External alert notifications | Implemented; local SMTP/HTTPS delivery and authorization validated |
-| 17 | Observability host-loss recovery | Implemented bounded cold recovery; destructive drill verified data/dashboards; full engine RTO passed (3m05s) with Grafana profile; reused archive failed RPO age check; product controls/fresh-point validation pending |
+| 17 | Observability host-loss recovery | Implemented bounded cold recovery; destructive drill verified data/dashboards; reviewed Grafana tuning, capacity and diagnostics implemented; fresh browser/API/worker drill passed RPO (14m18s) and RTO (~2m35s); broader deployment certification remains |
 
 ## 1. Scoped operator interactive sessions
 
@@ -244,8 +244,11 @@ The subsequently authorized focused Grafana test passed (30 seconds to Ready,
 without WAL. The subsequent full engine drill passed all four services and
 verification in **3m05s**, meeting its 30-minute RTO. The unchanged archive was
 ~4d2h old, so that run failed the 24-hour RPO age check. Candidate overrides were
-applied only by the private drill harness; persistent reviewed product controls
-and fresh-point RPO validation remain pending. Existing Fedora Loki WAL/Alloy Service prerequisites need a selective
+applied only by the private drill harness at that stage. Reviewed product
+settings, capacity admission and safe diagnostics are now implemented. The fresh
+browser/API/worker drill subsequently passed **both** targets: backup age 14m18s
+and complete restore/verification ~2m35s, including deliberate loss of the isolated
+source volumes, dashboard identities and fresh collection checks. Existing Fedora Loki WAL/Alloy Service prerequisites need a selective
 maintenance update before backing up its original monitoring stack. Filesystem
 replication, scheduled backup and broader HA/provider certification are separate.
 See [recovery guide](observability-recovery.md) and [drill evidence](observability-recovery-plan.md).

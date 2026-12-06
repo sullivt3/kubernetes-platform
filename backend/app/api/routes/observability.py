@@ -91,7 +91,20 @@ def inventory(
                     "backup_id": summary["backup_id"],
                     "operation_id": str(operation.id),
                     "status": operation.status.value,
-                    "verification": verified_operations.get(str(operation.id)),
+                    "verification": verified_operations.get(str(operation.id))
+                    or (
+                        {
+                            "operation_id": str(operation.id),
+                            "rpo_target_met": operation.result.get("rpo_target_met"),
+                            "rto_target_met": operation.result.get("rto_target_met"),
+                        }
+                        if operation.status.value == "succeeded"
+                        and operation.result
+                        and operation.result.get("status") == "verified"
+                        else None
+                    ),
+                    "phase": specification.get("progress", {}).get("phase"),
+                    "diagnostics": specification.get("progress", {}).get("diagnostics"),
                 }
             )
     return {

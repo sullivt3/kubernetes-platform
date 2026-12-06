@@ -84,11 +84,17 @@ class Kube:
         self.config, self.check = str(config), check
         self.runtime_source = Path(runtime.__file__).read_text()
         self.report = lambda phase: None
+        self.deadline: float | None = None
+        self.on_wait = lambda: None
 
     def command(self, *args, stdin=None, stdout=None, timeout=600):
         self.check()
+        check_budget(self)
+        if self.deadline is not None:
+            timeout = min(timeout, max(0.1, self.deadline - time.monotonic()))
+        request_timeout = min(60, timeout)
         return run(
-            ["kubectl", "--kubeconfig", self.config, "--request-timeout=60s", *args],
+            ["kubectl", "--kubeconfig", self.config, f"--request-timeout={request_timeout}s", *args],
             stdin=stdin,
             stdout=stdout,
             timeout=timeout,
@@ -128,13 +134,21 @@ class Kube:
         )
 
 
+def check_budget(k):
+    deadline = getattr(k, "deadline", None)
+    if deadline is not None and time.monotonic() >= deadline:
+        raise InvalidStateError("Recovery time budget expired; accepted resources were retained for investigation")
+
+
 def wait(k, predicate, seconds=300):
     until = time.monotonic() + seconds
     while time.monotonic() < until:
         k.check()
+        check_budget(k)
         result = predicate()
         if result:
             return result
+        getattr(k, "on_wait", lambda: None)()
         time.sleep(2)
     raise InvalidStateError("Recovery readiness timed out; accepted resources were retained for investigation")
 
@@ -848,8 +862,10 @@ def restore(k, bundle, stage, namespace, node, storage_class, token, *, offline_
     if target_node["metadata"]["uid"] in {p["node_uid"] for p in bundle["components"].values()}:
         raise ValidationFailedError("Restore must use replacement node/storage, not the source node")
     # Never adopt an existing namespace, including a partial previous restore.
+    k.report("creating_replacement_namespace")
     created = k.create(namespace_manifest(bundle, namespace, token))
     for component, part in bundle["components"].items():
+        k.report("restoring_" + component + "_volume")
         spec = part["pvc"]["spec"]
         pvc = k.create(
             {
@@ -888,6 +904,7 @@ def restore(k, bundle, stage, namespace, node, storage_class, token, *, offline_
                 raise InvalidStateError("Replacement volume digest differs")
             part["verified"] = summary
     collection_since = int(time.time())
+    k.report("restoring_configuration")
     role_names = {
         o["metadata"]["name"]: "kp-recovered-" + token[:12] + "-" + str(i)
         for i, o in enumerate(bundle["objects"])
@@ -919,6 +936,7 @@ def restore(k, bundle, stage, namespace, node, storage_class, token, *, offline_
             }
         obj["metadata"].setdefault("labels", {})[MARKER] = token
         k.create(obj)
+    k.report("starting_workloads")
     for component, part in bundle["components"].items():
         obj = clean(part["deployment"], namespace)
         obj["spec"]["template"]["spec"]["containers"][0]["image"] = part["image"]
@@ -930,6 +948,7 @@ def restore(k, bundle, stage, namespace, node, storage_class, token, *, offline_
         obj["spec"]["template"]["spec"].pop("nodeName", None)
         obj["metadata"].setdefault("labels", {})[MARKER] = token
         k.create(obj)
+    k.report("waiting_for_workloads")
     wait(
         k,
         lambda: all(
@@ -940,7 +959,8 @@ def restore(k, bundle, stage, namespace, node, storage_class, token, *, offline_
         timeout_seconds,
     )
     endpoints, _ = resolved_endpoints(k, bundle, namespace, token)
-    with helper(k, namespace, None, node, token) as pod:
+    k.report("historical_and_live_queries")
+    with helper(k, namespace, bundle["components"]["grafana"]["pvc"]["metadata"]["name"], node, token) as pod:
         verification = run_probes(
             k,
             namespace,
@@ -952,6 +972,9 @@ def restore(k, bundle, stage, namespace, node, storage_class, token, *, offline_
                 "collection_since": collection_since,
             },
         )
+        k.report("verifying_dashboard_identity")
+        grafana = verify_grafana(k, namespace, pod, source_dashboard_uids(stage))
+    check_budget(k)
     age = (datetime.now(UTC) - datetime.fromisoformat(bundle["data_at"])).total_seconds()
     return {
         "namespace": namespace,
@@ -966,6 +989,8 @@ def restore(k, bundle, stage, namespace, node, storage_class, token, *, offline_
         "fresh_collection": verification["fresh_collection"],
         "fresh_logs": verification["fresh_logs"],
         "grafana_health": "ok",
+        "grafana_health_latency_ms": verification.get("grafana_health_latency_ms"),
+        "grafana": grafana,
         "cutover": "Not changed; recovered services were verified before any manual connection cutover.",
     }
 
@@ -1140,24 +1165,7 @@ def verify_retained(k, bundle, stage, namespace, node, owner, expected, token, c
     uids = source_dashboard_uids(stage)
     k.report("checking_live_grafana_database")
     with helper(k, namespace, bundle["components"]["grafana"]["pvc"]["metadata"]["name"], node, token) as pod:
-        code = (
-            'import json,sys;from pathlib import Path;sys.path.insert(0,"/runtime");import runtime;'
-            'print(json.dumps(runtime.sqlite_report(Path("/data"),json.load(sys.stdin))))'
-        )
-        sqlite = json.loads(
-            k.command(
-                "exec",
-                "-i",
-                "-n",
-                namespace,
-                pod,
-                "--",
-                "python",
-                "-c",
-                code,
-                stdin=io.BytesIO(json.dumps(uids).encode()),
-            )
-        )
+        sqlite = verify_grafana(k, namespace, pod, uids)
     if retained_identity(k, bundle, namespace, node, owner) != expected:
         raise InvalidStateError("Retained restore changed during verification")
     return {
@@ -1167,9 +1175,22 @@ def verify_retained(k, bundle, stage, namespace, node, owner, expected, token, c
         "fresh_collection": report["fresh_collection"],
         "fresh_logs": report["fresh_logs"],
         "grafana": sqlite,
+        "grafana_health_latency_ms": report.get("grafana_health_latency_ms"),
         "namespace": namespace,
         "namespace_uid": expected["namespace_uid"],
         "backup_id": bundle["backup_id"],
         "cutover": "Not changed",
         "rpo_seconds": round((datetime.now(UTC) - datetime.fromisoformat(bundle["data_at"])).total_seconds()),
     }
+
+
+def verify_grafana(k, namespace, pod, uids):
+    code = (
+        'import json,sys;from pathlib import Path;sys.path.insert(0,"/runtime");import runtime;'
+        'print(json.dumps(runtime.sqlite_report(Path("/data"),json.load(sys.stdin))))'
+    )
+    return json.loads(
+        k.command(
+            "exec", "-i", "-n", namespace, pod, "--", "python", "-c", code, stdin=io.BytesIO(json.dumps(uids).encode())
+        )
+    )

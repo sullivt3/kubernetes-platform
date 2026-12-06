@@ -405,3 +405,97 @@ and nothing from this follow-up has been committed or pushed.
 
 Final environment checks also passed: the archive checksum was unchanged, API/UI
 and Docker data services were up, and no Kind clusters remained after cleanup.
+
+
+## Reviewed controls implemented and fresh app/worker drill — December 6, 2026
+
+Thomas authorized implementation and a fresh-backup validation after the engine
+profile test. The product now includes optional strict Grafana sizing/readiness
+settings, archived/effective review previews, frozen-plan checks, capacity
+admission repeated by the worker, safe partial startup diagnostics, shared offline
+settings, and one budget through complete data/dashboard verification. Defaults
+preserve archived sizing and database mode. No migration beyond 0022 is required.
+
+The API/worker and production UI were updated locally. New tests cover bounds and
+unknown fields, request/limit ordering, scope and encryption, editing/review
+invalidation, admission races/refusal before writes, pending/init/sidecar/overhead
+accounting, malformed quantities, shared budgets, diagnostics redaction and
+missing permissions, partial-snapshot retention and offline parity.
+
+Validation passed: **105 targeted backend recovery/notification/monitoring tests**,
+Ruff checks/format, mypy across **210 source files**, function-body checks across
+all **seven recovery modules**, and **43 frontend tests** plus type/lint/production
+build. The backend image matches all 210 current Python source hashes. This is not
+a claim that the entire historical backend suite was rerun.
+
+### Fresh source and deliberate data loss
+
+An isolated four-service namespace on Fedora's control plane used four newly
+owned volumes under a unique validation directory. Actual available memory was
+about 3.16 GiB before creation; admission passed. Grafana had sufficient resources,
+while its archived readiness timeout stayed at one second so the new restore
+review would explicitly change it to five seconds. Loki had persistent WAL;
+Alloy discovery and read permissions were limited to the fixture namespace.
+Prometheus scraped the fixture's services. The original monitoring namespace,
+collection policies, credentials, addresses and firewall configuration were not
+modified. The test repository/worker were on the separate Mac, outside the Fedora
+source host/storage domain.
+
+The real browser reviewed and typed-confirmed backup operation
+`28350d09-6ab2-45c8-a685-3cba8d3fe2d5`. It succeeded and produced encrypted point
+`40677abb-b8cd-40cb-bf6b-e324d220b99b`. Decryption, all component checksums, both
+archived dashboard identities and persisted Alloy positions were verified before
+source removal. The fixture's namespace/node/PVC/PV identities and deployment
+templates were checked; only those four volumes were stopped, erased and removed
+with their namespace/PVCs/PVs. The retained archive was not regenerated or retimed.
+
+### App and worker restore results
+
+The fresh replacement Kind cluster was imported into the app. Browser validation
+proved that an oversized profile was rejected with no target namespace created,
+that edits invalidated a prepared review, and that typed confirmation was needed.
+The approved restore enabled the suggested profile with the real UI controls.
+
+| Check | Actual result |
+| --- | --- |
+| Restore operation | `5f6c57e4-b219-4225-a5e9-b467bbff6568` |
+| Approved review | `1f9dde6e-1804-45c1-b2cf-b77220640573` |
+| Worker start UTC | `2026-12-06T19:49:03.312Z` |
+| Terminal operation UTC | `2026-12-06T19:51:37.481Z` |
+| Complete worker restore/verification | **153.818 seconds; 30-minute RTO met** |
+| UI approval to terminal operation | **154.746 seconds, approximately 2m35s** |
+| Backup age reported at recovery | **858 seconds, approximately 14m18s; 24-hour RPO met** |
+| Stale-backup acknowledgement | Not used |
+| Actual deployed Grafana settings | Requests 500m/512Mi, limits 2CPU/1GiB, timeout 5s, original pinned image |
+| Workload state | All four services Ready, zero restarts |
+| Data and collection | Historical metric/log fingerprints matched; new samples and recent target-namespace logs verified |
+| Grafana | SQLite integrity ok; both original dashboard UIDs preserved; measured health latency 4.952ms |
+| UI result | Both targets met and safe recovery diagnostics displayed |
+| Access | Administrator controls/results work; viewer/operator API requests denied and controls hidden |
+
+The initial harness encountered a status-poll timeout and a local Next proxy
+ECONNRESET/HTTP 500. Durable records and a read-only browser check recovered status;
+no accepted backup or restore was replayed, and the worker did not pause/restart.
+The records above use durable worker/operation clocks, not the later browser
+reconnection time. The backend operation itself had no failure. The private GET
+poller now tolerates transient transport errors; this is not a claim of a general
+proxy transport fix.
+
+Cleanup removed the replacement connection/cluster/volumes, private kubeconfig
+copies and the owned stopped UI rollback container. The updated UI remains on
+localhost:3000. Both original Fedora nodes were Ready with **17 healthy active
+pods**; local API/UI/Mailpit and Docker data services were healthy, no Kind clusters
+remained, and both original and fresh archive checksums were unchanged. The
+successful operations and encrypted fresh point remain available as evidence.
+Private scripts/logs/screenshots/state stay ignored under
+`.tools/observability-controls-live/`; keys and raw artifacts are not published.
+
+Both default targets are now demonstrated together for this small prepared
+Fedora-to-Kind fixture through the app/worker path. It remains a bounded
+single-replica filesystem recovery contract, not a certification of arbitrary
+capacity, HA, cloud/storage providers or physical-host power failover. Existing
+Fedora monitoring still needs its separately reviewed selective Loki WAL/Alloy
+readiness prerequisites before its first real-stack backup. Scheduled backups,
+repository replication and external database recovery remain separate capabilities.
+Thomas subsequently authorized committing and pushing this implementation and
+its validation evidence.
