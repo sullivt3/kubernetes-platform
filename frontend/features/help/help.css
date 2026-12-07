@@ -1,0 +1,23 @@
+.help-guide { font-size: .9375rem; line-height: 1.8; overflow-wrap: anywhere; }
+.help-guide p { margin: 0 0 1rem; }
+.help-guide h4 { font-weight: 600; font-size: 1rem; margin: 1.25rem 0 .5rem; }
+.help-guide ul, .help-guide ol { margin: .75rem 0 1.25rem; padding-left: 1.5rem; }
+.help-guide ul { list-style: disc; }
+.help-guide ol { list-style: decimal; }
+.help-guide li { margin-bottom: .5rem; }
+.help-guide a { color: var(--primary); text-decoration: underline; text-underline-offset: 3px; }
+.help-guide code { background: var(--muted); border-radius: .25rem; padding: .1rem .3rem; font-size: .85em; }
+.help-guide pre { margin: 1rem 0; border: 1px solid var(--border); border-radius: .5rem; background: var(--muted); padding: 1rem; white-space: pre-wrap; font-size: .85rem; line-height: 1.6; }
+.help-guide .help-table { overflow-x: auto; margin: 1rem 0; border: 1px solid var(--border); border-radius: .5rem; }
+.help-guide table { border-collapse: collapse; width: 100%; min-width: 400px; font-size: .875rem; }
+.help-guide th { background: var(--muted); font-weight: 600; text-align: left; }
+.help-guide th, .help-guide td { border-bottom: 1px solid var(--border); padding: .75rem; vertical-align: top; }
+.help-guide tr:last-child td { border-bottom: 0; }
+.help-guide .note, .help-guide .boundary { margin: 1rem 0; padding: 1rem 1.25rem; border-left: 3px solid var(--primary); border-radius: 0 .5rem .5rem 0; background: color-mix(in srgb, var(--primary) 8%, transparent); }
+.help-guide .boundary { border-color: #d39a34; background: #d39a3414; }
+.help-guide .source { margin-top: 1.25rem; border-top: 1px solid var(--border); padding-top: .75rem; color: var(--muted-foreground); font-size: .8rem; }
+.help-guide .deck { color: var(--muted-foreground); font-size: 1rem; }
+.help-guide svg { display: block; width: 100%; height: auto; margin: 1.25rem 0; padding: .75rem; border-radius: .5rem; background: #fff; }
+.help-guide .metrics { display: flex; flex-wrap: wrap; gap: 1rem; margin: 1rem 0; }
+.help-guide .metric { flex: 1; min-width: 150px; border: 1px solid var(--border); border-top: 3px solid var(--primary); border-radius: .5rem; padding: 1rem; }
+.help-guide .metric strong { display: block; font-size: 1.75rem; }

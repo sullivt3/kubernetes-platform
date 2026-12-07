@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, Boxes, Check, ChevronsUpDown, Menu, Radio, UserRound } from "lucide-react";
+import { Activity, Boxes, Check, ChevronsUpDown, CircleHelp, Menu, Radio, UserRound } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
@@ -35,7 +35,7 @@ function ClusterSelector() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" className="h-8 min-w-44 justify-between gap-2">
+        <Button variant="outline" className="h-8 min-w-0 max-w-32 justify-between gap-2 sm:min-w-44 sm:max-w-64">
           <span className="flex items-center gap-2 truncate">
             <Boxes className="size-4 text-muted-foreground" />
             <span className="truncate">
@@ -152,6 +152,12 @@ function UserMenu() {
         <DropdownMenuItem asChild>
           <Link href="/administration/settings">Platform settings</Link>
         </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link href="/help">
+            <CircleHelp aria-hidden="true" />
+            Help
+          </Link>
+        </DropdownMenuItem>
         {info.data?.auth_mode === "oidc" && <DropdownMenuItem onSelect={() => void signOut()}>Sign out</DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -162,7 +168,7 @@ export function Topbar() {
   const [menuOpen, setMenuOpen] = useState(false);
   const auth = useAuth();
   return (
-    <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-border/60 bg-background/85 px-4 backdrop-blur">
+    <header className="sticky top-0 z-30 flex h-14 items-center gap-1 border-b border-border/60 bg-background/85 px-2 backdrop-blur sm:gap-3 sm:px-4">
       <Button variant="ghost" size="icon" className="lg:hidden" aria-label="Open navigation" onClick={() => setMenuOpen(true)}>
         <Menu className="size-5" />
       </Button>
@@ -174,7 +180,7 @@ export function Topbar() {
       </Dialog>
       <ClusterSelector />
       {auth && <div className="hidden xl:block"><ContextSelector session={auth} /></div>}
-      <div className="flex flex-1 justify-center">
+      <div className="flex min-w-0 flex-1 justify-center">
         <GlobalSearch />
       </div>
       <div className="flex items-center gap-1">

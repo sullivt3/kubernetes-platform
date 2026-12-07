@@ -1921,6 +1921,21 @@ Broader HA qualification and the pending same-cluster endpoint cleanup-recovery
 design remain separate work; do not start another drill or feature automatically.
 
 - `README.md`: product status, setup, checks and phase roadmap.
+- `documentation/kube-platfrom.pdf`: project/usage/HA guide. The account menu's
+  **Help** opens `/help`, a searchable web version of its HTML source with 23 topics
+  and 77 sections, matching-section previews/expansion and full-topic browsing.
+  PDF download remains optional. Regenerate assets with
+  `python scripts/generate-help-guide.py`; do not hand-edit
+  `frontend/features/help/guide.json`. The generated content/PDF live inside the
+  frontend Docker context (see `frontend/README.md`). This remains a dated overview
+  snapshot, not an automatic update of historical product/HA claims.
+  December 7 validation: typecheck, lint, all 49 frontend tests and production
+  build passed. Browser checks passed as platform-admin, operator and viewer:
+  profile navigation, section search/expansion, full-topic browsing, diagrams,
+  no-match/reset, identical PDF download and phone-width layout/account access.
+  Current local UI image: `kplatform-test-ui:searchable-help`; stopped rollout
+  containers were removed after verification. Runtime evidence is ignored under
+  `.tools/help-page-validation/`.
 - `documentation/architecture.md`: module contracts, orchestration, security and frontend patterns.
 - `documentation/enterprise-administration.md`: Phase 7 behavior, identity setup, role semantics and remaining work.
 - `documentation/cluster-integrations.md`: distribution/provider compatibility, prerequisites, lifecycle limits and preview status.

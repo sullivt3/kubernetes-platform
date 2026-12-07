@@ -53,11 +53,12 @@ export function GlobalSearch() {
     <>
       <Button
         variant="outline"
-        className="h-8 w-full max-w-sm justify-start gap-2 text-muted-foreground"
+        className="h-8 w-8 shrink-0 justify-center px-0 text-muted-foreground sm:w-full sm:max-w-sm sm:justify-start sm:gap-2 sm:px-3"
+        aria-label="Search pages and operations"
         onClick={() => setOpen(true)}
       >
         <Search className="size-4" />
-        <span className="flex-1 text-left text-sm">
+        <span className="hidden flex-1 text-left text-sm sm:inline">
           Search pages and operations…
         </span>
         <kbd className="hidden rounded border border-border bg-muted px-1.5 font-mono text-[10px] sm:inline">
