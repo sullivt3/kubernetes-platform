@@ -22,6 +22,10 @@ recovery handoffs below, plus
 entries are historical and their pending-work instructions are superseded by
 Thomas’s authorization of these features. Migration head is 0023.
 
+**Phase 1 closure update:** Steps 1–2 are complete. See the December 7 Step 2
+handoff below and `documentation/phase-1-acceptance-checklist.md`. Steps 3–10
+remain unstarted; await Thomas's instruction before health/freshness work.
+
 ## Product goal
 
 Build a production-capable, extensible infrastructure provisioning and Kubernetes management platform, comparable in scope to a combination of Rancher, Portainer, Kubernetes Dashboard, and infrastructure automation tools.
@@ -2102,6 +2106,91 @@ production approval. Thomas subsequently authorized committing and pushing all
 pending review/plan documentation, without authorizing implementation. Repository
 replication remains deferred and monitoring backup schedules remain paused.
 
+## December 7, 2026: Phase 1 Step 1 acceptance checklist complete
+
+Thomas authorized Step 1 only: inspection and documentation, with no implementation
+or test execution. Deliverable: `documentation/phase-1-acceptance-checklist.md`,
+source baseline `a9605f1`. It maps nine original Phase 1 requirements plus the
+explicit global-resource-search carryover to UI/backend sources and existing test
+anchors, records gaps, defines supported connection/authentication methods and
+acceptance/evidence criteria, and separates optional/production work.
+
+Initial closure contracts include stale observations after 180 seconds at the
+current 60-second probe interval; explicit last-known/partial/error coverage;
+generic HTTPS import with embedded CA and token or client certificate/key;
+existing credential update/reconnect and duplicate-name/registration semantics;
+metadata-only authorized resource search with selected-cluster default, explicit
+all-authorized-cluster scope, 2–128 character remote queries, 300ms debounce,
+10 results/group and 50 total, four remote calls in flight, an eight-second
+response budget and 1,000 enumerated objects/kind/cluster cap with honest coverage.
+These are documented implementation acceptance targets, not implemented behavior
+or measured production SLOs. Do not claim test success from finding test definitions.
+
+Plan/README now mark Step 1 complete and Steps 2–10 unstarted. Next proposed step
+is registration/connectivity closure; **await Thomas's authorization before Step 2,
+application changes or test execution**. No services, dependencies, configuration,
+credentials or infrastructure were changed for this checklist. No private config
+or credential values were printed. Only document structure/links/source references
+were checked; no application tests were run. Production review findings remain
+unresolved, replication deferred and backup
+schedules paused. Do not commit/push unless requested.
+
+## December 7, 2026: Phase 1 Step 2 registration/connectivity complete
+
+Thomas authorized Step 2. Preserve the prior Step 1 documents and this incremental
+implementation; do not restart Phase 1 or proceed to Step 3 automatically.
+`documentation/cluster-registration.md` documents paste/file/context selection,
+supported self-contained verified HTTPS authentication, replacement, reconnect,
+duplicate registration and unregister behavior. Acceptance criteria 02a–02c and
+03a–03d are checked with evidence; health freshness, inventory completeness,
+dashboard/utilization and search remain subsequent steps.
+
+Parser validation now rejects malformed mappings/references/ambiguous names,
+unsafe server metadata and unsupported impersonation/file variants without raw
+payload errors. Input and encrypted kubeconfig limits agree at 512 KiB. Frontend
+file reads/inspection use input revisions to discard stale responses; invalid or
+unsupported contexts cannot be submitted. Fixed-size textareas/minimum-width
+constraints and a bounded scrolling replacement dialog prevent long kubeconfig
+lines from pushing controls outside the viewport, as found during live testing.
+
+Security → Credentials now offers kubeconfig replacement with browser typed-name
+confirmation using the existing PUT secret API. Linked replacement validates and
+minifies before saving, preserves the registration ID/explicit overrides, updates
+endpoint/context, clears earlier health and invalidates cached clients. Shared
+connection guards refuse linked rotation, address edits and unregister during
+active cluster operations or active/closing sessions. Rotation additionally needs
+cluster-write permission. A failed replacement validation preserves the old value;
+structurally valid but rejected access still requires correction and Test connection.
+Import credential creation and registration flush share a transaction; duplicate
+names conflict. Ordinary unregister retains credentials with remaining usages,
+fixing the legacy shared-credential FK refusal observed in earlier drill fixtures.
+
+Validation: **194 backend regressions** across registration/Kubernetes/API/config/
+secrets/sessions/recovery/identity; Ruff check/format; Mypy **214 source files**;
+frontend type/lint/**53 tests**/production build all passed. One existing TestClient/
+httpx deprecation warning remains. Bounded real Keycloak browser checks passed:
+stale inspect response, file size, unsupported context, administrator paste import,
+operator file import, independent credentials/duplicate-name conflict, mobile and
+desktop replacement, invalid-token connection failure, fresh-token UI reconnect,
+viewer refusal and typed unregister while another import retained live health.
+Existing verified local HTTPS fixtures cover embedded client certs, CA/hostname
+failure, override and unreachable transport. No new cloud/HA qualification implied.
+
+Live fixtures used dedicated short-lived read-only Kubernetes access; bootstrap
+admin credentials never entered the browser. Temporary registrations, credential
+rows, namespace/service account/RBAC and browser logins were removed. Original
+Fedora connection settings and credential ciphertext stayed unchanged; final
+**2 Ready nodes/17 healthy active pods**, no active operations/sessions, backup
+schedules paused, replication deferred. Native API/worker/scheduler reloaded while
+idle without config changes; PID handoff remains
+`.tools/notifications-validation/local-pids.json`. UI is now
+`kplatform-test-ui:phase1-step2`; exact stopped rollout containers were removed
+after successful validation. Ignored evidence: `.tools/phase1-step2-validation/`
+and `.tools/step2-*`. No migration or dependency change. Production review findings
+remain unresolved. Thomas subsequently authorized committing and pushing the
+pending Steps 1–2 implementation, tests, documentation and evidence records.
+**Step 3 not started; await authorization before continuing implementation.**
+
 ## Documentation entry points
 
 **December 6, 2026 priority update:** Thomas explicitly deferred repository
@@ -2119,7 +2208,11 @@ separate work; do not start another drill or feature automatically.
 - `documentation/phases-1-8-loose-ends.md`: phase-by-phase loose-ends table and
   functional-scope boundaries.
 - `documentation/phase-1-completion-plan.md`: ten-step Phase 1 completion plan;
-  planning only, awaiting implementation authorization.
+  Steps 1–2 complete; Steps 3–10 awaiting authorization.
+- `documentation/phase-1-acceptance-checklist.md`: requirement/source/test mapping,
+  supported connection methods, measurable acceptance and Steps 1–2 completion evidence.
+- `documentation/cluster-registration.md`: supported import inputs/authentication,
+  address/TLS settings, credential replacement/reconnect, duplicates and unregister.
 - `documentation/production-readiness-review.md`: current release decision,
   dependency-audit findings and PR-01–PR-10 acceptance/qualification plan.
 - `documentation/command-center-connection-recovery.md`: reviewed same-cluster API

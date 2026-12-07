@@ -328,6 +328,18 @@ export function useCreateCredential() {
   });
 }
 
+export function useReplaceCredential() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, secret_value }: { id: string; secret_value: string }) =>
+      api.put<Credential>(`/credentials/${id}/secret`, { secret_value }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.credentials });
+      void client.invalidateQueries({ queryKey: queryKeys.clusters });
+    },
+  });
+}
+
 export function useDeleteCredential() {
   const client = useQueryClient();
   return useMutation({

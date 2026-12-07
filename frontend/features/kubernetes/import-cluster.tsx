@@ -2,7 +2,7 @@
 
 import { CheckCircle2, FileUp, Info, ShieldAlert, Upload } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/common/page";
@@ -16,11 +16,9 @@ import { ApiError } from "@/lib/api/client";
 import { useImportCluster, useInspectKubeconfig, type KubeconfigContext } from "@/lib/api/kube";
 import { cn } from "@/lib/utils";
 
-const NAME = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
+import { readKubeconfigFile, suggestName, validateKubeconfigInput } from "./import-input";
 
-function suggestName(context: string): string {
-  return context.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 63) || "cluster";
-}
+const NAME = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
 
 export function ImportClusterPage() {
   const router = useRouter();
@@ -35,25 +33,32 @@ export function ImportClusterPage() {
   const [tlsName, setTlsName] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  const chosen = contexts?.find((c) => c.name === context);
+  const revision = useRef(0);
+  const [readingFile, setReadingFile] = useState(false);
+  useEffect(() => () => { revision.current += 1; }, []);
+  const invalidate = () => { revision.current += 1; setContexts(null); setContext(null); setError(null); setReadingFile(false); return revision.current; };
+  const chosen = contexts?.find((c) => c.name === context && c.supported);
   const nameError = name && !NAME.test(name) ? "Lowercase letters, digits and '-'" : null;
 
   const runInspect = (text: string) => {
-    setError(null);
-    setContexts(null);
+    const request = invalidate();
+    const inputError = validateKubeconfigInput(text);
+    if (inputError) { setError(inputError); return; }
     inspect.mutate(text, {
       onSuccess: (result) => {
+        if (request !== revision.current) return;
         setContexts(result.contexts);
         const preferred =
           result.contexts.find((c) => c.name === result.current_context && c.supported) ?? result.contexts.find((c) => c.supported);
         setContext(preferred?.name ?? null);
         if (preferred && !name) setName(suggestName(preferred.cluster || preferred.name));
       },
-      onError: (e) => setError(e instanceof ApiError ? e.message : String(e)),
+      onError: (e) => { if (request === revision.current) setError(e instanceof ApiError ? e.message : "Could not read contexts."); },
     });
   };
 
   const submit = () => {
+    if (!chosen || readingFile || inspect.isPending) return;
     setError(null);
     importCluster.mutate(
       {
@@ -82,7 +87,7 @@ export function ImportClusterPage() {
         description="Connect an existing cluster with a kubeconfig. Only the context you choose is stored, encrypted; it is never sent back to the browser."
       />
       <div className="grid gap-6 lg:grid-cols-[1fr_20rem]">
-        <Card>
+        <Card className="min-w-0">
           <CardContent className="space-y-6">
             <section className="space-y-2">
               <div className="flex items-center justify-between">
@@ -92,12 +97,21 @@ export function ImportClusterPage() {
                   <input
                     type="file"
                     className="sr-only"
+                    aria-label="Load kubeconfig file"
+                    disabled={importCluster.isPending}
                     onChange={async (e) => {
-                      const file = e.target.files?.[0];
+                      const file = e.currentTarget.files?.[0];
+                      e.currentTarget.value = "";
                       if (!file) return;
-                      const text = await file.text();
-                      setKubeconfig(text);
-                      runInspect(text);
+                      const request = invalidate();
+                      setKubeconfig(""); setReadingFile(true);
+                      try {
+                        const text = await readKubeconfigFile(file);
+                        if (request !== revision.current) return;
+                        setKubeconfig(text); setReadingFile(false); runInspect(text);
+                      } catch (error) {
+                        if (request === revision.current) { setReadingFile(false); setError(error instanceof Error ? error.message : "Could not read the kubeconfig file."); }
+                      }
                     }}
                   />
                 </label>
@@ -106,16 +120,16 @@ export function ImportClusterPage() {
                 id="kubeconfig"
                 value={kubeconfig}
                 onChange={(e) => {
-                  setKubeconfig(e.target.value);
-                  setContexts(null);
+                  invalidate(); setKubeconfig(e.target.value);
                 }}
                 placeholder="apiVersion: v1&#10;kind: Config&#10;clusters: …"
-                className="min-h-48 font-mono text-xs"
+                className="field-sizing-fixed min-h-48 max-h-96 min-w-0 overflow-y-auto font-mono text-xs"
+                readOnly={importCluster.isPending}
                 spellCheck={false}
                 autoComplete="off"
               />
-              <Button size="sm" variant="outline" disabled={!kubeconfig.trim() || inspect.isPending} onClick={() => runInspect(kubeconfig)}>
-                {inspect.isPending ? "Reading…" : "Read contexts"}
+              <Button size="sm" variant="outline" disabled={!kubeconfig.trim() || inspect.isPending || readingFile || importCluster.isPending} onClick={() => runInspect(kubeconfig)}>
+                {inspect.isPending || readingFile ? "Reading…" : "Read contexts"}
               </Button>
             </section>
 
@@ -130,7 +144,7 @@ export function ImportClusterPage() {
                           type="radio"
                           name="context"
                           className="mt-1"
-                          disabled={!c.supported}
+                          disabled={!c.supported || importCluster.isPending}
                           checked={context === c.name}
                           onChange={() => {
                             setContext(c.name);
@@ -156,12 +170,12 @@ export function ImportClusterPage() {
                 <div className="grid gap-4 md:grid-cols-2">
                   <div className="space-y-1.5">
                     <Label htmlFor="name" className="text-xs text-muted-foreground">Name in the platform</Label>
-                    <Input id="name" value={name} onChange={(e) => setName(e.target.value)} aria-invalid={Boolean(nameError)} />
+                    <Input maxLength={63} readOnly={importCluster.isPending} id="name" value={name} onChange={(e) => setName(e.target.value)} aria-invalid={Boolean(nameError)} />
                     {nameError && <p className="text-xs text-red-400">{nameError}</p>}
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="desc" className="text-xs text-muted-foreground">Description (optional)</Label>
-                    <Input id="desc" value={description} onChange={(e) => setDescription(e.target.value)} />
+                    <Input maxLength={1000} readOnly={importCluster.isPending} id="desc" value={description} onChange={(e) => setDescription(e.target.value)} />
                   </div>
                 </div>
                 <details className="rounded-md border border-border p-3 text-sm">
@@ -171,8 +185,8 @@ export function ImportClusterPage() {
                     example through NAT, a proxy or a load balancer. The API server certificate is still verified.
                   </p>
                   <div className="mt-3 grid gap-4 md:grid-cols-2">
-                    <Input value={override} onChange={(e) => setOverride(e.target.value)} placeholder="API server override, e.g. https://lb:6443" className="font-mono text-xs" />
-                    <Input value={tlsName} onChange={(e) => setTlsName(e.target.value)} placeholder="TLS server name (name/IP in the certificate)" className="font-mono text-xs" />
+                    <Input aria-label="API server override" readOnly={importCluster.isPending} value={override} onChange={(e) => setOverride(e.target.value)} placeholder="API server override, e.g. https://lb:6443" className="font-mono text-xs" />
+                    <Input aria-label="TLS server name" readOnly={importCluster.isPending} value={tlsName} onChange={(e) => setTlsName(e.target.value)} placeholder="TLS server name (name/IP in the certificate)" className="font-mono text-xs" />
                   </div>
                 </details>
               </section>
@@ -181,7 +195,7 @@ export function ImportClusterPage() {
             {error && <p role="alert" className="rounded border border-red-500/30 bg-red-500/5 p-2 text-sm text-red-300">{error}</p>}
 
             <div className="flex justify-end border-t border-border/60 pt-4">
-              <Button disabled={!chosen || !name || Boolean(nameError) || importCluster.isPending} onClick={submit}>
+              <Button disabled={!chosen || !name || Boolean(nameError) || importCluster.isPending || inspect.isPending || readingFile} onClick={submit}>
                 <Upload /> {importCluster.isPending ? "Importing…" : "Import and connect"}
               </Button>
             </div>
@@ -194,6 +208,7 @@ export function ImportClusterPage() {
               <p className="font-medium text-foreground">Supported credentials</p>
               <p className="flex gap-1.5"><CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-400" /> Embedded client certificates</p>
               <p className="flex gap-1.5"><CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-400" /> Bearer tokens (e.g. a service account)</p>
+              <p>Input limit: 512 KiB. Registering the same cluster under another name creates an independent registration and credential; it does not deduplicate the cluster.</p>
               <p>
                 Export a self-contained kubeconfig with{" "}
                 <span className="font-mono text-xs text-foreground">kubectl config view --raw --minify --flatten</span>.

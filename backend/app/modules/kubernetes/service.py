@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.errors import (
@@ -32,6 +33,7 @@ from app.modules.credentials.service import CredentialService
 from app.modules.infrastructure.models import ProviderConnection
 from app.modules.kubernetes import client as kclient
 from app.modules.kubernetes import kubeconfig, reads, security_report, views
+from app.modules.kubernetes.connection_guards import require_connection_idle
 from app.modules.providers.registry import provider_registry
 from app.orchestration.models import Operation
 from app.orchestration.service import OperationService
@@ -452,6 +454,7 @@ class KubernetesService:
             secret_value=kubeconfig.dump(minified),
             description=f"Kubeconfig for imported cluster {name} (context {context_name})",
             public_metadata={"cluster": name, "context": context_name},
+            commit=False,
         )
         cluster = Cluster(
             organization_id=principal.organization_id,
@@ -468,7 +471,13 @@ class KubernetesService:
             spec={},
         )
         self.session.add(cluster)
-        self.session.flush()
+        try:
+            self.session.flush()
+        except IntegrityError as exc:
+            self.session.rollback()
+            if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) == "uq_clusters_organization_id_name":
+                raise ConflictError(f"A cluster named '{name}' already exists") from None
+            raise
         audit.record(
             self.session,
             principal=principal,
@@ -500,9 +509,7 @@ class KubernetesService:
         validate_connection_settings(server_override, tls_server_name)
         cluster = self.cluster(principal, cluster_id)
         self.session.refresh(cluster, with_for_update=True)
-        from app.modules.command_center.session_models import require_closed_sessions
-
-        require_closed_sessions(self.session, cluster_id)
+        require_connection_idle(self.session, cluster_id)
         before = {"server_override": cluster.api_server_override, "tls_server_name": cluster.tls_server_name}
         cluster.api_server_override = server_override or None
         cluster.tls_server_name = tls_server_name or None
@@ -543,9 +550,7 @@ class KubernetesService:
     def unregister(self, principal: Principal, cluster_id: uuid.UUID, *, confirm: str | None) -> None:
         cluster = self.cluster(principal, cluster_id)
         self.session.refresh(cluster, with_for_update=True)
-        from app.modules.command_center.session_models import require_closed_sessions
-
-        require_closed_sessions(self.session, cluster_id)
+        require_connection_idle(self.session, cluster_id)
         if cluster.origin is not ClusterOrigin.IMPORTED:
             raise ValidationFailedError(
                 "Clusters created by the platform are removed with Delete, which also resets their nodes"
@@ -556,10 +561,6 @@ class KubernetesService:
                 "Repeat the name to confirm.",
                 details={"expected_confirmation": cluster.name},
             )
-        if self.operations.list_operations(
-            principal, active_only=True, target_type="cluster", target_id=str(cluster.id), limit=1
-        )[1]:
-            raise ConflictError("An operation is in progress for this cluster")
         credential_id = cluster.access_credential_id
         audit.record(
             self.session,
@@ -572,9 +573,10 @@ class KubernetesService:
         cluster.access_credential_id = None
         self.session.flush()
         self.session.delete(cluster)
+        self.session.flush()
         if credential_id:
             credential = self.session.get(Credential, credential_id)
-            if credential is not None:
+            if credential is not None and not CredentialService(self.session, self.secret_store).usages(credential_id):
                 self.session.delete(credential)
         self.session.commit()
         kclient.forget(cluster_id)

@@ -1,8 +1,12 @@
 # Phase 1 completion plan
 
-Recorded December 7, 2026. **Status: planning only; implementation has not started.**
-Thomas requested this detailed plan before authorizing work. Do not execute its
-steps automatically. Preserve the existing implementation and current environment.
+Recorded December 7, 2026. **Status: Steps 1–2 complete; Steps 3–10 not started.**
+Step 1's inspection/documentation deliverable is the
+[Phase 1 acceptance checklist](phase-1-acceptance-checklist.md), including source/
+test mapping, supported connection methods, gaps and measurable completion criteria.
+Thomas subsequently authorized Step 2, which is implemented and validated below.
+Await authorization before proceeding to Step 3. Preserve the existing implementation
+and environment.
 
 The plan has **10 focused steps to close Phase 1 completely**. Most of its
 foundation already exists; the work is finishing missing functionality, correcting
@@ -27,6 +31,9 @@ UI requirements. The original nine core items are:
 
 1. **Establish the Phase 1 acceptance checklist**
 
+   **Completed December 7, 2026 — documentation/inspection only.** See the
+   [checklist and Step 1 completion record](phase-1-acceptance-checklist.md).
+
    Map each original requirement to its existing UI, backend implementation,
    tests, and remaining gaps. Define supported connection/authentication methods
    and what “complete” means for each item.
@@ -35,6 +42,16 @@ UI requirements. The original nine core items are:
    extensions separated from required work.
 
 2. **Finish the cluster registration and connection experience**
+
+   **Completed December 7, 2026.** Input/context validation, stale inspection
+   handling, size limits, usable credential replacement, cache invalidation and
+   connection/session/operation guards are covered. Normal unregister preserves
+   shared credentials still in use. See the [registration guide](cluster-registration.md)
+   and [Step 2 evidence](phase-1-acceptance-checklist.md#step-2-completion-record).
+   Validation: 194 backend regressions, Ruff/Mypy, frontend type/lint/53 tests/
+   production build, and bounded administrator/operator/viewer browser checks on
+   temporary Fedora registrations. Fixtures and test access were removed; the
+   original connection and two Ready nodes/17 healthy active pods were preserved.
 
    Review import through pasted/file-loaded kubeconfig, context selection,
    validation, encrypted storage, connection testing, address overrides,

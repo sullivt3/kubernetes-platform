@@ -171,6 +171,12 @@ See [Cluster integrations](cluster-integrations.md) for configuration, ownership
 
 ### Cluster connectivity and live data
 
+See [Registering and reconnecting a cluster](cluster-registration.md) for supported
+authentication, the 512 KiB input limit, independent duplicate registrations,
+credential replacement and operation/session guards. Linked kubeconfig replacement
+uses the existing `PUT /credentials/{id}/secret` endpoint and clears prior health
+pending verification. Ordinary unregister retains a credential still in use.
+
 | Method | Path | Description |
 |---|---|---|
 | POST | `/clusters/import/inspect` | `{kubeconfig}` → contexts with auth type and whether each is usable. Nothing is stored. |

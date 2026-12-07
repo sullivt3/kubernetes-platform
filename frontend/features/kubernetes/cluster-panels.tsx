@@ -2,6 +2,7 @@
 
 import { Activity, AlertTriangle, CheckCircle2, Gauge, PlugZap, RefreshCw, Save, Unplug } from "lucide-react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -171,9 +172,10 @@ export function ClusterSettings({ cluster, onDelete }: { cluster: ClusterDetail;
               <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Last contact</dt><dd>{cluster.last_contact_at ? formatRelative(cluster.last_contact_at) : "never"}</dd></div>
               <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Credentials</dt><dd>{cluster.has_kubeconfig ? "stored encrypted" : "none"}</dd></div>
             </dl>
+            <p className="text-sm text-muted-foreground">To replace a kubeconfig or expired credentials, open <Link className="text-primary underline underline-offset-4" href="/security/credentials">Security → Credentials</Link>, find the credential for this cluster (imports use cluster-{cluster.name}-kubeconfig), choose Replace, then return here to test the connection. Session cleanup and cluster operations must finish before replacement.</p>
             {cluster.health_error && (
               <p className="rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-sm text-amber-200">
-                Last connection attempt failed{cluster.health_error.observed_at ? ` (${formatDateTime(cluster.health_error.observed_at)})` : ""}: {cluster.health_error.message}
+                {cluster.health_error.code === "credentials_updated" ? "Connection verification needed" : "Last connection attempt failed"}{cluster.health_error.observed_at ? ` (${formatDateTime(cluster.health_error.observed_at)})` : ""}: {cluster.health_error.message}
               </p>
             )}
             <div className="grid gap-4 md:grid-cols-2">

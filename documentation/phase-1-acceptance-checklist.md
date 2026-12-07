@@ -1,0 +1,292 @@
+# Phase 1 acceptance checklist
+
+**Established:** December 7, 2026, against source baseline `a9605f1`.
+**Step 1 status: complete — requirements, source/test mapping and acceptance contract documented.**
+**Step 2 status: complete — registration/connection implementation and bounded validation recorded below.**
+**Phase 1 completion: not yet established. Steps 3–10 remain unstarted.**
+
+Step 1 was inspection/documentation only, with no application changes or tests.
+Thomas subsequently authorized Step 2. Its checks and implementation are recorded
+below; older test anchors remain identified separately. Unchecked acceptance items
+require review and recorded verification during the later authorized steps.
+
+The original Phase 1 contains nine requirements: dashboard, cluster registration,
+existing-cluster connectivity, health, nodes, namespaces, pods, utilization and
+cluster detail pages. Global resource search is an explicit carryover from the
+original UI requirements, included by the [ten-step completion plan](phase-1-completion-plan.md).
+
+## Requirement-to-implementation matrix
+
+Paths in this table are repository-relative. “Existing” identifies code and test
+coverage found by inspection, not a fresh assertion that every acceptance item passes.
+
+| ID / requirement | Existing UI | Existing backend | Existing coverage / remaining gap | Delivery steps |
+|---|---|---|---|---|
+| P1-01 Dashboard | `frontend/features/dashboard/dashboard.tsx`, `cluster-health.tsx` | `/health/ready`, cluster inventory/observations, operations/catalog APIs | Kubernetes summary tests; navigation tests; prior role/browser checks. Need acceptance coverage for stale/partial/error summaries and the dashboard's infrastructure/storage scope. | 3, 5, 8, 9 |
+| P1-02 Cluster registration | `frontend/features/kubernetes/import-cluster.tsx` | `api/routes/cluster_live.py`; `kubernetes/kubeconfig.py`; `KubernetesService.inspect_kubeconfig/import_cluster` | `test_kubernetes.py`: parser/context/auth/minification, inspect/import/validation tests. Step 2 browser/file/context/error and duplicate-registration checks passed; see the completion record below. | 2, 8, 9 |
+| P1-03 Existing-cluster connectivity | Import/settings/connection recovery components | `kubernetes/client.py`, `service.py`, `workflows.py`; credential update API | Existing TLS/client-cert/auth/unreachable/reconnect tests; connection recovery regressions and live drills. Step 2 token replacement/cache/reconnect validation passed without broadening authentication support; health freshness remains Step 3. | 2, 3, 8, 9 |
+| P1-04 Cluster health | Dashboard cards, cluster overview, `ClusterStateBadge`, `LiveError` | `reads.summary`, `record_observation`, `probe_clusters`; live `/health` | Existing degraded/unreachable/probe/summary tests. Stored last-known health survives failure; freshness and partial-source presentation need explicit verification and changes where missing. | 3, 5, 8, 9 |
+| P1-05 Nodes | `frontend/features/kubernetes/resources.tsx`, cluster node views | `reads.nodes`, `KubernetesService.nodes/node`; node endpoints | Existing live-read, node-view and quantity tests. `reads.nodes` drops list truncation, and node rollups discard Pod-list truncation. Need honest coverage and detail/navigation checks. | 4, 8, 9 |
+| P1-06 Namespaces | `NamespacesTable` and existing namespace filters | `reads.namespaces`, `KubernetesService.namespaces` | Existing live-read tests. Namespace reads and Pod rollups lose truncation information; verify totals, empty/partial states and correct cluster context. | 4, 8, 9 |
+| P1-07 Pods | Cluster `PodsTable`; workload resource table/detail | `reads.pods`, `KubernetesService.pods`; existing workload read API | Existing live-read/status/filter tests and workload tests. Pod inventory already exposes truncation; verify consumption consistently across views and search. | 4, 7, 8, 9 |
+| P1-08 Resource utilization | `UsageBar`, overview/node views; existing monitoring views | `reads.node_metrics`, `views.node_usage/summarize`, quantities; existing monitoring API | Existing request-vs-usage, quantity and metrics-server tests. Need consistent missing/forbidden/stale/partial metric behavior and dashboard storage-source labels. | 3, 5, 8, 9 |
+| P1-09 Cluster detail pages | `frontend/features/clusters/cluster-detail.tsx`, `cluster-panels.tsx`, resource views | Cluster detail, health/nodes/namespaces/pods/events/topology/connection routes | Existing API, permission and navigation coverage plus prior browser checks. Need a unified selected-cluster/deep-link/filter/refresh acceptance pass. | 2, 4, 7, 8, 9 |
+| P1-10 Global resource search — carryover | `frontend/components/layout/global-search.tsx`: pages/recent operations only | No resource-search aggregation API identified | Resource-search functionality is missing. Navigation tests do not cover resource search. The empty-state message incorrectly suggests connection enables it. | 6, 7, 8, 9 |
+
+Relevant existing tests are [Kubernetes tests](../backend/tests/test_kubernetes.py),
+[identity tests](../backend/tests/test_identity.py), [workload tests](../backend/tests/test_workloads.py),
+[connection recovery tests](../backend/tests/test_command_connection_recovery.py),
+[machine health tests](../backend/tests/test_machine_health.py), and
+[frontend navigation tests](../frontend/tests/navigation.test.ts).
+The [OIDC browser harness](../scripts/check-oidc.py) contains additional role/UI checks.
+Do not run its broader fixture-mutating checks merely to inspect the checklist.
+
+Existing test anchors for later reuse (inspected, not executed in Step 1):
+
+| Coverage | Existing test names |
+|---|---|
+| Parsing/selection | `TestKubeconfig.test_contexts_and_auth_types`, `test_unsupported_contexts_explain_why`, `test_minify_keeps_only_selected_context`, `test_invalid_documents` |
+| TLS/transport | `TestHttpsClient.test_hostname_mismatch_is_rejected`, `test_untrusted_ca_is_rejected`, `test_client_certificate_from_memory`, `test_rejected_credentials`, `test_unreachable` |
+| Import/read/recovery | `TestImportAndLiveData.test_inspect_lists_contexts_without_storing`, `test_import_connects_and_records_health`, `test_live_reads`, `test_unreachable_cluster_returns_503_and_is_marked`, `test_import_while_unreachable_fails_cleanly`, `test_probe_updates_health`, `test_connection_settings_update_and_validation`, `test_import_validation`, `test_unregister` |
+| Utilization/completeness | `test_quantities`, `TestViews.test_pod_requests_use_max_of_init_and_sum`, `TestViews.test_summary_alerts_and_state`, `test_list_items_paginates_and_truncates`, `TestImportAndLiveData.test_metrics_server_addon` |
+| Tenant/role/context | `test_viewer_cannot_write_administer_or_reveal`, `test_project_grants_and_context_headers_are_selectors_not_authority`, `test_context_switch_validates_membership_and_csrf`, `test_project_lists_details_and_counts_are_isolated`, `test_organization_isolation_and_project_credential_links`, `test_worker_session_inherits_operation_project` in `test_identity.py` |
+
+## Supported connection and authentication contract
+
+This contract concerns the platform's connection to Kubernetes, separately from
+OIDC browser sign-in. Reuse the existing parser/client and permission model.
+
+| Method / behavior | Phase 1 contract | Acceptance verification |
+|---|---|---|
+| Embedded client certificate/key and embedded CA | Supported self-contained kubeconfig over verified HTTPS | Valid certificate connects; missing/malformed key/CA and rejected/expired credentials fail clearly without echoing secret material. |
+| Embedded bearer token and embedded CA | Supported self-contained kubeconfig over verified HTTPS | Valid token connects; rejected/expired token is reported as an authentication problem. No automatic token renewal is implied. |
+| Multiple kubeconfig contexts | Supported inspection and explicit selection | Only the chosen context/cluster/user is persisted, encrypted; unsupported contexts explain why and cannot be submitted as supported. |
+| Pasted YAML or uploaded file | Supported import inputs | Both paths produce the same inspection/validation behavior; parser limit is 512 KiB; oversized/malformed input is rejected server-side and surfaced clearly. |
+| API address override and TLS server name | Supported HTTPS address adjustment | Correct signed identity succeeds through another address; hostname/CA mismatch fails. TLS verification cannot be disabled. |
+| Stored credential replacement/reconnect | Reuse credential update API and existing connection testing | Updated credentials invalidate cached access; the old credential is no longer used. Invalid replacement has an actionable error and cannot leave an apparently current healthy observation. Document the supported UI path before adding any new wizard. |
+| Duplicate registration | Names are unique within an organization; same underlying cluster under different names is not automatically deduplicated today | Duplicate name returns conflict; document multiple-registration behavior. Any accepted registration owns its own stored import credential; unregistering it leaves the cluster and other registrations working. Do not silently adopt/delete another registration's credential. |
+| `exec` / `auth-provider` plugins, including kubeconfig cloud/OIDC helpers | Unsupported generic import; do not execute them | Actionable refusal. Existing provider-managed token refresh is a separate integration, not generic plugin support or a requirement to live-test every cloud. |
+| External credential/CA file references, basic/anonymous auth, `proxy-url`, HTTP APIs, `insecure-skip-tls-verify` | Unsupported by the existing generic import contract | Explicit refusal; no remote files loaded, helper programs executed or insecure fallback attempted. |
+
+Source: [kubeconfig validation](../backend/app/modules/kubernetes/kubeconfig.py),
+[verified transport](../backend/app/modules/kubernetes/client.py),
+[connection service](../backend/app/modules/kubernetes/service.py),
+[credential routes](../backend/app/api/routes/credentials.py).
+Cloud/provider/distribution promotion, new authentication plugins and automatic
+credential issuance/rotation are outside this Phase 1 closure.
+
+## Measurable acceptance checklist
+
+These are completion criteria, not claims of fresh test success. Tests may cover
+multiple criteria, but evidence must identify which ones they verify.
+
+### P1-01 Dashboard
+
+- [ ] **01a:** Dashboard shows platform component health, authorized cluster health,
+  running/problem workload summaries, alerts, recent activity and active operations;
+  each section's scope and observation time are clear.
+- [ ] **01b:** Infrastructure health uses registered-machine health observations.
+  Provider/distribution catalog counts remain labelled as catalog counts and are
+  not presented as actual infrastructure health.
+- [ ] **01c:** Healthy, empty, loading, denied, stale and failed/partial data states
+  have distinct presentations; unavailable values are not fabricated as zero.
+- [ ] **01d:** Cards/alerts/operations navigate to the correct authorized target.
+  A failed managed cluster does not prevent use of the platform/dashboard.
+
+### P1-02 Registration
+
+- [x] **02a:** Paste/file import, context selection, name validation, descriptions,
+  supported/unsupported auth explanations and size limits satisfy the contract above.
+- [x] **02b:** Successful import creates a tracked connection operation and scoped,
+  encrypted registration; ordinary responses/errors/logs do not echo credentials.
+- [x] **02c:** Failed import remains understandable and recoverable, with a truthful
+  operation/connection state. Duplicate-name and multiple-registration behavior is tested.
+
+### P1-03 Connectivity
+
+- [x] **03a:** Both supported credential types, verified TLS and override/server-name
+  behavior are covered. Distinguish unreachable endpoint, rejected authentication,
+  insufficient Kubernetes permission and malformed configuration where observable.
+- [x] **03b:** Reconnect and stored credential update use current credentials/settings,
+  preserve registration identity and invalidate stale client access.
+- [x] **03c:** Ordinary connection edits/unregister retain active-operation/session
+  guards. Existing administrator-reviewed endpoint recovery remains separate.
+- [x] **03d:** Typed unregister removes only that imported registration and its owned
+  stored credential; underlying resources and independent registrations are unchanged.
+
+### P1-04 Health and freshness
+
+- [ ] **04a:** Initial observation, healthy, degraded, unreachable, authentication/
+  permission failure and successful recovery are tested without overwriting
+  lifecycle states owned by provisioning/upgrade/delete operations.
+- [ ] **04b:** Adopt a shared freshness policy: with the existing 60-second probe
+  interval, observations older than 180 seconds are visibly stale. Never-observed
+  data is unknown; failures retain prior data only as explicitly last-known data.
+  Test boundaries with a controlled clock rather than waiting three minutes.
+- [ ] **04c:** Paused/failed probing cannot leave an apparently current green health
+  display indefinitely. Live requests and stored observations are labelled distinctly.
+- [ ] **04d:** One slow/failing cluster cannot block healthy-cluster/platform use.
+  Remote calls remain bounded; partial sources and refresh failure are visible.
+
+### P1-05 Nodes
+
+- [ ] **05a:** Names, roles/conditions, Ready status, versions, capacity/allocatable
+  resources, pod counts and available usage match the returned source inventory.
+- [ ] **05b:** Node detail shows the intended node, its Pods/events and source limits.
+  Unsupported/missing metrics do not conceal otherwise readable node data.
+- [ ] **05c:** Pagination/truncation reaches consumers. If underlying node/Pod lists
+  are incomplete, dependent counts and totals disclose that coverage.
+
+### P1-06 Namespaces
+
+- [ ] **06a:** Namespace inventory, status and workload summaries refer to the
+  selected cluster and respect the caller's organization/project access.
+- [ ] **06b:** Namespace selection shows only matching resources; empty namespace,
+  no namespaces and unreadable/partial inventory are distinguished.
+- [ ] **06c:** Namespace and Pod-list limits remain visible through rollups, filters
+  and selection controls; incomplete counts cannot look complete.
+
+### P1-07 Pods
+
+- [ ] **07a:** Names/namespace/node, phase/reason, readiness, restarts and available
+  detail fields reflect actual objects, including pending/failing/terminating cases.
+- [ ] **07b:** Namespace/node/problem filtering and refresh target the correct
+  cluster. Empty and incomplete results are labelled; invalid filters fail safely.
+- [ ] **07c:** List/detail/search entry points agree on resource identity. Ordinary
+  resource access continues to protect reserved Command Center runtime resources.
+  Existing Phase 2 mutation/log/terminal features are regression boundaries, not new scope.
+
+### P1-08 Utilization
+
+- [ ] **08a:** CPU/memory capacity, allocation/requests and actual usage have explicit
+  units and labels; requested values are never described as measured usage.
+- [ ] **08b:** With metrics-server available, displayed usage matches its readings.
+  Without it, requests/capacity remain usable and the usage source is unavailable.
+- [ ] **08c:** Forbidden, failed, stale and partially available metric sources are
+  identified without converting them to false zero usage or universally healthy data.
+- [ ] **08d:** Dashboard storage utilization uses existing measured data only when
+  available. PVC requests/capacity are labelled separately from actual disk usage.
+  No new monitoring stack, storage driver or metrics-server installation is required
+  merely to satisfy the unavailable-data case.
+
+### P1-09 Detail, navigation and context
+
+- [ ] **09a:** Direct URLs, tabs, refresh and supported namespace/node filters retain
+  the correct cluster/resource identity; missing/deleted targets have clear states.
+- [ ] **09b:** Switching cluster or organization/project clears incompatible selection
+  and obsolete cached/in-flight results. No prior-context data is displayed as current.
+- [ ] **09c:** Admin/operator/viewer controls match API permissions. Supported pages
+  work by keyboard and at mobile/desktop widths without hiding essential actions.
+
+### P1-10 Global resource search
+
+- [ ] **10a:** Retain page/recent-operation results; add authorized clusters,
+  registered infrastructure, Nodes, Pods, Deployments, Namespaces and Services.
+  Infrastructure search uses existing inventory, not new live cloud API discovery.
+- [ ] **10b:** Default remote search to the selected cluster, with an explicit
+  all-authorized-clusters option. Organization/project scope remains enforced
+  server-side; an empty scope never falls back to another tenant's resources.
+- [ ] **10c:** Initial search contract: trimmed, case-insensitive metadata-name
+  matching; 2–128 characters for remote resource queries; 300 ms input debounce;
+  at most 10 displayed results per resource group and 50 resource results overall.
+  Local page search may continue for shorter input.
+- [ ] **10d:** Initial remote-search bounds: at most four simultaneous remote calls
+  per search, an eight-second response budget and at most 1,000 enumerated objects
+  per resource kind per cluster. Return partial/limited coverage and unvisited
+  sources explicitly; never perform unbounded full-fleet reads for every keystroke.
+  Test stalled sources, enumeration limits and budget exhaustion.
+- [ ] **10e:** These initial bounds are Phase 1 acceptance targets, not measured
+  production SLOs. Preserve source continuation/truncation information; do not
+  claim an exhaustive search from a capped first batch. Update this checklist
+  before changing the output, enumeration or deadline contract.
+- [ ] **10f:** Results identify kind, cluster, namespace where applicable, name and
+  available status. No Secret values, unrestricted object payloads, management
+  credentials or reserved runtime resources are searchable.
+- [ ] **10g:** Selecting a result changes cluster context when necessary and opens
+  the exact resource/detail. Identically named resources in different namespaces/
+  clusters remain distinct; deleted results fail gracefully.
+- [ ] **10h:** Keyboard navigation, loading, no-match, permission/partial/source-error
+  states and obsolete-request cancellation work. Out-of-order responses cannot
+  replace results for a newer query/context. Remove the misleading connected-
+  resources empty-state promise once the real feature is implemented.
+
+## Verification and evidence required for closure
+
+| Evidence gate | Required result | Planned step |
+|---|---|---|
+| Automated behavior | Map the criteria above to meaningful parser/client/service/API/UI tests. Reuse existing coverage; add stale-clock, partial-source, auth, search-limit/navigation and multi-tenant cases where absent. | 8 |
+| Role/tenant boundaries | Exercise admin/operator/viewer and two organizations/projects using actual API authorization, including direct resource IDs and search results. Scoped terminal grants are not a replacement for ordinary platform resource permissions. | 8, 9 |
+| Live integration | On Fedora, verify both supported authentication paths using disposable access where needed, import/reconnect/detail/dashboard/resource views and search. Distinguish live observations from fixtures for failure-only cases. | 9 |
+| Safe fault isolation | Fail only a disposable registration's forwarding endpoint; prove other cluster views and management access still work. Simulate missing metrics/permission/large-list cases where a live change would disrupt the original cluster. | 8, 9 |
+| Checks | Relevant backend tests, Ruff/format/type checks; frontend tests/type/lint/production build, plus browser checks for the affected flows. Record exact runs and failures; do not add historical counts as though they were a fresh suite. | 8, 9 |
+| Cleanup/postflight | Remove only owned test registrations/resources/grants. Confirm original registration, credentials, nodes/workloads and current backup pause state are preserved; leave no active test operation/session. | 9 |
+| Closure record | Every criterion has source/test/live evidence or a specific scope decision. Record explicit limits, refresh stale descriptions and update the roadmap/handoff. Any unresolved required item prevents marking Phase 1 complete. | 10 |
+
+The existing kubeconfig, quantity, TLS, live-read, failure/recovery and identity tests
+remain useful baseline coverage. Navigation tests that check route existence do
+not by themselves verify browser navigation or resource-search behavior.
+
+## Scope decisions and explicit deferrals
+
+- Required: the nine original items plus global metadata search and the dashboard
+  overview carryovers in the approved completion plan. Reuse existing resources;
+  do not scaffold replacement modules or repeat completed Phase 8 implementation.
+- Excluded: new workload forms/mutations, generic dynamic-resource exploration,
+  provider/distribution implementations, new auth plugins, CSI installers, Velero
+  recovery qualification, additional workflow/remediation actions and HA certification.
+- Supported Phase 1 import is defined by authentication/transport capability, not
+  a claim that every cloud/provider/lifecycle path is production-qualified.
+- This work does not resolve [production release gates](production-readiness-review.md).
+  Known dependency findings remain unremediated. No production deployment, fleet
+  capacity certification or exact 600-second interactive-token denial guarantee is implied.
+- Preserve independent-storage deferral and paused monitoring backups. Live tests
+  later require authorization through their delivery step; Step 1 grants none.
+
+## Step 1 completion record
+
+- [x] Mapped the nine core requirements and search carryover to existing UI/backend code.
+- [x] Identified existing tests and remaining gaps without claiming fresh execution.
+- [x] Defined supported connection/authentication and duplicate-registration behavior.
+- [x] Defined measurable acceptance criteria and delivery-step/evidence ownership.
+- [x] Separated required closure from optional extensions and production qualification.
+- [x] Linked the checklist from the plan and project handoff.
+
+Step 1's original handoff proposed Step 2; Thomas subsequently authorized it.
+
+## Step 2 completion record
+
+Completed December 7, 2026, against baseline `a9605f1`.
+Criteria **02a–02c and 03a–03d** are verified within the boundaries below.
+See the [registration guide](cluster-registration.md) for the supported user flow.
+
+| Evidence | Result / scope |
+|---|---|
+| Registration and credential regressions | New `backend/tests/test_cluster_registration.py` covers malformed structures, ambiguous names/references, safe endpoint inspection, unsupported impersonation/file references, matching 512 KiB limits, duplicate-name/independent registration behavior, shared-credential unregister, validated rotation/cache refresh, and active operation/active or closing session guards. |
+| Combined backend verification | **194 passed** across registration, Kubernetes, API, configuration/secrets, Command Center sessions/recovery and identity tests. Includes real local HTTPS transport tests for CA/hostname verification, address override, embedded client certificate, rejected authentication and unreachable APIs. These are controlled transport fixtures, not cloud qualification. One existing TestClient/httpx deprecation warning remains. |
+| Static checks | Ruff check/format passed for changed backend modules and registration tests; Mypy passed across **214 source files**. |
+| Frontend verification | Type checking, ESLint, **53 tests across nine files**, and Linux production Docker build passed after the final layout fix. New input tests cover UTF-8 byte limits, oversized/unreadable/empty files and name truncation. |
+| Administrator browser flow | Delayed inspection response after input edit was ignored; oversize file refused; unsupported current context disabled and supported context selected; pasted import and its operation succeeded; duplicate name returned 409. |
+| Operator / duplicate behavior | Real operator file import completed against the same Fedora endpoint under another name, owning a separate encrypted credential. |
+| Replacement / reconnect | Browser typed-name confirmation was enforced. A structurally valid invalid token cleared earlier health and failed connection verification; fresh dedicated read-only access then passed Settings → Test connection. Registration identity was retained. Replacement worked at mobile and desktop sizes. |
+| Viewer / unregister | Viewer import page and write APIs were refused and replacement controls absent. Incorrect unregister confirmation returned 428. Browser typed unregister succeeded; the independent registration still returned live health. |
+| Cleanup / postflight | Temporary registrations, service account, namespace and UID/label-checked RBAC fixtures were removed and browser logins logged out. Original registration endpoint/settings/credential ciphertext were unchanged. Fedora finished with **two Ready nodes and 17 healthy active pods**, no active operations/sessions, and backup schedules paused. |
+
+The live imports used a dedicated short-lived read-only service account; bootstrap
+administrator credentials were not submitted to the browser. Tokens remained in
+memory. Ignored `.tools/phase1-step2-validation/` contains the private driver,
+allowlisted result metadata and a credential-free unregister screenshot. Regression
+and build output is also ignored under `.tools/step2-*`.
+
+Initial harness URL/accessibility-selector errors were corrected with successful
+fixture cleanup. Live replacement then exposed an auto-sizing textarea expanding
+the confirmation button beyond the viewport. Fixed-size textareas, minimum-width
+constraints and a scrolling replacement dialog resolved it; the final build and
+live run passed. Native API/worker/scheduler were reloaded while idle without
+configuration changes; local UI is `kplatform-test-ui:phase1-step2`. No migration,
+dependency update, node reconfiguration or production deployment was performed.
+
+The checked connection criteria do not close health freshness, partial inventory,
+dashboard/utilization or search acceptance. Production dependency findings remain
+unresolved, independent repository replication is deferred, and monitoring backups
+remain paused. **Next: Step 3, health and freshness reporting, only when authorized.**
+Thomas subsequently authorized committing and pushing the pending Steps 1–2 work.

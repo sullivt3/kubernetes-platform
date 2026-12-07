@@ -20,7 +20,7 @@ from app.core.errors import ConfirmationRequiredError, ConflictError, NotFoundEr
 from app.core.principal import Principal
 from app.core.secrets import SealedSecret, SecretStore
 from app.modules.auditing import service as audit
-from app.modules.cluster_lifecycle.models import Cluster
+from app.modules.cluster_lifecycle.models import Cluster, ClusterLifecycleState
 from app.modules.credentials.models import Credential, CredentialKind
 from app.modules.infrastructure.models import Machine, ProviderConnection
 
@@ -32,8 +32,9 @@ def _validate_payload(kind: CredentialKind, value: str) -> None:
     """Light structural checks so obvious mistakes fail early. Errors never echo the secret."""
     if not value.strip():
         raise ValidationFailedError("Secret value must not be empty")
-    if len(value.encode()) > MAX_SECRET_BYTES:
-        raise ValidationFailedError("Secret value is too large (max 256 KiB)")
+    limit = 512 * 1024 if kind is CredentialKind.KUBECONFIG else MAX_SECRET_BYTES
+    if len(value.encode()) > limit:
+        raise ValidationFailedError(f"Secret value is too large (max {limit // 1024} KiB)")
     if kind is CredentialKind.SSH_PRIVATE_KEY and "PRIVATE KEY-----" not in value:
         raise ValidationFailedError("Value does not look like a PEM/OpenSSH private key")
     if kind is CredentialKind.KUBECONFIG and not ("clusters:" in value and "contexts:" in value):
@@ -74,6 +75,7 @@ class CredentialService:
         description: str | None = None,
         public_metadata: dict[str, str] | None = None,
         project_id: uuid.UUID | None = None,
+        commit: bool = True,
     ) -> Credential:
         _validate_payload(kind, secret_value)
         _validate_metadata(public_metadata or {})
@@ -105,12 +107,48 @@ class CredentialService:
             resource_name=name,
             details={"kind": kind.value},
         )
-        self.session.commit()
+        if commit:
+            self.session.commit()
         return credential
 
     def replace_secret(self, principal: Principal, credential_id: uuid.UUID, secret_value: str) -> Credential:
         credential = self.get(principal, credential_id)
         _validate_payload(credential.kind, secret_value)
+        clusters = list(
+            self.session.scalars(
+                select(Cluster)
+                .where(Cluster.access_credential_id == credential_id)
+                .order_by(Cluster.id)
+                .with_for_update()
+            )
+        )
+        if clusters:
+            from app.modules.kubernetes.connection_guards import require_connection_idle
+            from app.modules.organizations.policy import require
+
+            require(principal, "clusters.write")
+            for cluster in clusters:
+                require_connection_idle(self.session, cluster.id)
+        self.session.refresh(credential, with_for_update=True)
+        if credential.kind is CredentialKind.KUBECONFIG and clusters:
+            from app.modules.kubernetes import kubeconfig
+
+            doc, context = kubeconfig.minify(kubeconfig.parse(secret_value), None)
+            secret_value = kubeconfig.dump(doc)
+            resolved = kubeconfig.resolve(secret_value)
+            for cluster in clusters:
+                cluster.api_endpoint = resolved.server
+                cluster.kubeconfig_context = context
+                detail = dict(cluster.status_detail or {})
+                detail.pop("health", None)
+                detail.pop("observed_at", None)
+                detail["health_error"] = {
+                    "code": "credentials_updated",
+                    "message": "Credentials replaced; test the connection to refresh health",
+                }
+                cluster.status_detail = detail
+                if cluster.lifecycle_state.value in {"active", "degraded", "unreachable"}:
+                    cluster.lifecycle_state = ClusterLifecycleState.DEGRADED
         sealed = self.store.seal(secret_value.encode())
         credential.key_id = sealed.key_id
         credential.ciphertext = sealed.ciphertext
@@ -125,6 +163,10 @@ class CredentialService:
             resource_name=credential.name,
         )
         self.session.commit()
+        from app.modules.kubernetes import client
+
+        for cluster in clusters:
+            client.forget(cluster.id)
         return credential
 
     def list_credentials(

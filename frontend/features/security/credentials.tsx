@@ -1,6 +1,6 @@
 "use client";
 
-import { KeyRound, Lock, Plus, Trash2 } from "lucide-react";
+import { KeyRound, Lock, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -24,7 +24,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { ApiError } from "@/lib/api/client";
-import { useCreateCredential, useCredentials, useDeleteCredential } from "@/lib/api/hooks";
+import { useCreateCredential, useCredentials, useDeleteCredential, useReplaceCredential } from "@/lib/api/hooks";
 import { CREDENTIAL_KINDS, type Credential, type CredentialKind } from "@/lib/api/types";
 import { formatRelative, humanize } from "@/lib/format";
 
@@ -188,11 +188,29 @@ function CreateCredentialDialog({ open, onOpenChange }: { open: boolean; onOpenC
   );
 }
 
+function ReplaceCredentialDialog({ credential, onClose }: { credential: Credential; onClose: () => void }) {
+  const replace = useReplaceCredential();
+  const [secret, setSecret] = useState("");
+  const [typed, setTyped] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  return <Dialog open onOpenChange={(open) => { if (!open && !replace.isPending) onClose(); }}>
+    <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"><DialogHeader><DialogTitle>Replace credential</DialogTitle><DialogDescription>Replace the encrypted value for {credential.name}. Existing access may stop working. Linked cluster operations and session cleanup must finish first. After replacing a cluster credential, use Cluster settings → Test connection.</DialogDescription></DialogHeader>
+      <form className="min-w-0 space-y-4" onSubmit={(event) => { event.preventDefault(); if (typed !== credential.name || !secret.trim()) return; setError(null); replace.mutate({ id: credential.id, secret_value: secret }, { onSuccess: () => { setSecret(""); toast.success("Credential replaced", { description: "Test the connection for any linked cluster." }); onClose(); }, onError: (error) => setError(error.message) }); }}>
+        <Label htmlFor="replacement-secret">New secret value</Label><Textarea id="replacement-secret" value={secret} onChange={(event) => setSecret(event.target.value)} readOnly={replace.isPending} autoComplete="off" spellCheck={false} className="field-sizing-fixed min-h-40 max-h-60 min-w-0 overflow-y-auto font-mono text-xs" />
+        <Label htmlFor="replacement-confirm">Type {credential.name} to confirm</Label><Input id="replacement-confirm" value={typed} onChange={(event) => setTyped(event.target.value)} readOnly={replace.isPending} autoComplete="off" />
+        {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
+        <DialogFooter><Button type="button" variant="outline" disabled={replace.isPending} onClick={onClose}>Cancel</Button><Button type="submit" disabled={replace.isPending || typed !== credential.name || !secret.trim()}>{replace.isPending ? "Replacing…" : "Replace secret"}</Button></DialogFooter>
+      </form>
+    </DialogContent>
+  </Dialog>;
+}
+
 export function CredentialsPage() {
   const canWrite = useCan("credentials.write");
   const credentials = useCredentials();
   const remove = useDeleteCredential();
   const [creating, setCreating] = useState(false);
+  const [replacing, setReplacing] = useState<Credential | null>(null);
   const [deleting, setDeleting] = useState<Credential | null>(null);
 
   return (
@@ -255,6 +273,7 @@ export function CredentialsPage() {
                     <TableCell className="text-sm text-muted-foreground">{formatRelative(c.created_at)}</TableCell>
                     <TableCell className="text-sm text-muted-foreground">{c.last_used_at ? formatRelative(c.last_used_at) : "Never"}</TableCell>
                     <TableCell>
+                      {canWrite && c.kind === "kubeconfig" && <Button variant="ghost" size="icon" aria-label={`Replace ${c.name}`} onClick={() => setReplacing(c)}><RefreshCw /></Button>}
                       <Button disabled={!canWrite} variant="ghost" size="icon" aria-label={`Delete ${c.name}`} onClick={() => setDeleting(c)}>
                         <Trash2 className="text-red-400" />
                       </Button>
@@ -268,6 +287,7 @@ export function CredentialsPage() {
       </Card>
 
       <CreateCredentialDialog open={canWrite && creating} onOpenChange={setCreating} />
+      {canWrite && replacing && <ReplaceCredentialDialog key={replacing.id} credential={replacing} onClose={() => setReplacing(null)} />}
       <ConfirmDialog
         open={canWrite && deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
