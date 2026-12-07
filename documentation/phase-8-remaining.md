@@ -280,17 +280,21 @@ and scheduler were all stopped; restart triggered automatic owned cleanup.
 Credential rejection was observed about 65 seconds after its JWT expiry claim,
 so an exact 600-second denial bound is not established. The original Fedora
 environment and local services were healthy afterwards. This closes the local
-administrator-session validation gap, not broader HA/provider or physical-host
-loss certification.
+administrator-session validation gap. A separate December 7 namespace-scoped
+operator total-outage drill also passed: scoped restrictions and unchanged grants
+through token expiration, actual/runtime-control pod deadlines, automatic cleanup
+and namespace preservation. First expiration-category denial was observed 66.770
+seconds after the JWT claim expiry. These qualify local administrator and scoped
+cases, not broader HA/provider or physical-host-loss certification.
 
 ### Other open validation
 
 - HA replicas, managed clouds and other CNI implementations need their own live
   session/cleanup/egress verification; Fedora simulator/local checks do not certify
   those environments. Record tested combinations rather than a global ready flag.
-- Broader total-outage cases (HA replicas, scoped operator profiles, other clusters
-  and physical management-host loss) remain separate from the completed local
-  administrator-session drill. Account for the measured expiry-validation leeway
+- Broader total-outage cases (HA replicas, other clusters and physical
+  management-host loss) remain separate from the completed local administrator
+  and namespace-scoped operator drills. Account for measured expiry-validation leeway
   when defining security timing requirements.
 - Active session cleanup still blocks ordinary cluster connection changes.
   [Same-cluster endpoint recovery](command-center-connection-recovery.md) adds a
@@ -300,8 +304,13 @@ loss certification.
   cluster networking or qualify additional HA/provider topologies. December 7
   validation passed 123 combined backend regressions and a real administrator
   browser recovery/cleanup test through a disabled disposable forwarding address;
-  operator/viewer refusal and original Fedora postflight passed. Scoped recovery
-  has automated coverage; a separate live scoped drill remains unclaimed.
+  operator/viewer refusal and original Fedora postflight passed. The subsequent
+  real namespace-scoped operator browser/credential drill also passed: assigned
+  reads, ten forbidden requests, administrator-only recovery, scoped grant
+  revocation, finalizer-safe pending cleanup and application namespace preservation.
+  Both fixtures were removed and Fedora postflight passed. This closes scoped
+  endpoint-recovery validation. Scoped total-management-outage validation also
+  subsequently passed on December 7; broader HA/provider cases remain separate.
 - Other operator/controller integrations and application-specific conversion logic
   need their own live fixtures. The generated scalar-mapping sample is validated;
   do not infer arbitrary business conversion or broader topology certification.

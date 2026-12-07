@@ -97,5 +97,47 @@ The owned namespace and ClusterRoleBinding were confirmed absent, the original
 registration/credentials were preserved, and operator/viewer controls and review
 requests were denied. The temporary registration and test login were removed.
 Final state: two Ready Fedora nodes, 17 healthy active pods, and paused backup
-schedules. This proves the local administrator recovery path; scoped behavior is
-covered by automated cases, not a separate live scoped-operator drill.
+schedules. That initial run proved the local administrator recovery path. The
+scoped-operator follow-up below subsequently closed its separate live-validation gap.
+
+### Live namespace-scoped operator recovery — December 7, 2026
+
+A real operator prepared and attached a `namespace-readonly` session assigned to
+a disposable application namespace. The session's actual delegated credential
+was used for authorization checks; controls were not merely hidden in the UI.
+Pods, Services and Deployments could be listed in the assigned namespace (HTTP
+200). Ten forbidden requests returned HTTP 403: reads in another namespace,
+cluster Nodes, Secrets, ConfigMaps, the runtime namespace, pod logs, pod exec,
+the scoped RoleBinding, ServiceAccount token creation and a dry-run Pod creation.
+No cluster-wide binding was created.
+
+Disabling only the temporary registration's local forwarding address left the
+operator session closing. Ordinary connection editing was blocked. The operator
+could neither review nor apply recovery (HTTP 403); a platform administrator used
+the browser to review the correct scoped session and type the confirmation phrase
+before saving the verified original Fedora API address.
+
+The existing cleaner removed the application-namespace RoleBinding and Role.
+An assigned-namespace Pod read using the same delegated credential then returned
+HTTP 403. A temporary metadata finalizer on the owned runtime namespace remained
+intact, and the session stayed closing while that namespace was terminating.
+After removing only the drill's own finalizer with UID/resource-version checks,
+normal cleanup confirmed the runtime namespace was absent and marked the session
+closed. The product cleaner preserved finalizers and required confirmed resource
+absence before closure.
+
+Before removing the test fixtures, the application namespace's UID and a
+non-sensitive ConfigMap marker's UID/data were confirmed unchanged. The namespace,
+assignment, temporary registration and test browser logins were then removed,
+preserving the original shared encrypted credential and cluster settings.
+Final checks found two Ready Fedora nodes, 17 healthy active pods, no active
+Command Center sessions/operations and paused backup schedules. No application
+code or configuration changes were needed; the existing regression suite was not
+rerun for this validation-only follow-up. Private metadata and screenshot evidence
+are ignored under `.tools/scoped-connection-recovery/`; delegated credentials
+remained in memory and were never written to those artifacts.
+
+This validates scoped endpoint recovery on the local/Fedora setup. A separate
+[scoped total-management-outage drill](command-center-total-outage.md#scoped-validation-record--december-7-2026)
+subsequently passed on December 7. HA replicas, other providers/CNIs and physical
+management-host loss still require their own validation.

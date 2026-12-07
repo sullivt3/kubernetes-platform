@@ -15,8 +15,9 @@ Before making changes:
 
 **Current status (December 7, 2026):** notifications, bounded observability
 recovery, administrator-approved backup schedules and reviewed same-cluster
-Command Center endpoint recovery are implemented. Read the December 7 recovery
-and December 6 total-outage handoffs below, plus
+Command Center endpoint recovery are implemented. Local administrator and scoped
+operator total-outage drills passed. Read the latest December 7 scoped-outage and
+recovery handoffs below, plus
 `documentation/observability-recovery-plan.md`; earlier dated
 entries are historical and their pending-work instructions are superseded by
 Thomas’s authorization of these features. Migration head is 0023.
@@ -1940,8 +1941,9 @@ uniquely identified test login was revoked. Initial read-only preflight saw one
 authentication rejection; direct certificate-authenticated reads and repeat
 preflight passed without credential changes. Final Fedora: 2 Ready nodes and 17
 healthy active pods; no active sessions/operations, backup schedules paused and
-replication still deferred. Scoped recovery has automated coverage; no live
-scoped/HA/cloud/CNI certification is implied.
+replication still deferred. At that milestone scoped recovery had automated
+coverage; the subsequent live scoped recovery follow-up below supersedes that
+limit. No broader HA/cloud/CNI certification is implied.
 
 UI image: `kplatform-test-ui:connection-recovery`. Native API/worker/beat were
 reloaded while idle without config changes; current PID handoff remains
@@ -1949,6 +1951,89 @@ reloaded while idle without config changes; current PID handoff remains
 ignored `.tools/connection-recovery-validation/`. See
 `documentation/command-center-connection-recovery.md`. Thomas authorized committing
 and pushing this milestone; do not start another feature or broader drill automatically.
+
+## December 7, 2026: live scoped-operator endpoint recovery passed
+
+Thomas authorized live namespace-scoped operator validation. No application code,
+configuration, migration, service restart or image change was needed. The real
+operator prepared and browser-attached a `namespace-readonly` session on a
+temporary imported registration, with an administrator-assigned disposable
+application namespace. The actual delegated token stayed in memory only. Assigned
+Pods/Services/Deployments reads returned HTTP 200; ten forbidden requests returned
+403: other namespace, Nodes, Secrets, ConfigMaps, runtime namespace, pod logs,
+exec, RoleBinding reads, TokenRequest and dry-run Pod creation. No cluster grant
+was created. The old local forwarding endpoint was disabled and the session left
+closing. Ordinary connection editing was blocked; operator review/apply requests
+were denied. The administrator reviewed the scoped session and completed typed
+browser confirmation against the unchanged original Fedora API address.
+
+Normal cleanup deleted the application RoleBinding/Role and delegated reads
+then returned 403. A temporary drill-owned metadata finalizer was preserved on
+the terminating runtime namespace, and the session correctly remained closing.
+After removing only that finalizer with UID/resource-version preconditions,
+normal cleanup verified namespace absence and closed the session. Application
+namespace UID and non-sensitive ConfigMap marker UID/data were preserved before
+the test fixtures were voluntarily removed. Namespace assignment, application
+namespace, temporary registration and test logins were removed; shared original
+credential and registration settings stayed intact. Final postflight: 2 Ready
+Fedora nodes, 17 healthy active pods, no active sessions/operations, backup
+schedules paused and replication deferred. Scoped total-management-outage was
+still pending then; the subsequent handoff below closes the local scoped case.
+HA/cloud/CNI and physical-host-loss qualification remain separate.
+
+Private allowlisted metadata/screenshot evidence: ignored
+`.tools/scoped-connection-recovery/state.json` and `review.png`; no delegated
+tokens, raw kubeconfigs or private keys were written there. Only documentation
+changed in the repo; no backend/frontend test suite was rerun for this live-only
+follow-up. UI remains `kplatform-test-ui:connection-recovery`; PID handoff remains
+`.tools/notifications-validation/local-pids.json`. Thomas subsequently authorized
+committing/pushing this validation record; do not begin another drill automatically.
+
+## December 7, 2026: scoped total management outage passed
+
+Thomas authorized the real-time scoped outage after discussing its duration and
+usage budget. The private driver reused existing guarded local process and
+TokenReview/pod-summary helpers; no application code/configuration, timer,
+image or migration changed. It created a temporary imported registration sharing
+the original encrypted connection, an application namespace/marker and explicit
+operator assignment. A real operator prepared and browser-attached the
+`namespace-readonly` session. Three assigned reads succeeded and ten forbidden
+resource/verb requests returned 403; no cluster-wide binding existed.
+
+Actual outage: December 7, **10:57:52.088–11:08:48.770 EST** (10m56.682s), with
+worker/beat/API stopped in that order. All original PIDs stayed absent during
+85 samples; independent mid-outage scan also found zero managers and original
+Fedora 2 Ready nodes/17 healthy active pods. Role UID/rules, RoleBinding
+UID/subjects/reference and runtime/application namespace identities stayed intact.
+Assigned Pod reads worked while the token was accepted; forbidden cross-namespace,
+Secret and Node reads remained denied. Token claims were exactly 600 seconds.
+Actual runtime pod reached Failed/DeadlineExceeded (container Completed/0 at
+601s); the token-free control's sleep1200 was cut off at 603s with exit137 and
+DeadlineExceeded, independently proving kubelet enforcement. First TokenReview
+expiration-category rejection plus actual allowed-read HTTP401 was **66.770s
+after JWT expiry** (~667s after issuance), before any manager restart or grant
+cleanup. Do not claim an exact 600s API-access cutoff.
+
+Restoring API/worker/beat triggered automatic scheduler cleanup without fallback;
+runtime namespace and scoped Role/RoleBinding were confirmed absent. Application
+namespace/marker UID/data were preserved before voluntary fixture deletion.
+Temporary assignment/registration/application namespace and both browser logins
+were removed; shared original credential and connection settings preserved.
+Independent postflight: exactly one process per role, UI/API ready, zero active
+sessions/operations, original Fedora 2 Ready nodes/17 healthy active pods, backup
+schedules paused, replication deferred. Native PID handoff remains
+`.tools/notifications-validation/local-pids.json`; existing process logs append
+under `.tools/command-recovery/`. UI image remains `kplatform-test-ui:connection-recovery`.
+
+Evidence: ignored `.tools/command-scoped-total-outage/` (`state.json`, `driver.log`,
+`operator-attached.png`, `independent-midpoint.json`, `postflight.json`). Credentials
+stayed in memory; metadata/log JWT-pattern checks passed. Ruff/format, compilation,
+read-only preflight and the full live drill passed; no regression suites were run
+during the outage. See `documentation/command-center-total-outage.md` for exact
+timings, runtime-vs-control interpretation and scope. Local scoped outage and
+endpoint recovery gaps are now closed; broader HA/cloud/CNI and physical-host
+qualification remain separate. Thomas subsequently authorized committing/pushing
+these outage and scoped recovery records; do not start another drill automatically.
 
 ## Documentation entry points
 
