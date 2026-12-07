@@ -90,7 +90,11 @@ def has_kubeadm_config(api: ClusterAPI) -> bool:
 
 
 def nodes(api: ClusterAPI) -> list[Obj]:
-    return list_items(api, "/api/v1/nodes")[0]
+    return node_inventory(api)[0]
+
+
+def node_inventory(api: ClusterAPI) -> tuple[list[Obj], bool]:
+    return list_items(api, "/api/v1/nodes")
 
 
 def pods(api: ClusterAPI, namespace: str | None = None, *, node: str | None = None) -> tuple[list[Obj], bool]:
@@ -100,17 +104,29 @@ def pods(api: ClusterAPI, namespace: str | None = None, *, node: str | None = No
 
 
 def namespaces(api: ClusterAPI) -> list[Obj]:
-    return list_items(api, "/api/v1/namespaces")[0]
+    return namespace_inventory(api)[0]
+
+
+def namespace_inventory(api: ClusterAPI) -> tuple[list[Obj], bool]:
+    return list_items(api, "/api/v1/namespaces")
 
 
 def events(
     api: ClusterAPI, namespace: str | None = None, field_selector: str | None = None, limit: int = 200
 ) -> list[Obj]:
+    return event_inventory(api, namespace, field_selector, limit)[0]
+
+
+def event_inventory(
+    api: ClusterAPI, namespace: str | None = None, field_selector: str | None = None, limit: int = 200
+) -> tuple[list[Obj], bool]:
     path = f"/api/v1/namespaces/{namespace}/events" if namespace else "/api/v1/events"
-    items, _ = list_items(api, path, {"fieldSelector": field_selector} if field_selector else None, max_items=2000)
+    items, truncated = list_items(
+        api, path, {"fieldSelector": field_selector} if field_selector else None, max_items=2000
+    )
     viewed = [views.event_view(e) for e in items]
     viewed.sort(key=lambda e: e["last_seen"] or "", reverse=True)
-    return viewed[:limit]
+    return viewed[:limit], truncated or len(viewed) > limit
 
 
 def summary(api: ClusterAPI) -> Obj:
@@ -119,10 +135,10 @@ def summary(api: ClusterAPI) -> Obj:
     ver = version(api)  # fail fast if unreachable
     with ThreadPoolExecutor(max_workers=4) as pool:
         f_ready = pool.submit(_optional, readyz, api)
-        f_nodes = pool.submit(nodes, api)
+        f_nodes = pool.submit(node_inventory, api)
         f_pods = pool.submit(pods, api)
         f_metrics = pool.submit(_optional, node_metrics, api)
-        (ready, readiness_source), node_list, (pod_list, truncated), (metrics, metrics_source) = (
+        (ready, readiness_source), (node_list, nodes_truncated), (pod_list, truncated), (metrics, metrics_source) = (
             f_ready.result(),
             f_nodes.result(),
             f_pods.result(),
@@ -135,8 +151,14 @@ def summary(api: ClusterAPI) -> Obj:
         result["alerts"].append({"severity": "warning", "message": "API readiness could not be checked"})
     result["readyz_checks"] = ready[1] if ready else []
     result["pods_truncated"] = truncated
+    result["nodes_truncated"] = nodes_truncated
     result["sources"] = {"readiness": readiness_source, "metrics": metrics_source}
-    result["partial"] = truncated or readiness_source["state"] != "available" or metrics_source["state"] != "available"
+    result["partial"] = (
+        nodes_truncated
+        or truncated
+        or readiness_source["state"] != "available"
+        or metrics_source["state"] != "available"
+    )
     return result
 
 

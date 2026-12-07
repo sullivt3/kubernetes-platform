@@ -176,6 +176,13 @@ from lifecycle state. Direct health results include a live `observation`, option
 source coverage and nullable readiness. See [cluster health](cluster-health.md)
 for the 180-second freshness contract, error categories and bounded-read behavior.
 
+Nodes, namespaces and events retain array responses by default. Request
+`include_coverage=true` for `{items, truncated, coverage}`; legacy callers also
+receive `X-Inventory-Truncated` and JSON `X-Inventory-Coverage` headers. Pod
+collections, node detail and topology add coverage; topology also reports unmapped
+Pods. See [inventory consistency](cluster-inventory.md) for count definitions,
+optional-source failures and partial-list semantics.
+
 See [Registering and reconnecting a cluster](cluster-registration.md) for supported
 authentication, the 512 KiB input limit, independent duplicate registrations,
 credential replacement and operation/session guards. Linked kubeconfig replacement

@@ -5,7 +5,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api, apiRequest, buildUrl } from "./client";
-import type { KubeEvent, KubePod } from "./kube";
+import type { InventoryCoverage, KubeEvent, KubePod } from "./kube";
 
 export type ResourceKind =
   | "pods"
@@ -59,6 +59,7 @@ export interface Revision {
 }
 
 export interface ResourceDetail {
+  coverage?: InventoryCoverage;
   kind: string;
   summary: ResourceRow;
   object: Record<string, unknown>;
@@ -101,7 +102,7 @@ const keys = {
 export function useResources(clusterId: string, kind: ResourceKind, namespace: string) {
   return useQuery({
     queryKey: keys.list(clusterId, kind, namespace),
-    queryFn: () => api.get<{ items: ResourceRow[]; truncated: boolean }>(`${base(clusterId)}/resources/${kind}`, { namespace: namespace || undefined }),
+    queryFn: ({ signal }) => apiRequest<{ items: ResourceRow[]; truncated: boolean }>(`${base(clusterId)}/resources/${kind}`, { signal, query: { namespace: namespace || undefined } }),
     refetchInterval: 10_000,
     retry: false,
   });
@@ -110,7 +111,7 @@ export function useResources(clusterId: string, kind: ResourceKind, namespace: s
 export function useResource(clusterId: string, kind: ResourceKind, namespace: string | null, name: string | null) {
   return useQuery({
     queryKey: keys.item(clusterId, kind, namespace ?? "", name ?? ""),
-    queryFn: () => api.get<ResourceDetail>(`${base(clusterId)}/resources/${kind}/${namespace}/${encodeURIComponent(name ?? "")}`),
+    queryFn: ({ signal }) => apiRequest<ResourceDetail>(`${base(clusterId)}/resources/${kind}/${encodeURIComponent(namespace ?? "")}/${encodeURIComponent(name ?? "")}`, { signal }),
     enabled: Boolean(namespace && name),
     refetchInterval: 5_000,
     retry: false,

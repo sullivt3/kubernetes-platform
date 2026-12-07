@@ -2,7 +2,8 @@
 
 import { Activity, Boxes, Check, ChevronsUpDown, CircleHelp, Menu, Radio, UserRound } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
 
 import { StatusDot } from "@/components/common/status";
 import { useLiveUpdates } from "@/components/providers/live-updates";
@@ -26,11 +27,18 @@ import { SidebarContent } from "./sidebar";
 import { ContextSelector, signOut, useAuth, useCan } from "@/components/providers/auth";
 
 function ClusterSelector() {
+  const pathname = usePathname();
+  const router = useRouter();
+  const search = useSearchParams();
   const clusters = useClusters();
   const canWrite = useCan("clusters.write");
   const { clusterId, setClusterId } = useSelectedCluster();
   const items = clusters.data ?? [];
-  const selected = items.find((c) => c.id === clusterId);
+  const pinnedId = /^\/kubernetes\/clusters\/([^/]+)$/.exec(pathname)?.[1];
+  const selected = items.find((c) => c.id === (pinnedId ?? clusterId));
+  useEffect(() => {
+    if (pinnedId && pinnedId !== clusterId && clusters.data?.some((c) => c.id === pinnedId)) setClusterId(pinnedId);
+  }, [pinnedId, clusterId, clusters.data, setClusterId]);
 
   return (
     <DropdownMenu>
@@ -56,9 +64,13 @@ function ClusterSelector() {
           </div>
         )}
         {items.map((cluster) => (
-          <DropdownMenuItem key={cluster.id} onSelect={() => setClusterId(cluster.id)}>
+          <DropdownMenuItem key={cluster.id} onSelect={() => {
+            setClusterId(cluster.id);
+            if (/^\/kubernetes\/clusters\/[^/]+$/.test(pathname)) router.push(`/kubernetes/clusters/${cluster.id}?${new URLSearchParams({ tab: search.get("tab") ?? "overview" })}`);
+            else if (["/kubernetes/nodes", "/kubernetes/namespaces", "/kubernetes/topology", "/workloads/pods"].includes(pathname)) router.replace(pathname);
+          }}>
             <span className="flex-1 truncate">{cluster.name}</span>
-            {cluster.id === clusterId && <Check className="size-4" />}
+            {cluster.id === selected?.id && <Check className="size-4" />}
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>
@@ -178,7 +190,7 @@ export function Topbar() {
           <SidebarContent onNavigate={() => setMenuOpen(false)} />
         </DialogContent>
       </Dialog>
-      <ClusterSelector />
+      <Suspense fallback={<Button variant="outline" size="sm" disabled>Loading clusters…</Button>}><ClusterSelector /></Suspense>
       {auth && <div className="hidden xl:block"><ContextSelector session={auth} /></div>}
       <div className="flex min-w-0 flex-1 justify-center">
         <GlobalSearch />

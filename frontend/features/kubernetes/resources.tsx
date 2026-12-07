@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import { AlertTriangle, Plus } from "lucide-react";
 import { useState } from "react";
 
@@ -27,6 +29,9 @@ import {
 } from "@/lib/api/kube";
 import { formatAge, formatBytes, formatCpu } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { ResourceDetailDialog } from "@/features/workloads/resource-detail";
+import { InventoryNotice, useInventoryFilters } from "./inventory-controls";
+import { inventoryHref } from "./inventory-state";
 import { AddNodesDialog, NodeActions } from "./node-actions";
 import { LiveError, NodeReadyBadge, PodStatusBadge, UsageBar } from "./shared";
 
@@ -59,13 +64,14 @@ function NodeDialog({ clusterId, name, onClose }: { clusterId: string; name: str
         </DialogHeader>
         {node.isLoading && <Skeleton className="h-64" />}
         {node.isError && <LiveError error={node.error} clusterId={clusterId} onRetry={() => node.refetch()} />}
-        {n && (
+        {n && !node.isError && (
           <div className="min-w-0 space-y-5 text-sm">
             <div className="flex flex-wrap items-center gap-2">
               <NodeReadyBadge ready={n.ready} status={n.status} />
               {n.roles.map((r) => <Badge key={r} variant="secondary">{r}</Badge>)}
               {n.problems.map((p) => <StatusPill key={p} tone="danger">{p}</StatusPill>)}
             </div>
+            <InventoryNotice coverage={n.coverage} label="node details" refreshing={node.isFetching} onRefresh={() => node.refetch()} />
             <NodeActions clusterId={clusterId} node={n} cluster={cluster.data} />
             <div className="grid gap-4 md:grid-cols-2">
               <UsageBar label="CPU" kind="cpu" usage={{ allocatable_m: n.cpu.allocatable_m, requested_m: n.cpu.requested_m, used_m: n.cpu.used_m }} />
@@ -118,12 +124,12 @@ function NodeDialog({ clusterId, name, onClose }: { clusterId: string; name: str
               </div>
             </div>
             <div>
-              <p className="mb-1 font-medium">Pods on this node ({n.pod_list.length})</p>
-              <PodRows pods={n.pod_list} showNode={false} />
+              <p className="mb-1 font-medium">Pods on this node, all phases ({n.pod_list.length})</p>
+              <PodRows clusterId={clusterId} pods={n.pod_list} showNode={false} />
             </div>
             <div>
               <p className="mb-1 font-medium">Events</p>
-              {n.events.length ? <EventRows events={n.events} /> : <p className="text-xs text-muted-foreground">No recent events.</p>}
+              {n.coverage?.sources.events?.state === "unavailable" ? <p className="text-xs text-amber-300">Events unavailable; see coverage above.</p> : n.events.length ? <EventRows events={n.events} /> : <p className="text-xs text-muted-foreground">No recent events returned.</p>}
             </div>
           </div>
         )}
@@ -136,7 +142,8 @@ export function NodesTable({ clusterId }: { clusterId: string }) {
   const nodes = useClusterNodes(clusterId);
   const cluster = useCluster(clusterId);
   const canWrite = useCan("clusters.write");
-  const [open, setOpen] = useState<string | null>(null);
+  const filters = useInventoryFilters(clusterId);
+  const open = filters.node || null;
   const [adding, setAdding] = useState(false);
   if (nodes.isLoading) return <TableSkeleton rows={3} columns={7} />;
   if (nodes.isError) return <LiveError error={nodes.error} clusterId={clusterId} onRetry={() => nodes.refetch()} />;
@@ -155,6 +162,9 @@ export function NodesTable({ clusterId }: { clusterId: string }) {
           {canWrite && <Button size="sm" onClick={() => setAdding(true)} disabled={!canAdd}><Plus /> Add nodes</Button>}
         </div>
       )}
+      <InventoryNotice coverage={nodes.coverage} label="nodes" refreshing={nodes.isFetching} onRefresh={() => nodes.refetch()} />
+      {!nodes.data?.length && <EmptyState title="No nodes returned" description="The live inventory returned no visible nodes; inspect coverage before treating this as a complete count." />}
+      <p className="mb-2 text-xs text-muted-foreground">Pod counts and requests include active Pods. Incomplete Pod inventories give lower bounds.</p>
       <Frame>
         <Table>
           <TableHeader>
@@ -172,9 +182,9 @@ export function NodesTable({ clusterId }: { clusterId: string }) {
           </TableHeader>
           <TableBody>
             {nodes.data?.map((n) => (
-              <TableRow key={n.name} className="cursor-pointer" onClick={() => setOpen(n.name)}>
+              <TableRow key={n.name} className="cursor-pointer" onClick={() => filters.set({ node: n.name })}>
                 <TableCell className="font-medium">
-                  {n.name}
+                  <button type="button" className="text-left hover:underline" onClick={(event) => { event.stopPropagation(); filters.set({ node: n.name }); }}>{n.name}</button>
                   {n.problems.length > 0 && <AlertTriangle className="ml-1 inline size-3.5 text-amber-400" />}
                 </TableCell>
                 <TableCell><NodeReadyBadge ready={n.ready} status={n.status} /></TableCell>
@@ -196,7 +206,7 @@ export function NodesTable({ clusterId }: { clusterId: string }) {
           </TableBody>
         </Table>
       </Frame>
-      <NodeDialog clusterId={clusterId} name={open} onClose={() => setOpen(null)} />
+      <NodeDialog clusterId={clusterId} name={open} onClose={() => filters.set({ node: "" })} />
       {canWrite && adding && c && <AddNodesDialog cluster={c} open onClose={() => setAdding(false)} />}
     </>
   );
@@ -204,7 +214,7 @@ export function NodesTable({ clusterId }: { clusterId: string }) {
 
 // ---------------------------------------------------------------------------- pods
 
-function PodRows({ pods, showNode = true }: { pods: KubePod[]; showNode?: boolean }) {
+function PodRows({ clusterId, pods, showNode = true }: { clusterId: string; pods: KubePod[]; showNode?: boolean }) {
   if (!pods.length) return <EmptyState className="m-4" title="No pods" description="Nothing matches the current filters." />;
   return (
     <Table>
@@ -223,13 +233,13 @@ function PodRows({ pods, showNode = true }: { pods: KubePod[]; showNode?: boolea
         {pods.map((p) => (
           <TableRow key={`${p.namespace}/${p.name}`}>
             <TableCell className="max-w-80">
-              <p className="truncate font-medium" title={p.name}>{p.name}</p>
+              <Link className="block truncate font-medium hover:underline" title={p.name} href={inventoryHref(clusterId, "pods", { namespace: p.namespace, pod: p.name })}>{p.name}</Link>
               <p className="text-xs text-muted-foreground">{p.namespace}{p.pod_ip ? ` · ${p.pod_ip}` : ""}</p>
             </TableCell>
             <TableCell><PodStatusBadge status={p.status} problem={p.problem} phase={p.phase} /></TableCell>
             <TableCell className="tabular-nums text-sm">{p.ready}</TableCell>
             <TableCell className={cn("text-right tabular-nums text-sm", p.restarts > 5 && "text-amber-400")}>{p.restarts}</TableCell>
-            {showNode && <TableCell className="text-sm">{p.node ?? <span className="text-muted-foreground">unscheduled</span>}</TableCell>}
+            {showNode && <TableCell className="text-sm">{p.node ? <Link className="hover:underline" href={inventoryHref(clusterId, "nodes", { node: p.node })}>{p.node}</Link> : <span className="text-muted-foreground">unscheduled</span>}</TableCell>}
             <TableCell className="text-xs text-muted-foreground">{p.owner_kind ? `${p.owner_kind}/${p.owner_name}` : "—"}</TableCell>
             <TableCell className="text-right text-sm text-muted-foreground">{formatAge(p.created)}</TableCell>
           </TableRow>
@@ -240,29 +250,41 @@ function PodRows({ pods, showNode = true }: { pods: KubePod[]; showNode?: boolea
 }
 
 export function PodsTable({ clusterId }: { clusterId: string }) {
-  const [namespace, setNamespace] = useState("");
-  const [problems, setProblems] = useState(false);
+  const filters = useInventoryFilters(clusterId);
+  const { namespace, node, problems } = filters;
+  const nodes = useClusterNodes(clusterId);
   const namespaces = useClusterNamespaces(clusterId);
-  const pods = useClusterPods(clusterId, { namespace, problems });
+  const pods = useClusterPods(clusterId, { namespace, node, problems });
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
-        <Select value={namespace || "__all"} onValueChange={(v) => setNamespace(v === "__all" ? "" : v)}>
+        <Select value={namespace || "__all"} onValueChange={(v) => filters.set({ namespace: v === "__all" ? "" : v, pod: "" })}>
           <SelectTrigger className="w-56" aria-label="Namespace"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="__all">All namespaces</SelectItem>
+            {namespace && !namespaces.data?.some((n) => n.name === namespace) && <SelectItem value={namespace}>{namespace} (not listed)</SelectItem>}
             {namespaces.data?.map((n) => <SelectItem key={n.name} value={n.name}>{n.name}</SelectItem>)}
           </SelectContent>
         </Select>
+        <Select value={node || "__all"} onValueChange={(v) => filters.set({ node: v === "__all" ? "" : v, pod: "" })}>
+          <SelectTrigger className="w-56" aria-label="Node"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="__all">All nodes</SelectItem>{node && !nodes.data?.some((n) => n.name === node) && <SelectItem value={node}>{node} (not listed)</SelectItem>}{nodes.data?.map((n) => <SelectItem key={n.name} value={n.name}>{n.name}</SelectItem>)}</SelectContent>
+        </Select>
+        <Button variant="outline" size="sm" onClick={() => filters.set({ namespace: "", node: "", problems: false, pod: "" })}>Clear filters</Button>
         <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={problems} onChange={(e) => setProblems(e.target.checked)} />
+          <input type="checkbox" checked={problems} onChange={(e) => filters.set({ problems: e.target.checked })} />
           Only failing or pending
         </label>
         {pods.data && <span className="ml-auto text-sm text-muted-foreground">{pods.data.items.length} pod(s){pods.data.truncated ? " (truncated)" : ""}</span>}
       </div>
+      {namespaces.isError && <LiveError error={namespaces.error} clusterId={clusterId} onRetry={() => namespaces.refetch()} />}
+      {namespaces.coverage?.partial && <p role="status" className="text-xs text-amber-300">Namespace options or their rollups are incomplete.</p>}
+      {nodes.isError && <p role="status" className="text-xs text-amber-300">Node options unavailable; the current Pod request can still be read.</p>}
+      <InventoryNotice coverage={pods.data?.coverage} label="pods" refreshing={pods.isFetching} onRefresh={() => { void pods.refetch(); void namespaces.refetch(); void nodes.refetch(); }} />
       {pods.isLoading && <TableSkeleton rows={6} columns={6} />}
       {pods.isError && <LiveError error={pods.error} clusterId={clusterId} onRetry={() => pods.refetch()} />}
-      {pods.data && <Frame><PodRows pods={pods.data.items} /></Frame>}
+      {pods.data && !pods.isError && <Frame><PodRows clusterId={clusterId} pods={pods.data.items} /></Frame>}
+      <ResourceDetailDialog key={`${clusterId}:${namespace}:${filters.pod}`} clusterId={clusterId} kind="pods" target={filters.pod && namespace ? { namespace, name: filters.pod } : null} onClose={() => filters.set({ pod: "" })} />
+      {filters.pod && !namespace && <p role="alert" className="text-sm text-amber-300">Choose a namespace to open this Pod, or clear filters.</p>}
     </div>
   );
 }
@@ -274,6 +296,10 @@ export function NamespacesTable({ clusterId }: { clusterId: string }) {
   if (namespaces.isLoading) return <TableSkeleton rows={4} columns={4} />;
   if (namespaces.isError) return <LiveError error={namespaces.error} clusterId={clusterId} onRetry={() => namespaces.refetch()} />;
   return (
+    <div>
+    <InventoryNotice coverage={namespaces.coverage} label="namespaces" refreshing={namespaces.isFetching} onRefresh={() => namespaces.refetch()} />
+    {!namespaces.data?.length && <EmptyState title="No namespaces returned" description="No visible namespaces were returned; inspect coverage for list limits." />}
+    <p className="mb-2 text-xs text-muted-foreground">Namespace Pod counts include all phases. Incomplete Pod inventories give lower bounds.</p>
     <Frame>
       <Table>
         <TableHeader>
@@ -289,7 +315,7 @@ export function NamespacesTable({ clusterId }: { clusterId: string }) {
         <TableBody>
           {namespaces.data?.map((n) => (
             <TableRow key={n.name}>
-              <TableCell className="font-medium">{n.name}</TableCell>
+              <TableCell className="font-medium"><Link className="hover:underline" href={inventoryHref(clusterId, "pods", { namespace: n.name })}>{n.name}</Link></TableCell>
               <TableCell><StatusPill tone={n.status === "Active" ? "success" : "warning"}>{n.status}</StatusPill></TableCell>
               <TableCell className="text-right tabular-nums">{n.pods.total}</TableCell>
               <TableCell className="text-right tabular-nums">{n.pods.running ?? 0}</TableCell>
@@ -300,6 +326,7 @@ export function NamespacesTable({ clusterId }: { clusterId: string }) {
         </TableBody>
       </Table>
     </Frame>
+    </div>
   );
 }
 
@@ -338,17 +365,22 @@ function EventRows({ events }: { events: KubeEvent[] }) {
 }
 
 export function EventsTable({ clusterId }: { clusterId: string }) {
-  const [warnings, setWarnings] = useState(false);
-  const events = useClusterEvents(clusterId, { warnings });
+  const filters = useInventoryFilters(clusterId);
+  const { namespace, warnings } = filters;
+  const namespaces = useClusterNamespaces(clusterId);
+  const events = useClusterEvents(clusterId, { namespace, warnings });
   return (
     <div className="space-y-3">
       <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={warnings} onChange={(e) => setWarnings(e.target.checked)} />
+        <input type="checkbox" checked={warnings} onChange={(e) => filters.set({ warnings: e.target.checked })} />
         Warnings only
       </label>
+      <Select value={namespace || "__all"} onValueChange={(value) => filters.set({ namespace: value === "__all" ? "" : value })}><SelectTrigger className="w-56" aria-label="Event namespace"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="__all">All namespaces</SelectItem>{namespace && !namespaces.data?.some((n) => n.name === namespace) && <SelectItem value={namespace}>{namespace} (not listed)</SelectItem>}{namespaces.data?.map((n) => <SelectItem key={n.name} value={n.name}>{n.name}</SelectItem>)}</SelectContent></Select>
+      {namespaces.isError && <LiveError error={namespaces.error} clusterId={clusterId} onRetry={() => namespaces.refetch()} />}
+      <InventoryNotice coverage={events.coverage} label="events" refreshing={events.isFetching} onRefresh={() => { void events.refetch(); void namespaces.refetch(); }} />
       {events.isLoading && <TableSkeleton rows={6} columns={5} />}
       {events.isError && <LiveError error={events.error} clusterId={clusterId} onRetry={() => events.refetch()} />}
-      {events.data && (events.data.length ? <Frame><EventRows events={events.data} /></Frame> : <EmptyState title="No events" description="Kubernetes keeps events for about an hour by default." />)}
+      {events.data && !events.isError && (events.data.length ? <Frame><EventRows events={events.data} /></Frame> : <EmptyState title="No events" description="Kubernetes keeps events for about an hour by default." />)}
     </div>
   );
 }
@@ -362,6 +394,8 @@ export function TopologyView({ clusterId }: { clusterId: string }) {
   const data = topology.data!;
   return (
     <div className="space-y-4">
+      <InventoryNotice coverage={data.coverage} label="topology" refreshing={topology.isFetching} onRefresh={() => topology.refetch()} />
+      <p className="text-xs text-muted-foreground">Node counts include active Pods; tiles include all returned phases. Nodes and tiles share this read snapshot.</p>
       <div className="flex flex-wrap gap-4 text-xs text-muted-foreground">
         <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-sm bg-emerald-500/70" /> running</span>
         <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-sm bg-amber-500/70" /> pending</span>
@@ -381,7 +415,8 @@ export function TopologyView({ clusterId }: { clusterId: string }) {
               </div>
               <div className="flex flex-wrap gap-1">
                 {n.pod_list.map((p) => (
-                  <span
+                  <Link href={inventoryHref(clusterId, "pods", { namespace: p.namespace, pod: p.name })}
+                    aria-label={`Open pod ${p.namespace}/${p.name}`}
                     key={`${p.namespace}/${p.name}`}
                     title={`${p.namespace}/${p.name} — ${p.status}`}
                     className={cn(
@@ -406,6 +441,7 @@ export function TopologyView({ clusterId }: { clusterId: string }) {
           <p className="text-xs text-muted-foreground">{data.unscheduled.map((p) => `${p.namespace}/${p.name}`).join(", ")}</p>
         </div>
       )}
+      {!!data.unmapped?.length && <div role="status" className="text-sm text-amber-300"><p>{data.unmapped.length} Pod(s) reference nodes absent from the returned inventory:</p>{data.unmapped.map((p) => <Link key={`${p.namespace}/${p.name}`} className="mr-3 underline" href={inventoryHref(clusterId, "pods", { namespace: p.namespace, pod: p.name })}>{p.namespace}/{p.name}</Link>)}</div>}
     </div>
   );
 }

@@ -99,7 +99,7 @@ export function ClusterOverview({ cluster }: { cluster: ClusterDetail }) {
   return (
     <div className="space-y-6">
       <HealthObservationNotice observation={h.observation} hasData={true} />
-      {h.partial && <div role="status" className="rounded-md border border-amber-500/30 p-3 text-sm text-amber-200">Partial health coverage.{h.pods_truncated && " Pod inventory is incomplete."}{Object.entries(h.sources ?? {}).filter(([, source]) => source.state !== "available").map(([name, source]) => <p key={name}>{name}: {source.message ?? source.state}</p>)}</div>}
+      {h.partial && <div role="status" className="rounded-md border border-amber-500/30 p-3 text-sm text-amber-200">Partial health coverage.{h.nodes_truncated && " Node inventory is incomplete."}{h.pods_truncated && " Pod inventory is incomplete."}{Object.entries(h.sources ?? {}).filter(([, source]) => source.state !== "available").map(([name, source]) => <p key={name}>{name}: {source.message ?? source.state}</p>)}</div>}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Stat
           icon={PlugZap}

@@ -38,6 +38,7 @@ export interface ClusterHealth {
   alerts: ClusterAlert[];
   readyz_checks?: { name: string; ok: boolean }[];
   pods_truncated?: boolean;
+  nodes_truncated?: boolean;
 }
 
 export interface NodeCondition {
@@ -49,6 +50,7 @@ export interface NodeCondition {
 }
 
 export interface KubeNode {
+  coverage?: InventoryCoverage;
   name: string;
   roles: string[];
   ready: boolean;
@@ -105,6 +107,7 @@ export interface KubeNodeDetail extends KubeNode {
 }
 
 export interface KubeNamespace {
+  coverage?: InventoryCoverage;
   name: string;
   status: string;
   created: string;
@@ -114,6 +117,8 @@ export interface KubeNamespace {
 }
 
 export interface Topology {
+  unmapped?: KubePod[];
+  coverage?: InventoryCoverage;
   nodes: (Pick<KubeNode, "name" | "roles" | "ready" | "status" | "internal_ip" | "cpu" | "memory" | "pods"> & { pod_list: KubePod[] })[];
   unscheduled: KubePod[];
   truncated: boolean;
@@ -137,10 +142,13 @@ export function isUnreachable(error: unknown): boolean {
 const live = (key: string, id: string, extra: unknown[] = []) => ["clusters", id, "live", key, ...extra] as const;
 const LIVE_OPTIONS = { refetchInterval: 15_000, retry: false, staleTime: 5_000 } as const;
 
+export interface InventoryCoverage { observed_at: string; partial: boolean; sources: Record<string, { state: string; truncated?: boolean; message?: string | null }> }
+export interface Inventory<T> { items: T[]; truncated: boolean; coverage: InventoryCoverage }
+
 export function useClusterHealth(id: string | null) {
   return useQuery({
     queryKey: live("health", id ?? ""),
-    queryFn: () => api.get<ClusterHealth>(`/clusters/${id}/health`),
+    queryFn: ({ signal }) => apiRequest<ClusterHealth>(`/clusters/${id}/health`, { signal }),
     enabled: Boolean(id),
     ...LIVE_OPTIONS,
     refetchInterval: 30_000,
@@ -148,18 +156,19 @@ export function useClusterHealth(id: string | null) {
 }
 
 export function useClusterNodes(id: string | null) {
-  return useQuery({
+  const result = useQuery({
     queryKey: live("nodes", id ?? ""),
-    queryFn: () => api.get<KubeNode[]>(`/clusters/${id}/nodes`),
+    queryFn: ({ signal }) => apiRequest<Inventory<KubeNode>>(`/clusters/${id}/nodes`, { signal, query: { include_coverage: true } }),
     enabled: Boolean(id),
     ...LIVE_OPTIONS,
   });
+  return { ...result, data: result.data?.items, coverage: result.data?.coverage };
 }
 
 export function useClusterNode(id: string | null, name: string | null) {
   return useQuery({
     queryKey: live("node", id ?? "", [name]),
-    queryFn: () => api.get<KubeNodeDetail>(`/clusters/${id}/nodes/${name}`),
+    queryFn: ({ signal }) => apiRequest<KubeNodeDetail>(`/clusters/${id}/nodes/${encodeURIComponent(name ?? "")}`, { signal }),
     enabled: Boolean(id && name),
     ...LIVE_OPTIONS,
   });
@@ -183,46 +192,49 @@ export function usePodSecurity(clusterId: string) {
 }
 
 export function useClusterNamespaces(id: string | null) {
-  return useQuery({
+  const result = useQuery({
     queryKey: live("namespaces", id ?? ""),
-    queryFn: () => api.get<KubeNamespace[]>(`/clusters/${id}/namespaces`),
+    queryFn: ({ signal }) => apiRequest<Inventory<KubeNamespace>>(`/clusters/${id}/namespaces`, { signal, query: { include_coverage: true } }),
     enabled: Boolean(id),
     ...LIVE_OPTIONS,
   });
+  return { ...result, data: result.data?.items, coverage: result.data?.coverage };
 }
 
 export function useClusterPods(id: string | null, filters: { namespace?: string; node?: string; problems?: boolean }) {
   return useQuery({
     queryKey: live("pods", id ?? "", [filters]),
-    queryFn: () =>
-      api.get<{ items: KubePod[]; truncated: boolean }>(`/clusters/${id}/pods`, {
+    queryFn: ({ signal }) =>
+      apiRequest<Inventory<KubePod>>(`/clusters/${id}/pods`, { signal, query: {
         namespace: filters.namespace || undefined,
         node: filters.node || undefined,
         problems: filters.problems || undefined,
-      }),
+      } }),
     enabled: Boolean(id),
     ...LIVE_OPTIONS,
   });
 }
 
 export function useClusterEvents(id: string | null, filters: { namespace?: string; warnings?: boolean }) {
-  return useQuery({
+  const result = useQuery({
     queryKey: live("events", id ?? "", [filters]),
-    queryFn: () =>
-      api.get<KubeEvent[]>(`/clusters/${id}/events`, {
+    queryFn: ({ signal }) =>
+      apiRequest<Inventory<KubeEvent>>(`/clusters/${id}/events`, { signal, query: {
+        include_coverage: true,
         namespace: filters.namespace || undefined,
         warnings: filters.warnings || undefined,
         limit: 200,
-      }),
+      } }),
     enabled: Boolean(id),
     ...LIVE_OPTIONS,
   });
+  return { ...result, data: result.data?.items, coverage: result.data?.coverage };
 }
 
 export function useClusterTopology(id: string | null) {
   return useQuery({
     queryKey: live("topology", id ?? ""),
-    queryFn: () => api.get<Topology>(`/clusters/${id}/topology`),
+    queryFn: ({ signal }) => apiRequest<Topology>(`/clusters/${id}/topology`, { signal }),
     enabled: Boolean(id),
     ...LIVE_OPTIONS,
   });

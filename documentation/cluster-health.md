@@ -53,9 +53,9 @@ readable core health. Usage remains unavailable and the UI explains when it is
 showing resource requests instead. The overview identifies partial coverage and
 source errors. Existing Pod truncation is also reported as partial coverage.
 
-This does not finish per-kind inventory truncation/rollups or qualify every
-metrics sample's timestamp/completeness. Node/namespace consistency and broader
-utilization presentation remain Steps 4–5.
+Step 3 did not finish per-kind inventory rollups or qualify every metrics sample's
+timestamp/completeness. Node/namespace consistency was subsequently completed in
+[Step 4](cluster-inventory.md); broader utilization presentation remains Step 5.
 
 ## Concurrency and isolation
 

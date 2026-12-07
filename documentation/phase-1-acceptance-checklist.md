@@ -4,10 +4,11 @@
 **Step 1 status: complete — requirements, source/test mapping and acceptance contract documented.**
 **Step 2 status: complete — registration/connection implementation and bounded validation recorded below.**
 **Step 3 status: complete — health freshness, concurrency, isolation and bounded validation recorded below.**
-**Phase 1 completion: not yet established. Steps 4–10 remain unstarted.**
+**Step 4 status: complete — inventory coverage, navigation and context consistency recorded below.**
+**Phase 1 completion: not yet established. Steps 5–10 remain unstarted.**
 
 Step 1 was inspection/documentation only, with no application changes or tests.
-Thomas subsequently authorized Steps 2–3. Their checks and implementation are recorded
+Thomas subsequently authorized Steps 2–4. Their checks and implementation are recorded
 below; older test anchors remain identified separately. Unchecked acceptance items
 require review and recorded verification during the later authorized steps.
 
@@ -27,11 +28,11 @@ coverage found by inspection, not a fresh assertion that every acceptance item p
 | P1-02 Cluster registration | `frontend/features/kubernetes/import-cluster.tsx` | `api/routes/cluster_live.py`; `kubernetes/kubeconfig.py`; `KubernetesService.inspect_kubeconfig/import_cluster` | `test_kubernetes.py`: parser/context/auth/minification, inspect/import/validation tests. Step 2 browser/file/context/error and duplicate-registration checks passed; see the completion record below. | 2, 8, 9 |
 | P1-03 Existing-cluster connectivity | Import/settings/connection recovery components | `kubernetes/client.py`, `service.py`, `workflows.py`; credential update API | Existing TLS/client-cert/auth/unreachable/reconnect tests; connection recovery regressions and live drills. Step 2 token replacement/cache/reconnect validation passed without broadening authentication support; health freshness remains Step 3. | 2, 3, 8, 9 |
 | P1-04 Cluster health | Dashboard cards, cluster overview, `ClusterStateBadge`, `LiveError` | `reads.summary`, `record_observation`, `probe_clusters`; live `/health` | Existing degraded/unreachable/probe/summary tests. Step 3 freshness, retained-failure, optional-source and isolation checks passed; broader dashboard/completeness acceptance remains. | 3, 5, 8, 9 |
-| P1-05 Nodes | `frontend/features/kubernetes/resources.tsx`, cluster node views | `reads.nodes`, `KubernetesService.nodes/node`; node endpoints | Existing live-read, node-view and quantity tests. `reads.nodes` drops list truncation, and node rollups discard Pod-list truncation. Need honest coverage and detail/navigation checks. | 4, 8, 9 |
-| P1-06 Namespaces | `NamespacesTable` and existing namespace filters | `reads.namespaces`, `KubernetesService.namespaces` | Existing live-read tests. Namespace reads and Pod rollups lose truncation information; verify totals, empty/partial states and correct cluster context. | 4, 8, 9 |
-| P1-07 Pods | Cluster `PodsTable`; workload resource table/detail | `reads.pods`, `KubernetesService.pods`; existing workload read API | Existing live-read/status/filter tests and workload tests. Pod inventory already exposes truncation; verify consumption consistently across views and search. | 4, 7, 8, 9 |
+| P1-05 Nodes | `frontend/features/kubernetes/resources.tsx`, cluster node views | `reads.nodes`, `KubernetesService.nodes/node`; node endpoints | Existing live-read, node-view and quantity tests. Step 4 preserves Node/Pod limits, optional-source failures, count scopes and detail/navigation identity; broader utilization remains Step 5. | 4, 8, 9 |
+| P1-06 Namespaces | `NamespacesTable` and existing namespace filters | `reads.namespaces`, `KubernetesService.namespaces` | Existing live-read tests. Step 4 namespace/Pod coverage, totals, empty/error states, filtering and context checks passed. | 4, 8, 9 |
+| P1-07 Pods | Cluster `PodsTable`; workload resource table/detail | `reads.pods`, `KubernetesService.pods`; existing workload read API | Existing live-read/status/filter tests and workload tests. Step 4 inventory/deep-link/filter checks passed; search integration remains Steps 6–7. | 4, 7, 8, 9 |
 | P1-08 Resource utilization | `UsageBar`, overview/node views; existing monitoring views | `reads.node_metrics`, `views.node_usage/summarize`, quantities; existing monitoring API | Existing request-vs-usage, quantity and metrics-server tests. Need consistent missing/forbidden/stale/partial metric behavior and dashboard storage-source labels. | 3, 5, 8, 9 |
-| P1-09 Cluster detail pages | `frontend/features/clusters/cluster-detail.tsx`, `cluster-panels.tsx`, resource views | Cluster detail, health/nodes/namespaces/pods/events/topology/connection routes | Existing API, permission and navigation coverage plus prior browser checks. Need a unified selected-cluster/deep-link/filter/refresh acceptance pass. | 2, 4, 7, 8, 9 |
+| P1-09 Cluster detail pages | `frontend/features/clusters/cluster-detail.tsx`, `cluster-panels.tsx`, resource views | Cluster detail, health/nodes/namespaces/pods/events/topology/connection routes | Existing API, permission and navigation coverage plus prior browser checks. Step 4 selected-cluster/deep-link/filter/refresh checks passed; future resource search navigation remains Steps 6–7. | 2, 4, 7, 8, 9 |
 | P1-10 Global resource search — carryover | `frontend/components/layout/global-search.tsx`: pages/recent operations only | No resource-search aggregation API identified | Resource-search functionality is missing. Navigation tests do not cover resource search. The empty-state message incorrectly suggests connection enables it. | 6, 7, 8, 9 |
 
 Relevant existing tests are [Kubernetes tests](../backend/tests/test_kubernetes.py),
@@ -131,31 +132,33 @@ multiple criteria, but evidence must identify which ones they verify.
 
 ### P1-05 Nodes
 
-- [ ] **05a:** Names, roles/conditions, Ready status, versions, capacity/allocatable
+- [x] **05a:** Names, roles/conditions, Ready status, versions, capacity/allocatable
   resources, pod counts and available usage match the returned source inventory.
-- [ ] **05b:** Node detail shows the intended node, its Pods/events and source limits.
+- [x] **05b:** Node detail shows the intended node, its Pods/events and source limits.
   Unsupported/missing metrics do not conceal otherwise readable node data.
-- [ ] **05c:** Pagination/truncation reaches consumers. If underlying node/Pod lists
+- [x] **05c:** Pagination/truncation reaches consumers. If underlying node/Pod lists
   are incomplete, dependent counts and totals disclose that coverage.
 
 ### P1-06 Namespaces
 
-- [ ] **06a:** Namespace inventory, status and workload summaries refer to the
+- [x] **06a:** Namespace inventory, status and workload summaries refer to the
   selected cluster and respect the caller's organization/project access.
-- [ ] **06b:** Namespace selection shows only matching resources; empty namespace,
+- [x] **06b:** Namespace selection shows only matching resources; empty namespace,
   no namespaces and unreadable/partial inventory are distinguished.
-- [ ] **06c:** Namespace and Pod-list limits remain visible through rollups, filters
+- [x] **06c:** Namespace and Pod-list limits remain visible through rollups, filters
   and selection controls; incomplete counts cannot look complete.
 
 ### P1-07 Pods
 
-- [ ] **07a:** Names/namespace/node, phase/reason, readiness, restarts and available
+- [x] **07a:** Names/namespace/node, phase/reason, readiness, restarts and available
   detail fields reflect actual objects, including pending/failing/terminating cases.
-- [ ] **07b:** Namespace/node/problem filtering and refresh target the correct
+- [x] **07b:** Namespace/node/problem filtering and refresh target the correct
   cluster. Empty and incomplete results are labelled; invalid filters fail safely.
 - [ ] **07c:** List/detail/search entry points agree on resource identity. Ordinary
   resource access continues to protect reserved Command Center runtime resources.
   Existing Phase 2 mutation/log/terminal features are regression boundaries, not new scope.
+  Step 4 verified list/detail identity and reserved-resource protection; the search
+  portion remains unchecked until resource search is implemented in Steps 6–7.
 
 ### P1-08 Utilization
 
@@ -172,11 +175,11 @@ multiple criteria, but evidence must identify which ones they verify.
 
 ### P1-09 Detail, navigation and context
 
-- [ ] **09a:** Direct URLs, tabs, refresh and supported namespace/node filters retain
+- [x] **09a:** Direct URLs, tabs, refresh and supported namespace/node filters retain
   the correct cluster/resource identity; missing/deleted targets have clear states.
-- [ ] **09b:** Switching cluster or organization/project clears incompatible selection
+- [x] **09b:** Switching cluster or organization/project clears incompatible selection
   and obsolete cached/in-flight results. No prior-context data is displayed as current.
-- [ ] **09c:** Admin/operator/viewer controls match API permissions. Supported pages
+- [x] **09c:** Admin/operator/viewer controls match API permissions. Supported pages
   work by keyboard and at mobile/desktop widths without hiding essential actions.
 
 ### P1-10 Global resource search
@@ -317,7 +320,41 @@ connection reconfiguration or Kubernetes workload/host/network changes occurred.
 
 This closes the Step 3 observation contract, not all inventory/dashboard/metrics
 acceptance or production qualification. Remaining production review findings stay
-open, replication deferred and backup schedules paused. **Step 4 (node, namespace,
-Pod and cluster-detail consistency) is unstarted; await authorization.** Step 3
+open, replication deferred and backup schedules paused. **Step 4 was subsequently
+authorized and completed below.** Step 3
 implementation, tests, documentation and evidence records were subsequently
 authorized by Thomas for commit and push.
+
+## Step 4 completion record
+
+Completed December 7, 2026, against baseline `ece426e`. Thomas authorized inventory
+consistency only. **05a–05c, 06a–06c, 07a–07b and 09a–09c** are verified for the
+current inventory/detail UI. **07c remains partly open for future resource search**;
+its list/detail identity and reserved-resource boundaries passed. See
+[inventory behavior and API compatibility](cluster-inventory.md).
+
+| Evidence | Result / scope |
+|---|---|
+| Enumeration/rollups | New coverage records preserve Node, namespace, Pod and event limits. Legacy arrays remain supported with coverage headers; UI requests envelopes without breaking shared array consumers. Row/detail coverage prevents partial rollups appearing complete. Health also retains Node truncation. |
+| Node/details | Missing/forbidden metrics retain readable node facts and requests with measured usage unavailable. Optional detail event failure differs from no events; UID filters exclude prior-object history. Unknown Ready conditions remain Unknown. Failed/deleted targets cannot retain cached mutation controls as current. |
+| Count consistency | Node counts/requests use active Pods; namespace totals and detail rows include all phases. Topology uses one Pod read for its rollups/tiles and reports Pods on omitted nodes separately from unscheduled Pods. UI explains independent read times and lower bounds. |
+| Navigation/filters | URL-backed tabs, namespace/node/problem/warning filters, namespace→Pods, node→Pod detail and Pod→node links retain pinned identity. Refresh, browser history and valid selections absent from partial option lists are handled. Authorized deep links synchronize the top bar; cluster changes clear targets/filters and cancel obsolete reads. |
+| Identity/context | Scoped children remount by cluster. Organization/project switch clears selected-cluster storage and reloads query/router state. Account refresh detects changed user/context/permission signatures and reloads; cross-tab detection follows existing account polling. Backend identity regressions enforce actual organization/project isolation; the browser exercised the context-switch/cache-reset path using its existing authorized context. |
+| Backend verification | **191 passed** across inventory consistency, Kubernetes, health freshness, workloads, identity, Command Center sessions and API tests. Final **13 overlapping inventory cases** also passed after explicit no-store header checks. Includes simulated pagination/caps, optional-source refusal, count scopes, filters, event limits/UIDs, missing targets, reserved-resource refusal and Unknown conditions. One existing TestClient/httpx deprecation warning remains. |
+| Static/frontend verification | Ruff check/format; Mypy **216 source files**; frontend type checking, ESLint with no warnings, **61 tests across eleven files**, and Linux production build passed. URL-state tests prevent incompatible filters being reused or resurrected. |
+| Live Fedora/browser | Real inventory totals and topology agreed; keyboard node→Pod detail, reload, namespace/node filters, Clear filters, empty namespace, Back navigation, refresh, warning-event scope and missing targets passed. Controlled partial responses and delayed/aborted old detail responses verified warnings and isolation without changing cluster data. Mobile node details, enabled operator controls, disabled viewer controls and context-cache reset passed; no mutation controls were executed. |
+| Cleanup/postflight | Temporary registration and all test logins removed; original shared credential retained. Original endpoint/settings/ciphertext unchanged. Fedora **2 Ready nodes/17 healthy active pods**, no active operations/sessions, UI/API ready and one process per role. Backups paused; independent replication deferred. |
+
+Initial browser assertions were adjusted to await URL-driven state, use actual
+accessible tab names and ARIA selection, and await checkbox navigation. Final
+checks passed; each earlier attempt removed its fixture and preserved the source.
+Partial/delayed browser responses were controlled fixtures, not a real 5,000-object
+cluster or cross-tenant production qualification.
+
+Private drivers, allowlisted metadata and credential-free screenshots are ignored
+under `.tools/phase1-step4-validation/`; test/build output is under `.tools/step4-*`.
+Native API/worker/scheduler reloaded while idle without configuration changes;
+UI is `kplatform-test-ui:phase1-step4`. No migration, dependency update, Kubernetes
+workload mutation or host/network change occurred. The stopped rollout container
+was removed after validation. **Step 5 (dashboard and utilization) remains unstarted.**
+Thomas subsequently authorized committing and pushing the completed Step 4 work.

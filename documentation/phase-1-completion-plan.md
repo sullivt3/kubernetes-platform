@@ -1,11 +1,11 @@
 # Phase 1 completion plan
 
-Recorded December 7, 2026. **Status: Steps 1–3 complete; Steps 4–10 not started.**
+Recorded December 7, 2026. **Status: Steps 1–4 complete; Steps 5–10 not started.**
 Step 1's inspection/documentation deliverable is the
 [Phase 1 acceptance checklist](phase-1-acceptance-checklist.md), including source/
 test mapping, supported connection methods, gaps and measurable completion criteria.
-Thomas subsequently authorized Steps 2–3, implemented and validated below.
-Await authorization before proceeding to Step 4. Preserve the existing implementation
+Thomas subsequently authorized Steps 2–4, implemented and validated below.
+Await authorization before proceeding to Step 5. Preserve the existing implementation
 and environment.
 
 The plan has **10 focused steps to close Phase 1 completely**. Most of its
@@ -76,7 +76,8 @@ UI requirements. The original nine core items are:
    [Step 3 evidence](phase-1-acceptance-checklist.md#step-3-completion-record).
    Validation: 149 backend regressions, Ruff/Mypy, frontend type/lint/57 tests/
    production build, controlled-clock browser checks and real unreachable-fixture
-   recovery with the original Fedora cluster preserved. Step 4 remains unstarted.
+   recovery with the original Fedora cluster preserved. Step 4 was subsequently
+   authorized and completed below.
 
    Clearly distinguish current observations, stale observations, unavailable
    data, authentication failures, and network failures. Ensure an unreachable
@@ -89,6 +90,17 @@ UI requirements. The original nine core items are:
    limitations accurately.
 
 4. **Complete node, namespace, pod, and cluster-detail consistency**
+
+   **Completed December 7, 2026.** Node/namespace/Pod/event limits reach rollups,
+   API compatibility headers/envelopes and UI coverage notices. Missing metrics
+   and detail events do not hide readable node/object facts. Topology reuses its
+   Pod snapshot; count scopes are labelled. Tabs/filters/deep links, cluster and
+   context changes, refresh, missing targets and obsolete responses are covered.
+   See [inventory behavior](cluster-inventory.md) and the
+   [Step 4 evidence](phase-1-acceptance-checklist.md#step-4-completion-record).
+   Validation: 191 backend regressions plus 13 overlapping final inventory cases,
+   Ruff/Mypy, frontend type/lint/61 tests/production build, and bounded Fedora/
+   browser checks. Step 5 remains unstarted; broader search is still pending.
 
    Verify namespace/node filtering, selection changes, refresh behavior, counts,
    events, and navigation between related views.

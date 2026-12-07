@@ -131,7 +131,10 @@ def node_view(node: Obj, pods: list[Obj], usage: Obj | None) -> Obj:
         "name": meta.get("name"),
         "roles": node_roles(node),
         "ready": ready,
-        "status": ("Ready" if ready else "NotReady") + (",SchedulingDisabled" if spec.get("unschedulable") else ""),
+        "status": (
+            "Ready" if ready else "NotReady" if conditions.get("Ready", {}).get("status") == "False" else "Unknown"
+        )
+        + (",SchedulingDisabled" if spec.get("unschedulable") else ""),
         "problems": pressure,
         "unschedulable": bool(spec.get("unschedulable")),
         "kubelet_version": info.get("kubeletVersion"),

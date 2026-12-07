@@ -2,6 +2,7 @@
 
 import { Eye, Pause, Play, RotateCcw, RotateCw, Scaling, Trash2, Zap } from "lucide-react";
 import { useState } from "react";
+import { InventoryNotice } from "@/features/kubernetes/inventory-controls";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
@@ -36,6 +37,7 @@ import { PodLogs, PodTerminal } from "./pod-io";
 import { YamlApplyPanel } from "./yaml-apply";
 
 function Events({ detail }: { detail: ResourceDetail }) {
+  if (detail.coverage?.sources.events?.state === "unavailable") return <p className="text-sm text-amber-300">Events could not be read; see coverage above.</p>;
   if (!detail.events.length) return <p className="text-sm text-muted-foreground">No recent events for this object.</p>;
   return (
     <ul className="space-y-2 text-sm">
@@ -254,7 +256,7 @@ export function ResourceDetailDialog({
   const [policyDialog, setPolicyDialog] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const d = detail.data;
+  const d = detail.isError ? undefined : detail.data;
   const isPod = kind === "pods";
   const containers = [...(d?.containers ?? []), ...(d?.init_containers ?? [])];
 
@@ -269,6 +271,7 @@ export function ResourceDetailDialog({
         {detail.isError && <LiveError error={detail.error} clusterId={clusterId} onRetry={() => detail.refetch()} />}
         {d && target && (
           <>
+            <InventoryNotice coverage={d.coverage} label="resource details" refreshing={detail.isFetching} onRefresh={() => detail.refetch()} />
             <div className="flex flex-wrap gap-2">
               {canWrite && d.capabilities.scale && <Button size="sm" variant="outline" onClick={() => setScaling(true)}><Scaling /> Scale</Button>}
               {canWrite && kind === "deployments" && <Button size="sm" variant="outline" onClick={() => setPolicyDialog(true)}><Scaling /> {d.scaling_policy ? "Scaling policy" : "Autoscale"}</Button>}

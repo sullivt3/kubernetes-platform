@@ -22,9 +22,9 @@ recovery handoffs below, plus
 entries are historical and their pending-work instructions are superseded by
 Thomas’s authorization of these features. Migration head is 0023.
 
-**Phase 1 closure update:** Steps 1–3 are complete. See the December 7 Step 3
-handoff below and `documentation/phase-1-acceptance-checklist.md`. Steps 4–10
-remain unstarted; await Thomas's instruction before inventory-consistency work.
+**Phase 1 closure update:** Steps 1–4 are complete. See the December 7 Step 4
+handoff below and `documentation/phase-1-acceptance-checklist.md`. Steps 5–10
+remain unstarted; await Thomas's instruction before dashboard/utilization work.
 
 ## Product goal
 
@@ -2252,6 +2252,72 @@ Review findings remain open. Thomas subsequently authorized committing and pushi
 the completed Step 3 implementation, tests, documentation and evidence records.
 **Step 4 not started; await authorization before further implementation.**
 
+## December 7, 2026: Phase 1 Step 4 inventory consistency complete
+
+Thomas authorized node/namespace/Pod/cluster-detail consistency. Implemented and
+validated within Step 4; do not start Step 5/dashboard/utilization or resource
+search automatically. Guide: `documentation/cluster-inventory.md`. Acceptance
+05a–05c, 06a–06c, 07a–07b and 09a–09c are checked for current inventory UI.
+07c list/detail identity and reserved-resource portions passed, but its search
+portion stays unchecked until Steps 6–7; global resource search is still absent.
+
+`kubernetes/inventory.py` supplies source/collection coverage. Node/namespace/event
+API arrays stay compatible; `include_coverage=true` returns items/truncated/
+coverage. Legacy arrays expose X-Inventory-Truncated and JSON
+X-Inventory-Coverage headers; Node/namespace rows also expose rollup coverage.
+Pods/detail/topology add coverage; health now preserves nodes_truncated. The shared
+UI hooks request envelopes while retaining array data for existing consumers.
+The reserved-resource adapter enforces bounded responses with custom transport
+compatibility while preserving its path/object guards.
+
+Optional metrics/event failures no longer conceal readable node/object facts.
+Ready=Unknown remains Unknown. Node/detail events include UID selectors when
+available; empty events and unavailable events differ. Node counts/requests are
+active-Pod counts; namespace totals/detail rows include all phases. Topology reads
+Pods once for rollups/tiles, propagates caps and distinguishes unscheduled Pods
+from those referencing omitted nodes. Deeper metric sample coverage/age and
+aggregate utilization remain Step 5.
+
+Inventory views show aging read times, coverage/lower bounds, empty/error states
+and explicit refresh. URL-backed tabs/filters support history/reload; namespace,
+Pod and Node links pin cluster/resource identity. Node names work by keyboard;
+obsolete detail requests cancel and failed/deleted targets hide cached controls.
+Authorized direct URLs synchronize the selector; switching clusters clears
+incompatible filters/dialogs. Scoped children remount per cluster. Explicit
+organization/project changes clear selection and reload caches; account refresh
+also detects changed identity/context/permission signatures and reloads. This
+uses existing account refresh cadence, not instant cross-tab invalidation.
+
+Validation: **191 backend regressions** across inventory/Kubernetes/health/
+workloads/identity/sessions/API; final **13 overlapping inventory cases** including
+no-store headers; Ruff check/format; Mypy **216 source files**; frontend type/lint
+(no warnings)/**61 tests in eleven files**/production build passed. One existing
+TestClient/httpx deprecation warning remains. Backend fixtures cover pagination,
+partial rollups, optional refusal, count scopes, filters, UID event identity,
+reserved boundaries and tenant isolation.
+
+Bounded live/browser checks passed: real Fedora inventory/topology totals,
+keyboard node→Pod details, reload/history, namespace/node filters and clear/empty
+states, refresh, warning-event scope, missing targets, controlled partial/delayed
+responses, cluster switching, mobile details and admin/operator/viewer controls.
+The context-switch/cache-reset path used the already authorized context; actual
+organization/project isolation is established by backend regressions, not claimed
+as a new cross-tenant live drill. No mutation controls were executed. Initial
+harness assertions were corrected for URL transition timing and actual accessible/
+ARIA tab states; each attempt cleaned up successfully.
+
+Temporary registration/test logins removed, original shared credential retained;
+original settings/endpoint/ciphertext unchanged. Fedora **2 Ready nodes/17 healthy
+active pods**, no active operations/sessions, backups paused, replication deferred.
+Native services reloaded idle without config changes; UI/API and one process per
+role verified. PID handoff remains `.tools/notifications-validation/local-pids.json`;
+UI now `kplatform-test-ui:phase1-step4`, exact stopped rollout container removed.
+Ignored evidence: `.tools/phase1-step4-validation/` and `.tools/step4-*`.
+No migration/dependency/host/network/workload changes or production/HA approval;
+existing review findings remain unresolved. Thomas subsequently authorized
+committing and pushing the completed Step 4 implementation, tests, documentation
+and evidence records. **Step 5 not started; await authorization.**
+
 ## Documentation entry points
 
 **December 6, 2026 priority update:** Thomas explicitly deferred repository
@@ -2269,13 +2335,15 @@ separate work; do not start another drill or feature automatically.
 - `documentation/phases-1-8-loose-ends.md`: phase-by-phase loose-ends table and
   functional-scope boundaries.
 - `documentation/phase-1-completion-plan.md`: ten-step Phase 1 completion plan;
-  Steps 1–3 complete; Steps 4–10 awaiting authorization.
+  Steps 1–4 complete; Steps 5–10 awaiting authorization.
 - `documentation/phase-1-acceptance-checklist.md`: requirement/source/test mapping,
-  supported connection methods, measurable acceptance and Steps 1–3 completion evidence.
+  supported connection methods, measurable acceptance and Steps 1–4 completion evidence.
 - `documentation/cluster-registration.md`: supported import inputs/authentication,
   address/TLS settings, credential replacement/reconnect, duplicates and unregister.
 - `documentation/cluster-health.md`: observation freshness/source contract, partial
   source handling, failure/recovery, bounded reads and concurrency/isolation evidence.
+- `documentation/cluster-inventory.md`: enumeration/rollup coverage, count definitions,
+  optional metrics/events, deep links, filters, refresh and selection/context behavior.
 - `documentation/production-readiness-review.md`: current release decision,
   dependency-audit findings and PR-01–PR-10 acceptance/qualification plan.
 - `documentation/command-center-connection-recovery.md`: reviewed same-cluster API

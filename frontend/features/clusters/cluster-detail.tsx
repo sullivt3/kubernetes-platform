@@ -93,10 +93,14 @@ function NotConnected({ cluster }: { cluster: ClusterDetail }) {
 
 export function ClusterDetailView({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
+  return <ClusterDetailContent key={id} id={id} />;
+}
+
+function ClusterDetailContent({ id }: { id: string }) {
   const router = useRouter();
   const search = useSearchParams();
   const requested = search.get("tab") as Tab | null;
-  const [tab, setTab] = useState<Tab>(requested && TABS.includes(requested) ? requested : "overview");
+  const tab = requested && TABS.includes(requested) ? requested : "overview";
   const cluster = useCluster(id);
   const remove = useDeleteCluster();
   const canWrite = useCan("clusters.write");
@@ -155,7 +159,7 @@ export function ClusterDetailView({ params }: { params: Promise<{ id: string }> 
 
       <HealthObservationNotice observation={c.health_observation} observedAt={c.observed_at} hasData={Boolean(c.health)} error={c.health_error} />
 
-      <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
+      <Tabs value={tab} onValueChange={(v) => router.push(`/kubernetes/clusters/${id}?tab=${v}`, { scroll: false })}>
         <TabsList className="flex-wrap">
           {TABS.map((t) => (
             <TabsTrigger key={t} value={t} disabled={LIVE_TABS.includes(t) && t !== "overview" && !c.connected} className="capitalize">

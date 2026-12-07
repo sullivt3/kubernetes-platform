@@ -65,7 +65,12 @@ class ReservedAPI:
                 body = None
         if body is not None:
             check_manifest(body)
+        max_bytes = kwargs.pop("max_response_bytes", None)
+        if max_bytes is not None and isinstance(self.api, KubeClient):
+            kwargs["max_response_bytes"] = max_bytes
         status, data = self.api.request(method, path, **kwargs)
+        if max_bytes is not None and len(data) > max_bytes:
+            raise KubernetesAPIError("Response exceeded the configured size limit")
         if method == "GET" and status == 200:
             try:
                 value = json.loads(data)

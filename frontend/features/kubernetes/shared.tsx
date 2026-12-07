@@ -2,7 +2,7 @@
 
 import { Boxes, CloudOff, Plus, Upload } from "lucide-react";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 
 import { EmptyState, ErrorState } from "@/components/common/page";
 import { StatusPill } from "@/components/common/status";
@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 
 /** Shows why live data is unavailable (unreachable / auth) or a generic error. */
 export function LiveError({ error, clusterId, onRetry }: { error: unknown; clusterId: string; onRetry?: () => void }) {
+  if (error instanceof ApiError && error.status === 404) return <ErrorState title="Resource not found" error={new Error("The selected object or namespace may have been deleted or may not be visible to this connection.")} onRetry={onRetry} />;
   if (isUnreachable(error)) {
     const apiError = error as ApiError;
     return (
@@ -101,7 +102,7 @@ export function ClusterScope({ children }: { children: (clusterId: string) => Re
   if (clusters.isError) return <ErrorState error={clusters.error} onRetry={() => clusters.refetch()} />;
   const connected = (clusters.data ?? []).filter((c) => c.connected);
   const selected = connected.find((c) => c.id === clusterId);
-  if (selected) return <>{children(selected.id)}</>;
+  if (selected) return <Fragment key={selected.id}>{children(selected.id)}</Fragment>;
   if (connected.length === 0) {
     return (
       <EmptyState

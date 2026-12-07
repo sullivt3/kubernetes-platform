@@ -7,10 +7,11 @@ platform keeps working.
 
 from __future__ import annotations
 
+import json
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Path, Query, Response
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field, SecretStr
 
@@ -24,6 +25,13 @@ from app.modules.kubernetes.security_report import SecurityReport
 from app.modules.kubernetes.service import KubernetesService
 
 router = APIRouter(prefix="/clusters", tags=["cluster connectivity"])
+
+
+def inventory_response(response: Response, result: dict[str, Any], include_coverage: bool) -> Any:
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Inventory-Truncated"] = str(result["truncated"]).lower()
+    response.headers["X-Inventory-Coverage"] = json.dumps(result["coverage"], separators=(",", ":"))
+    return result if include_coverage else result["items"]
 
 
 class KubeconfigInspect(BaseModel):
@@ -162,19 +170,23 @@ def health(
 @router.get("/{cluster_id}/nodes")
 def nodes(
     cluster_id: uuid.UUID,
+    response: Response,
+    include_coverage: bool = False,
     principal: Principal = Depends(get_principal),
     service: KubernetesService = Depends(get_kubernetes_service),
-) -> list[dict[str, Any]]:
-    return service.nodes(principal, cluster_id)
+) -> Any:
+    return inventory_response(response, service.nodes(principal, cluster_id, include_coverage=True), include_coverage)
 
 
 @router.get("/{cluster_id}/nodes/{node_name}")
 def node(
     cluster_id: uuid.UUID,
-    node_name: str,
+    response: Response,
+    node_name: str = Path(pattern=r"^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$", max_length=253),
     principal: Principal = Depends(get_principal),
     service: KubernetesService = Depends(get_kubernetes_service),
 ) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
     return service.node(principal, cluster_id, node_name)
 
 
@@ -260,10 +272,14 @@ def node_logs(
 @router.get("/{cluster_id}/namespaces")
 def namespaces(
     cluster_id: uuid.UUID,
+    response: Response,
+    include_coverage: bool = False,
     principal: Principal = Depends(get_principal),
     service: KubernetesService = Depends(get_kubernetes_service),
-) -> list[dict[str, Any]]:
-    return service.namespaces(principal, cluster_id)
+) -> Any:
+    return inventory_response(
+        response, service.namespaces(principal, cluster_id, include_coverage=True), include_coverage
+    )
 
 
 @router.get("/{cluster_id}/security/pod-security")
@@ -291,31 +307,40 @@ def security_report(
 @router.get("/{cluster_id}/pods")
 def pods(
     cluster_id: uuid.UUID,
-    namespace: str | None = Query(default=None, pattern=r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"),
-    node: str | None = Query(default=None, pattern=r"^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"),
+    response: Response,
+    namespace: str | None = Query(default=None, pattern=r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", max_length=63),
+    node: str | None = Query(default=None, pattern=r"^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$", max_length=253),
     problems: bool = False,
     principal: Principal = Depends(get_principal),
     service: KubernetesService = Depends(get_kubernetes_service),
 ) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
     return service.pods(principal, cluster_id, namespace=namespace, node=node, problems_only=problems)
 
 
 @router.get("/{cluster_id}/events")
 def events(
     cluster_id: uuid.UUID,
-    namespace: str | None = Query(default=None, pattern=r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"),
+    response: Response,
+    namespace: str | None = Query(default=None, pattern=r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", max_length=63),
     warnings: bool = False,
+    include_coverage: bool = False,
     limit: int = Query(default=100, ge=1, le=500),
     principal: Principal = Depends(get_principal),
     service: KubernetesService = Depends(get_kubernetes_service),
-) -> list[dict[str, Any]]:
-    return service.events(principal, cluster_id, namespace=namespace, warnings_only=warnings, limit=limit)
+) -> Any:
+    result = service.events(
+        principal, cluster_id, namespace=namespace, warnings_only=warnings, limit=limit, include_coverage=True
+    )
+    return inventory_response(response, result, include_coverage)
 
 
 @router.get("/{cluster_id}/topology")
 def topology(
     cluster_id: uuid.UUID,
+    response: Response,
     principal: Principal = Depends(get_principal),
     service: KubernetesService = Depends(get_kubernetes_service),
 ) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
     return service.topology(principal, cluster_id)

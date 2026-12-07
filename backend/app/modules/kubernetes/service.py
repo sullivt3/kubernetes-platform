@@ -32,7 +32,7 @@ from app.modules.credentials.models import Credential, CredentialKind
 from app.modules.credentials.service import CredentialService
 from app.modules.infrastructure.models import ProviderConnection
 from app.modules.kubernetes import client as kclient
-from app.modules.kubernetes import kubeconfig, reads, security_report, views
+from app.modules.kubernetes import inventory, kubeconfig, reads, security_report, views
 from app.modules.kubernetes.connection_guards import require_connection_idle
 from app.modules.kubernetes.health import observation
 from app.modules.kubernetes.health import timestamp as health_timestamp
@@ -360,41 +360,67 @@ class KubernetesService:
         save_observation(self.session, cluster, summary, None, started, connection)
         return {**summary, "observation": observation(cluster.status_detail, source="live")}
 
-    def nodes(self, principal: Principal, cluster_id: uuid.UUID) -> list[dict[str, Any]]:
-        _, api = self.api(principal, cluster_id)
+    def _node_snapshot(
+        self, api: kclient.ClusterAPI
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
         with ThreadPoolExecutor(max_workers=3) as pool:
             f_nodes, f_pods, f_metrics = (
-                pool.submit(reads.nodes, api),
+                pool.submit(reads.node_inventory, api),
                 pool.submit(reads.pods, api),
-                pool.submit(reads.node_metrics, api),
+                pool.submit(reads._optional, reads.node_metrics, api),
             )
-            node_list, (pod_list, _), metrics = f_nodes.result(), f_pods.result(), f_metrics.result()
+            (node_list, nt), (pod_list, pt), (metrics, ms) = f_nodes.result(), f_pods.result(), f_metrics.result()
+        detail = inventory.coverage(nodes=inventory.source(nt), pods=inventory.source(pt), metrics=ms)
         usage, by_node = views.node_usage(metrics), views.pods_by_node(pod_list)
-        return [
-            views.node_view(n, by_node.get(n["metadata"]["name"], []), usage.get(n["metadata"]["name"]))
+        rows = [
+            {
+                **views.node_view(n, by_node.get(n["metadata"]["name"], []), usage.get(n["metadata"]["name"])),
+                "coverage": detail,
+            }
             for n in node_list
         ]
+        rows.sort(key=lambda n: n["name"])
+        return rows, pod_list, detail
+
+    def nodes(self, principal: Principal, cluster_id: uuid.UUID, *, include_coverage: bool = False) -> Any:
+        _, api = self.api(principal, cluster_id)
+        rows, _, detail = self._node_snapshot(reads.HealthAPI(api))
+        return inventory.collection(rows, detail) if include_coverage else rows
 
     def node(self, principal: Principal, cluster_id: uuid.UUID, name: str) -> dict[str, Any]:
         _, api = self.api(principal, cluster_id)
+        api = reads.HealthAPI(api)
         node = kclient.get_json(api, f"/api/v1/nodes/{name}")
-        pod_list, _ = reads.pods(api, node=name)
-        usage = views.node_usage(reads.node_metrics(api)).get(name)
+        pod_list, pt = reads.pods(api, node=name)
+        metrics, ms = reads._optional(reads.node_metrics, api)
+        usage = views.node_usage(metrics).get(name)
         view = views.node_view(node, pod_list, usage)
         view["pod_list"] = [views.pod_view(p) for p in pod_list]
-        view["events"] = reads.events(
-            api, field_selector=f"involvedObject.kind=Node,involvedObject.name={name}", limit=50
-        )
+        selector = f"involvedObject.kind=Node,involvedObject.name={name}"
+        if (node.get("metadata") or {}).get("uid"):
+            selector += f",involvedObject.uid={node['metadata']['uid']}"
+        try:
+            view["events"], et = reads.event_inventory(api, field_selector=selector, limit=50)
+            es = inventory.source(et)
+        except PlatformError as exc:
+            view["events"], es = [], {"state": "unavailable", "message": exc.message}
+        view["coverage"] = inventory.coverage(pods=inventory.source(pt), metrics=ms, events=es)
         return view
 
-    def namespaces(self, principal: Principal, cluster_id: uuid.UUID) -> list[dict[str, Any]]:
+    def namespaces(self, principal: Principal, cluster_id: uuid.UUID, *, include_coverage: bool = False) -> Any:
         _, api = self.api(principal, cluster_id)
-        ns_list = reads.namespaces(api)
-        pod_list, _ = reads.pods(api)
+        api = reads.HealthAPI(api)
+        ns_list, nt = reads.namespace_inventory(api)
+        pod_list, pt = reads.pods(api)
+        detail = inventory.coverage(namespaces=inventory.source(nt), pods=inventory.source(pt))
         by_ns: dict[str, list[dict[str, Any]]] = {}
         for pod in pod_list:
             by_ns.setdefault(pod["metadata"]["namespace"], []).append(pod)
-        return [views.namespace_view(ns, by_ns.get(ns["metadata"]["name"], [])) for ns in ns_list]
+        rows = [
+            {**views.namespace_view(ns, by_ns.get(ns["metadata"]["name"], [])), "coverage": detail} for ns in ns_list
+        ]
+        rows.sort(key=lambda n: n["name"])
+        return inventory.collection(rows, detail) if include_coverage else rows
 
     def pod_security(self, principal: Principal, cluster_id: uuid.UUID) -> dict[str, Any]:
         _, api = self.api(principal, cluster_id)
@@ -417,12 +443,12 @@ class KubernetesService:
         problems_only: bool,
     ) -> dict[str, Any]:
         _, api = self.api(principal, cluster_id)
-        pod_list, truncated = reads.pods(api, namespace, node=node)
+        pod_list, truncated = reads.pods(reads.HealthAPI(api), namespace, node=node)
         items = [views.pod_view(p) for p in pod_list]
         if problems_only:
             items = [p for p in items if p["problem"] or p["phase"] in ("Pending", "Failed")]
         items.sort(key=lambda p: (p["namespace"] or "", p["name"] or ""))
-        return {"items": items, "truncated": truncated}
+        return inventory.collection(items, inventory.coverage(pods=inventory.source(truncated)))
 
     def events(
         self,
@@ -432,15 +458,30 @@ class KubernetesService:
         namespace: str | None,
         warnings_only: bool,
         limit: int,
-    ) -> list[dict[str, Any]]:
+        include_coverage: bool = False,
+    ) -> Any:
         _, api = self.api(principal, cluster_id)
-        return reads.events(api, namespace, "type=Warning" if warnings_only else None, limit=limit)
+        rows, truncated = reads.event_inventory(
+            reads.HealthAPI(api), namespace, "type=Warning" if warnings_only else None, limit=limit
+        )
+        return (
+            inventory.collection(rows, inventory.coverage(events=inventory.source(truncated)))
+            if include_coverage
+            else rows
+        )
 
     def topology(self, principal: Principal, cluster_id: uuid.UUID) -> dict[str, Any]:
-        nodes = self.nodes(principal, cluster_id)
         _, api = self.api(principal, cluster_id)
-        pod_list, truncated = reads.pods(api)
+        nodes, pod_list, detail = self._node_snapshot(reads.HealthAPI(api))
         by_node = views.pods_by_node(pod_list)
+        known = {n["name"] for n in nodes}
+        unmapped = [views.pod_view(p) for name, rows in by_node.items() if name and name not in known for p in rows]
+        if unmapped:
+            detail["partial"] = True
+            detail["sources"]["mapping"] = {
+                "state": "partial",
+                "message": "Some Pods reference nodes absent from this inventory",
+            }
         return {
             "nodes": [
                 {
@@ -450,7 +491,9 @@ class KubernetesService:
                 for n in nodes
             ],
             "unscheduled": [views.pod_view(p) for p in by_node.get("", [])],
-            "truncated": truncated,
+            "unmapped": unmapped,
+            "truncated": any(s.get("truncated", False) for s in detail["sources"].values()),
+            "coverage": detail,
         }
 
     # ------------------------------------------------------------------ import & connection

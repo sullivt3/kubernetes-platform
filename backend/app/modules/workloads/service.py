@@ -19,13 +19,13 @@ from typing import Any
 import yaml
 from sqlalchemy.orm import Session
 
-from app.core.errors import ConfirmationRequiredError, InvalidStateError, ValidationFailedError
+from app.core.errors import ConfirmationRequiredError, InvalidStateError, PlatformError, ValidationFailedError
 from app.core.principal import Principal
 from app.modules.auditing import service as audit
 from app.modules.cluster_lifecycle.models import Cluster
 from app.modules.kubernetes import apply as kapply
 from app.modules.kubernetes import client as kclient
-from app.modules.kubernetes import reads
+from app.modules.kubernetes import inventory, reads
 from app.modules.kubernetes.service import KubernetesService
 from app.modules.workloads import summaries
 from app.modules.workloads.kinds import ADMISSION_API_VERSION, KINDS, RBAC_API_VERSION, get_kind
@@ -99,19 +99,26 @@ class WorkloadService:
         obj = kclient.get_json(api, kind.item(namespace, name))
         safe = summaries.redact_secret(obj)
         security_inspection = kind.api_version in {RBAC_API_VERSION, ADMISSION_API_VERSION} or key == "serviceaccounts"
+        event_rows: list[Obj] = []
+        event_coverage = inventory.source(False)
+        if not security_inspection:
+            selector = f"involvedObject.kind={kind.kind},involvedObject.name={name}"
+            if (obj.get("metadata") or {}).get("uid"):
+                selector += f",involvedObject.uid={obj['metadata']['uid']}"
+            try:
+                event_rows, limited = reads.event_inventory(
+                    api, namespace if kind.namespaced else None, selector, limit=50
+                )
+                event_coverage = inventory.source(limited)
+            except PlatformError as exc:
+                event_coverage = {"state": "unavailable", "message": exc.message}
         result: Obj = {
             "kind": kind.kind,
             "summary": summaries.summarize(key, obj),
             "object": summaries.clean_for_view(safe),
             "yaml": yaml.safe_dump(summaries.clean_for_edit(safe), sort_keys=False),
-            "events": []
-            if security_inspection
-            else reads.events(
-                api,
-                namespace if kind.namespaced else None,
-                f"involvedObject.kind={kind.kind},involvedObject.name={name}",
-                limit=50,
-            ),
+            "events": event_rows,
+            "coverage": inventory.coverage(events=event_coverage),
             "capabilities": {
                 "scale": kind.scalable,
                 "restart": kind.restartable,

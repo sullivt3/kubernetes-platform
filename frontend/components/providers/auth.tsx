@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePathname } from "next/navigation";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { ErrorState } from "@/components/common/page";
@@ -15,6 +15,7 @@ export function useAuth() { return useContext(AuthContext); }
 export function useCan(permission: string) { return useAuth()?.context?.permissions.includes(permission) ?? false; }
 
 function reloadAtRoot() {
+  window.localStorage.removeItem("kplatform.selectedCluster");
   // Drop the entire query/router cache and close streams after identity/context changes.
   // eslint-disable-next-line @next/next/no-location-assign-relative-destination
   window.location.assign("/");
@@ -47,7 +48,14 @@ export function ContextSelector({ session }: { session: AuthSession }) {
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const session = useQuery({ queryKey: ["auth-session"], queryFn: getAuthSession, staleTime: 30_000, refetchInterval: 60_000 });
+  const previous = useRef<string | undefined>(undefined);
+  const session = useQuery({ queryKey: ["auth-session"], queryFn: async () => {
+    const next = await getAuthSession();
+    const signature = JSON.stringify([next.user?.subject, next.context?.organization_id, next.context?.project_id, [...(next.context?.permissions ?? [])].sort()]);
+    if (previous.current !== undefined && previous.current !== signature) { reloadAtRoot(); throw new Error("Access context changed; reloading."); }
+    previous.current = signature;
+    return next;
+  }, staleTime: 30_000, refetchInterval: 60_000 });
   const client = useQueryClient();
   useEffect(() => {
     const expired = () => { void client.invalidateQueries({ queryKey: ["auth-session"] }); };
