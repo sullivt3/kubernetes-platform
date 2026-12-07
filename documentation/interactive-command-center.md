@@ -186,8 +186,11 @@ uses the separate namespace Role described above.
 ## Limits, revocation and recovery
 
 - A session lease lasts at most 10 minutes from creation. The pod has its own
-  600-second active deadline. Delegated tokens expire independently, within 600
-  seconds of issuance; no refresh is performed by the platform.
+  600-second active deadline. Delegated JWTs have a 600-second lifetime and are
+  not refreshed by the platform. API-side expiry validation can include leeway:
+  the [live total-outage drill](command-center-total-outage.md) observed actual
+  rejection about 65 seconds after the JWT's expiry claim. Do not treat the claim
+  timestamp as a guaranteed exact API-access cutoff during management loss.
 - The WebSocket checks current login/membership, selected context, lease and cluster
   state every five seconds. Role/session/context changes close the connection.
 - Input inactivity ends the connection after two minutes. Resizing does not reset

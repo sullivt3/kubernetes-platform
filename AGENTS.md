@@ -14,7 +14,7 @@ Before making changes:
 4. Continue the existing architecture and patterns; do not implement all remaining phases in one pass.
 
 **Current status (December 6, 2026):** notifications, bounded observability
-recovery and administrator-approved backup schedules are implemented. Read the latest December 6 scheduling handoff below
+recovery and administrator-approved backup schedules are implemented. Read the latest December 6 total-outage handoff below
 first, plus `documentation/observability-recovery-plan.md`; earlier dated
 entries are historical and their pending-work instructions are superseded by
 Thomas’s authorization of these features. Migration head is 0023.
@@ -1870,7 +1870,55 @@ Preserve earlier uncommitted maintenance docs and tutorial PDF/HTML. Do not publ
 private keys, env/password files or raw artifacts. Thomas subsequently authorized
 committing and pushing this feature, maintenance records and the project guide.
 
+## December 6, 2026: real-time total management outage passed
+
+Thomas authorized completing the Command Center outage drill. New reproducible
+guarded harness: `scripts/check-command-total-outage.py`; guide/evidence summary:
+`documentation/command-center-total-outage.md`. Uses one real browser-attached
+administrator session on a temporary imported registration of the Fedora cluster.
+Stops only the isolated local worker, scheduler and API, in that order. Kubernetes,
+PostgreSQL/Redis, IdP, frontend and original workloads remain running. No timers,
+lease rows, application source or runtime image were changed; migration stays 0023.
+
+The actual outage ran December 6, 19:04:05–19:14:58 EST (~10m52s). Token claims
+spanned 600s. Both the real runtime and a separate token-free `sleep 1200` control
+with the same 600s deadline reached Failed/DeadlineExceeded, with container finish
+times ~603s after pod start. Binding UID/subjects and namespace/pod identities
+remained intact while all managers were down. TokenReview and an actual delegated
+node-list request eventually rejected the credential as expired/HTTP401.
+**Timing finding:** first rejection was 64.895s after JWT expiry (~665s after
+issuance), consistent with the validator's one-minute leeway plus sampling/clock
+differences. This proves actual backstops, not an exact 600s access-denial guarantee.
+The interactive guide's earlier oversimplified expiry statement was corrected.
+
+Session `7628a341-a3a3-4a37-b677-a0291069d140`; owned namespace
+`kp-shell-7628a341a3a34a37b677a0291069d140`. Restore triggered real scheduler cleanup,
+without manual fallback. Temporary registration/namespace/grants removed; audit
+and operation history retained. Independent postflight: API/UI ready, exactly one
+process per local role, zero active operations/sessions or `kp-shell-` namespace/
+cluster/scoped grants. Original Fedora 2 Ready nodes/17 healthy active pods during
+and after outage. Backup schedules remain paused and replication deferred.
+
+Ruff/format, compilation, both read-only preflights and the complete live drill
+passed. Only harness/docs changed; no backend test suite was run during outage.
+Private allowlisted metadata evidence lives in `.tools/command-total-outage/`;
+delegated tokens stayed in memory and were never written there. Native process
+logs append under `.tools/command-recovery/`; current PID handoff remains
+`.tools/notifications-validation/local-pids.json`. Do not read/print private env,
+password, key or raw credential artifacts. Broader HA/cloud/CNI, scoped-operator
+total-outage and physical management-host power-off qualification remain separate.
+
 ## Documentation entry points
+
+**December 6, 2026 priority update:** Thomas explicitly deferred repository
+replication because no independent storage destination is available. Do not start
+that implementation/configuration until he resumes it. Mac-local archives do not
+protect against Mac/archive-disk loss; another local directory/container would
+not change the failure domain. Keep the validated backup schedule paused. Thomas
+subsequently authorized and completed the bounded Command Center total-outage
+validation; see the latest handoff above and `documentation/phase-8-remaining.md`.
+Broader HA qualification and the pending same-cluster endpoint cleanup-recovery
+design remain separate work; do not start another drill or feature automatically.
 
 - `README.md`: product status, setup, checks and phase roadmap.
 - `documentation/architecture.md`: module contracts, orchestration, security and frontend patterns.

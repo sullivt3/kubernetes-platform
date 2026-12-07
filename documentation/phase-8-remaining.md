@@ -262,11 +262,36 @@ See [recovery guide](observability-recovery.md) and [drill evidence](observabili
 
 ## Validation and operational boundaries still open
 
+### Repository replication — explicitly deferred
+
+On December 6, 2026, Thomas deferred replication because no independent storage
+destination is available. Do not implement or configure it until he resumes this
+item. Existing encrypted archives on the management Mac protect against Fedora
+source-host loss, but not loss of the Mac or its archive disk. A second directory
+or storage container on that Mac would not establish an independent backup copy.
+Revisit when a separate server, NAS or object-storage destination is available;
+then define destination trust, transfer/checksum verification, reporting and a
+recovery test using only the replicated copy. Keep the backup schedule paused.
+
+Thomas subsequently authorized and completed the bounded Command Center
+[total management outage drill](command-center-total-outage.md) on December 6,
+2026. Actual pod deadlines and token expiry enforcement passed while API, worker
+and scheduler were all stopped; restart triggered automatic owned cleanup.
+Credential rejection was observed about 65 seconds after its JWT expiry claim,
+so an exact 600-second denial bound is not established. The original Fedora
+environment and local services were healthy afterwards. This closes the local
+administrator-session validation gap, not broader HA/provider or physical-host
+loss certification.
+
+### Other open validation
+
 - HA replicas, managed clouds and other CNI implementations need their own live
   session/cleanup/egress verification; Fedora simulator/local checks do not certify
   those environments. Record tested combinations rather than a global ready flag.
-- Total management-plane loss backstops have claim/configuration checks; the live
-  drill has not waited out real token expiry and pod deadlines during total loss.
+- Broader total-outage cases (HA replicas, scoped operator profiles, other clusters
+  and physical management-host loss) remain separate from the completed local
+  administrator-session drill. Account for the measured expiry-validation leeway
+  when defining security timing requirements.
 - Active session cleanup blocks cluster connection changes. If an endpoint changes
   permanently during cleanup, design a same-cluster-identity recovery procedure;
   do not bypass identity checks or mark unreachable resources as removed.

@@ -68,7 +68,11 @@ harness. Post-drill platform readiness was healthy, both Fedora nodes and all 17
 active pods were Ready, and no active session leases, runtime namespaces, grants,
 temporary registration or unfinished session preparation operations remained.
 
-The local single-API/worker/scheduler drill does not establish HA, managed-cloud,
-other-CNI or actual host-loss recovery. Pod deadlines and token expiry are separate
-backstops; this drill does not wait ten minutes to prove either after total platform
-loss. Observability host-loss recovery remains a separate scheduled Phase 8 item.
+The original individual-process drill does not establish HA, managed-cloud,
+other-CNI or actual host-loss recovery. The later
+[total management outage drill](command-center-total-outage.md) completed the
+real-time pod deadline/token expiry check on December 6, 2026, followed by automatic
+cleanup after restoring all roles. Actual credential rejection was observed about
+65 seconds after the recorded JWT expiry; do not claim an exact 600-second denial
+boundary. Broader deployment certification remains separate. Observability data
+recovery has its own [implemented and validated contract](observability-recovery.md).

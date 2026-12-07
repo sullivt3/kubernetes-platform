@@ -140,6 +140,7 @@ npm run build
 * [API](documentation/api.md): endpoints and conventions (OpenAPI at `/api/v1/docs`)
 * [Backup and restore](documentation/backup-restore.md) covers platform archives, key recovery, and cluster recovery.
 * [Scheduled monitoring backups](documentation/observability-schedules.md) covers recurring approval, pause/resume, source guards, backup age and failure notifications.
+* [Command Center total outage drill](documentation/command-center-total-outage.md) records real token expiry, pod deadlines and automatic cleanup after loss of all local management roles.
 * [Interactive Command Center](documentation/interactive-command-center.md): admin-confirmed disposable kubectl/Helm sessions, short-lived tokens and cleanup.
 * [Command Center](documentation/command-center.md): reviewed Kubernetes/Helm summaries, selected changes and the remaining staged plan.
 * [Custom workflows](documentation/custom-workflows.md): reusable reviewed Kubernetes actions with typed run inputs, reviewed conditional branches, durable decisions, timezone-aware recurring schedules, reviewed Deployment image updates/rollout undo, CronJob-based Job execution and tracked runs.
