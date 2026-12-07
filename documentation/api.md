@@ -176,6 +176,8 @@ See [Cluster integrations](cluster-integrations.md) for configuration, ownership
 | POST | `/clusters/import/inspect` | `{kubeconfig}` → contexts with auth type and whether each is usable. Nothing is stored. |
 | POST | `/clusters/import` | `{name, kubeconfig, context?, server_override?, tls_server_name?, description?}` (202). Stores the minified context encrypted and starts `cluster.connect`. |
 | PUT | `/clusters/{id}/connection` | `{server_override, tls_server_name}`, then re-verifies (202). |
+| POST | `/clusters/{id}/connection/recovery/review` | Platform administrator only: verify a candidate `{server_override, tls_server_name?}` against stored TLS trust and closing-session cluster/resource identities; return an author-bound 15-minute review without saving the connection. |
+| POST | `/clusters/{id}/connection/recovery/apply` | `{review_id, confirm: "RECOVER <name>"}`; repeat proof and stale-state checks, save connection, request existing owned cleanup. Receipt is not proof of completed cleanup. See [connection recovery](command-center-connection-recovery.md). |
 | POST | `/clusters/{id}/connect` | Re-verify the connection and refresh health (202). |
 | POST | `/clusters/{id}/unregister?confirm=<name>` | Imported clusters only (204). Forgets the cluster and its kubeconfig; the cluster is not changed. |
 | POST | `/clusters/{id}/addons/metrics-server` | `{kubelet_insecure_tls}` → installs metrics-server v0.9.1 (202). |

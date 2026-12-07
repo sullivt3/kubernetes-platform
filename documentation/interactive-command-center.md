@@ -1,5 +1,10 @@
 # Interactive Command Center
 
+If the API address changes while sessions are closing, use the separate
+[administrator-reviewed connection recovery](command-center-connection-recovery.md)
+flow in cluster Settings. Normal connection edits remain blocked until cleanup
+finishes; recovery verifies the same cluster and retains ownership safeguards.
+
 Operations → Command center now offers disposable interactive sessions for
 **platform administrators**, plus namespace-scoped read-only sessions for explicitly
 assigned operators. Both require `clusters.write` and `terminal.exec`. Full access

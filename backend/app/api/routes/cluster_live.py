@@ -18,6 +18,7 @@ from app.api.auth import get_principal
 from app.api.deps import get_kubernetes_service
 from app.api.routes.operations import OperationDetail
 from app.core.principal import Principal
+from app.modules.command_center import connection_recovery
 from app.modules.kubernetes.nodes import DrainOptions, TaintIn
 from app.modules.kubernetes.security_report import SecurityReport
 from app.modules.kubernetes.service import KubernetesService
@@ -100,6 +101,26 @@ def reconnect(
     service: KubernetesService = Depends(get_kubernetes_service),
 ) -> OperationDetail:
     return OperationDetail.model_validate(service.connect(principal, cluster_id))
+
+
+@router.post("/{cluster_id}/connection/recovery/review")
+def review_connection_recovery(
+    cluster_id: uuid.UUID,
+    body: connection_recovery.Candidate,
+    principal: Principal = Depends(get_principal),
+    service: KubernetesService = Depends(get_kubernetes_service),
+) -> dict[str, Any]:
+    return connection_recovery.review(service, principal, cluster_id, body)
+
+
+@router.post("/{cluster_id}/connection/recovery/apply")
+def apply_connection_recovery(
+    cluster_id: uuid.UUID,
+    body: connection_recovery.Apply,
+    principal: Principal = Depends(get_principal),
+    service: KubernetesService = Depends(get_kubernetes_service),
+) -> dict[str, Any]:
+    return connection_recovery.apply(service, principal, cluster_id, body)
 
 
 @router.post("/{cluster_id}/unregister", status_code=204, response_class=Response)

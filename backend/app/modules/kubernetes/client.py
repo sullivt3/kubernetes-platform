@@ -305,6 +305,11 @@ def _default_factory(target: ConnectionTarget) -> ClusterAPI:
 _factory: ClientFactory = _default_factory
 
 
+def open_client(target: ConnectionTarget) -> ClusterAPI:
+    """Uncached candidate connection; the caller must close it after validation."""
+    return _factory(target)
+
+
 def set_client_factory(factory: ClientFactory | None) -> None:
     """Replace the transport (tests). ``None`` restores the HTTPS client."""
     global _factory

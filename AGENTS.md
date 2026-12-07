@@ -13,9 +13,11 @@ Before making changes:
 3. Distinguish implemented behavior, simulator coverage, live validation, and planned work. Do not infer production readiness from a completed roadmap entry.
 4. Continue the existing architecture and patterns; do not implement all remaining phases in one pass.
 
-**Current status (December 6, 2026):** notifications, bounded observability
-recovery and administrator-approved backup schedules are implemented. Read the latest December 6 total-outage handoff below
-first, plus `documentation/observability-recovery-plan.md`; earlier dated
+**Current status (December 7, 2026):** notifications, bounded observability
+recovery, administrator-approved backup schedules and reviewed same-cluster
+Command Center endpoint recovery are implemented. Read the December 7 recovery
+and December 6 total-outage handoffs below, plus
+`documentation/observability-recovery-plan.md`; earlier dated
 entries are historical and their pending-work instructions are superseded by
 Thomas’s authorization of these features. Migration head is 0023.
 
@@ -1908,6 +1910,46 @@ logs append under `.tools/command-recovery/`; current PID handoff remains
 password, key or raw credential artifacts. Broader HA/cloud/CNI, scoped-operator
 total-outage and physical management-host power-off qualification remain separate.
 
+## December 7, 2026: same-cluster Command Center endpoint recovery
+
+Thomas authorized the pending cleanup/endpoint recovery feature. New module
+`modules/command_center/connection_recovery.py` and cluster connection recovery
+review/apply routes provide a separate platform-administrator path for **closing**
+sessions. Cluster Settings exposes candidate verification, a fifteen-minute
+author-bound review and typed `RECOVER <cluster-name>` confirmation. Existing
+TLS trust/credentials are retained; kube-system UID and extant owned namespace/
+grant UIDs/labels must match. Missing/inconsistent recorded identities, active
+sessions/operations, stale credentials/provider/settings/session sets and replaced
+scoped resources refuse recovery. Confirmation repeats reads under cluster,
+credential/provider and pending-session locks, atomically saves connection/audit/
+receipt, then requests existing durable cleanup. Replay never reapplies a prior
+connection. Finalizers and normal connection/delete guards remain enforced;
+receipt does not imply cleanup complete. No migration or Command Center runtime image change.
+
+Validation: 25 recovery cases within 123 combined session/access/repository/
+transcript/connection regressions; Ruff/format/compilation, Mypy 213 source files
+plus explicit changed-module body check, frontend type/lint/49 tests/production
+build passed. Live browser recovery used a temporary imported registration and
+disabled local TCP forwarding address to leave a real session closing, then
+verified the unchanged Fedora API, required typed confirmation and observed owned
+namespace/ClusterRoleBinding disappearance. Operator/viewer UI/API refusal passed.
+The fixture shared the original credential, so its ordinary unregister attempt
+was refused by the credential FK; follow-up removed only that exact temporary
+registration after confirming cleanup, preserving the shared credential. The
+uniquely identified test login was revoked. Initial read-only preflight saw one
+authentication rejection; direct certificate-authenticated reads and repeat
+preflight passed without credential changes. Final Fedora: 2 Ready nodes and 17
+healthy active pods; no active sessions/operations, backup schedules paused and
+replication still deferred. Scoped recovery has automated coverage; no live
+scoped/HA/cloud/CNI certification is implied.
+
+UI image: `kplatform-test-ui:connection-recovery`. Native API/worker/beat were
+reloaded while idle without config changes; current PID handoff remains
+`.tools/notifications-validation/local-pids.json`. Private test evidence is under
+ignored `.tools/connection-recovery-validation/`. See
+`documentation/command-center-connection-recovery.md`. Thomas authorized committing
+and pushing this milestone; do not start another feature or broader drill automatically.
+
 ## Documentation entry points
 
 **December 6, 2026 priority update:** Thomas explicitly deferred repository
@@ -1917,10 +1959,13 @@ protect against Mac/archive-disk loss; another local directory/container would
 not change the failure domain. Keep the validated backup schedule paused. Thomas
 subsequently authorized and completed the bounded Command Center total-outage
 validation; see the latest handoff above and `documentation/phase-8-remaining.md`.
-Broader HA qualification and the pending same-cluster endpoint cleanup-recovery
-design remain separate work; do not start another drill or feature automatically.
+Same-cluster endpoint cleanup recovery was subsequently implemented and validated
+on December 7; see the latest handoff above. Broader HA qualification remains
+separate work; do not start another drill or feature automatically.
 
 - `README.md`: product status, setup, checks and phase roadmap.
+- `documentation/command-center-connection-recovery.md`: reviewed same-cluster API
+  endpoint recovery while session cleanup remains pending, safeguards and evidence.
 - `documentation/kube-platfrom.pdf`: project/usage/HA guide. The account menu's
   **Help** opens `/help`, a searchable web version of its HTML source with 23 topics
   and 77 sections, matching-section previews/expansion and full-topic browsing.
@@ -1933,7 +1978,7 @@ design remain separate work; do not start another drill or feature automatically
   build passed. Browser checks passed as platform-admin, operator and viewer:
   profile navigation, section search/expansion, full-topic browsing, diagrams,
   no-match/reset, identical PDF download and phone-width layout/account access.
-  Current local UI image: `kplatform-test-ui:searchable-help`; stopped rollout
+  Help validation UI image: `kplatform-test-ui:searchable-help`; stopped rollout
   containers were removed after verification. Runtime evidence is ignored under
   `.tools/help-page-validation/`.
 - `documentation/architecture.md`: module contracts, orchestration, security and frontend patterns.

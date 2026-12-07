@@ -1,8 +1,8 @@
 # Phase 8 remaining work
 
-Updated 2026-11-30 with GitOps integrations, typed workflow inputs, branching,
-scheduling, reviewed Deployment actions, CronJob-based Job execution and approved
-Deployment restart remediation and generated conversion services.
+Updated 2026-12-07 with GitOps/workflow/conversion extensions, external notifications,
+bounded observability recovery and schedules, total-management-outage validation
+and same-cluster Command Center endpoint cleanup recovery.
 This is the implementation backlog for
 the remaining Phase 8 capabilities discussed with the user. Items below are
 planned unless their status states otherwise. Implement one feature at a time; finish
@@ -292,9 +292,16 @@ loss certification.
   and physical management-host loss) remain separate from the completed local
   administrator-session drill. Account for the measured expiry-validation leeway
   when defining security timing requirements.
-- Active session cleanup blocks cluster connection changes. If an endpoint changes
-  permanently during cleanup, design a same-cluster-identity recovery procedure;
-  do not bypass identity checks or mark unreachable resources as removed.
+- Active session cleanup still blocks ordinary cluster connection changes.
+  [Same-cluster endpoint recovery](command-center-connection-recovery.md) adds a
+  separate platform-administrator review and confirmation flow for closing
+  sessions, retaining stored TLS trust, cluster/resource identity checks and
+  pending cleanup until owned resources actually disappear. It does not migrate
+  cluster networking or qualify additional HA/provider topologies. December 7
+  validation passed 123 combined backend regressions and a real administrator
+  browser recovery/cleanup test through a disabled disposable forwarding address;
+  operator/viewer refusal and original Fedora postflight passed. Scoped recovery
+  has automated coverage; a separate live scoped drill remains unclaimed.
 - Other operator/controller integrations and application-specific conversion logic
   need their own live fixtures. The generated scalar-mapping sample is validated;
   do not infer arbitrary business conversion or broader topology certification.

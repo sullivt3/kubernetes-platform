@@ -25,6 +25,7 @@ import {
 } from "@/lib/api/kube";
 import { formatDateTime, formatRelative } from "@/lib/format";
 import { LiveError, UsageBar } from "./shared";
+import { ConnectionRecovery } from "./connection-recovery";
 
 function Stat({ icon: Icon, label, value, detail, tone }: { icon: React.ComponentType<{ className?: string }>; label: string; value: React.ReactNode; detail?: React.ReactNode; tone?: "danger" | "warning" }) {
   return (
@@ -148,6 +149,7 @@ export function ClusterOverview({ cluster }: { cluster: ClusterDetail }) {
 
 export function ClusterSettings({ cluster, onDelete }: { cluster: ClusterDetail; onDelete: () => void }) {
   const canWrite = useCan("clusters.write");
+  const canRecover = useCan("platform.manage");
   const router = useRouter();
   const update = useUpdateConnection(cluster.id);
   const reconnect = useReconnectCluster(cluster.id);
@@ -208,6 +210,7 @@ export function ClusterSettings({ cluster, onDelete }: { cluster: ClusterDetail;
                 <RefreshCw /> Test connection
               </Button>
             </div>
+            {canRecover && <ConnectionRecovery key={`${cluster.id}:${override}:${tlsName}`} cluster={cluster} server={override.trim()} tlsName={tlsName.trim()} />}
           </CardContent>
         </Card>
       </Section>
