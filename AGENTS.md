@@ -2035,6 +2035,73 @@ endpoint recovery gaps are now closed; broader HA/cloud/CNI and physical-host
 qualification remain separate. Thomas subsequently authorized committing/pushing
 these outage and scoped recovery records; do not start another drill automatically.
 
+## December 7, 2026: production readiness review completed
+
+Thomas requested a production readiness review, not implementation or deployment.
+Authoritative review: `documentation/production-readiness-review.md`, baseline
+`977912b9cdb2ba34f6c16b3df9225b84b9b18281`. Outcome: controlled lab evaluation
+supported; general production/HA approval is **not granted**. IDs PR-01–PR-10
+cover dependency triage/pinning, PR CI, production frontend/role probes/migrations,
+TLS/private data services/limits, independent recovery, HA qualification,
+self-monitoring/real delivery, capacity/retention, enabled provider/storage
+validation and deployment security/credential/audit sign-off.
+
+New point-in-time checks: production npm audit reports five affected-package
+entries (one critical/four moderate), including cross-spawn 7.0.6 via the shadcn
+CLI in production dependencies and minimatch 10.2.6 via its ts-morph tree. Windows
+command-spawn advisory preconditions do not establish a Linux web exploit.
+An isolated ignored pip-audit tool scanned the existing backend virtualenv:
+73 dependency records, six repeated cryptography 48.0.1 entries corresponding
+to three unique PYSEC advisories. Preserve the maintainer-vs-audit affected-range
+discrepancy and lack of demonstrated direct PKCS#7/verifier API use; do not claim
+a Fernet break or six unique vulnerabilities. The review links primary maintainer
+advisories and fixes; patching is the recommended next task, not done here.
+`pip check` passed. Backend dependency versions/running services were not changed.
+
+Concrete source findings include an API-only backend Docker HEALTHCHECK inherited
+by worker/beat images, per-API startup migrations, development-only deployment
+Compose, no production frontend bundle, no PR regression workflow (only manual
+Command Center image publication), and absent tested TLS/edge/rate-limit and
+multi-instance/physical-host recovery contracts. Readiness intentionally reports
+HTTP200/degraded for some orchestration failures and does not check beat freshness;
+deployment monitoring must inspect capability/heartbeat state. Do not mistake
+these development reference defaults for a discovered public production exposure.
+
+Read-only runtime snapshot: development/OIDC over loopback HTTP, inline execution
+off, digest-pinned Command Center runtime, local test SMTP enabled, backups
+configured with schedules paused, API/UI healthy, DB/Redis/workers/secret store ok,
+zero active operations/sessions, one process per role, Fedora 2 Ready nodes and
+17 healthy active pods. Private audit inventories/runtime metadata and the isolated
+audit-tool environment are ignored under `.tools/production-readiness-review/`.
+No secrets/config file contents, archives or raw kubeconfigs were printed. No
+services restarted, dependency fixes, notifications, tests/drills or infrastructure
+changes were performed. Earlier regressions/drills are cited, not rerun. No image/OS
+scan, full Git-history credential audit or compliance/penetration certification
+was claimed. Independent repository replication stays deferred; schedules paused.
+Only review/docs/handoff changed. Thomas subsequently authorized committing and
+pushing the review and plans; do not start remediation until he asks.
+
+## December 7, 2026: phase closure plans documented; implementation not authorized
+
+Thomas requested saving the phase loose-ends table and the detailed Phase 1 plan.
+`documentation/phases-1-8-loose-ends.md` preserves the Area/What remains table and
+the distinction between required closure and optional extensions.
+`documentation/phase-1-completion-plan.md` contains all ten proposed steps, their
+scope and acceptance criteria: requirement mapping; registration/connectivity;
+health/freshness; inventory/detail consistency; dashboard/utilization; search API;
+search UI/navigation; automated tests; live Fedora checks; evidence/docs closure.
+Global resource search is explicitly included as a carryover from the original
+UI requirements. Most foundational Phase 1 functionality already exists; do not
+rebuild it or treat prior validation as absent.
+
+**Planning/documentation only. Do not begin Phase 1 implementation or tests until
+Thomas authorizes them.** No services, configuration, dependencies or infrastructure
+were changed for these plans. Preserve the uncommitted production-readiness review
+and its findings; dependency remediation remains undone. These plans do not grant
+production approval. Thomas subsequently authorized committing and pushing all
+pending review/plan documentation, without authorizing implementation. Repository
+replication remains deferred and monitoring backup schedules remain paused.
+
 ## Documentation entry points
 
 **December 6, 2026 priority update:** Thomas explicitly deferred repository
@@ -2049,6 +2116,12 @@ on December 7; see the latest handoff above. Broader HA qualification remains
 separate work; do not start another drill or feature automatically.
 
 - `README.md`: product status, setup, checks and phase roadmap.
+- `documentation/phases-1-8-loose-ends.md`: phase-by-phase loose-ends table and
+  functional-scope boundaries.
+- `documentation/phase-1-completion-plan.md`: ten-step Phase 1 completion plan;
+  planning only, awaiting implementation authorization.
+- `documentation/production-readiness-review.md`: current release decision,
+  dependency-audit findings and PR-01–PR-10 acceptance/qualification plan.
 - `documentation/command-center-connection-recovery.md`: reviewed same-cluster API
   endpoint recovery while session cleanup remains pending, safeguards and evidence.
 - `documentation/kube-platfrom.pdf`: project/usage/HA guide. The account menu's

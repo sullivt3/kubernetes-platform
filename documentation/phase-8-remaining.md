@@ -262,6 +262,18 @@ See [recovery guide](observability-recovery.md) and [drill evidence](observabili
 
 ## Validation and operational boundaries still open
 
+### Production readiness review — December 7, 2026
+
+The [completed readiness review](production-readiness-review.md) records the
+release decision and acceptance criteria as `PR-01` through `PR-10`. Selected
+Phase 8 features and local recovery drills are complete within their supported
+scope; general production and HA approval remain blocked. The recommended next
+implementation is dependency remediation (`PR-01`), followed by PR CI/release
+gates (`PR-02`) and production packaging/proxy/probes (`PR-03/04`). Audit findings
+need reachability/range triage; an affected package alone does not prove an
+exploitable web request. Keep destination-dependent recovery work deferred as
+below. This review does not authorize beginning those implementation tasks.
+
 ### Repository replication — explicitly deferred
 
 On December 6, 2026, Thomas deferred replication because no independent storage

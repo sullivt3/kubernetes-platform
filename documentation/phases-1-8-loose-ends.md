@@ -1,0 +1,34 @@
+# Phases 1–8 loose ends
+
+Recorded December 7, 2026. The selected Phase 8 features and local recovery drills
+are complete within their supported scope. That does not mean every requirement
+from the original roadmap has been implemented or qualified for production.
+This document records the remaining work; it does not authorize implementation.
+
+| Area | What remains |
+|---|---|
+| **Phase 1: search** | Global search covers pages and recent operations, but not live pods, nodes, clusters or other resources. |
+| **Phase 2: workload UI** | Deployment creation has a guided form; most other resources use YAML/templates. Broader forms and a generic API-resource explorer remain unfinished. |
+| **Phases 3–5: infrastructure/lifecycle** | Preview integrations need real-environment validation. HA creation, upgrades, node replacement and failure recovery need qualification on the combinations we intend to support. |
+| **Phase 6: storage** | Velero needs a real workload-volume restore test against the intended storage provider. Additional CSI installers are optional extensions. |
+| **Phase 7: administration** | Further audit filtering/reporting, credential-access review and deployment-specific authorization/identity testing remain. TLS, rate limits and related hardening overlap the production-readiness work. |
+| **Phase 8: UI/documentation** | **Administration → Integrations** is still a planned page. Some older roadmap descriptions also need reconciliation with completed work. |
+
+Additional workflow actions, remediation runbooks, write-capable scoped terminals
+and application-specific converters are **extensions**, not requirements to finish
+before hardening the supported product.
+
+Use a phase-closure checklist to mark each requirement as implemented, tested,
+unfinished or explicitly deferred. Close functional/test gaps for the first
+supported deployment without expanding every optional feature while release
+blockers remain unresolved.
+
+The [Phase 1 completion plan](phase-1-completion-plan.md) breaks the first phase
+into ten focused steps. It is a plan, not a completed implementation record.
+The separate [production readiness review](production-readiness-review.md) tracks
+dependency findings and release gates `PR-01`–`PR-10`; phase completion does not
+remove those gates. [Phase 8 remaining work](phase-8-remaining.md) retains the
+implemented extensions, evidence, qualification boundaries and explicit deferrals.
+
+Independent repository replication remains deferred until suitable independent
+storage is available. Keep the validated monitoring backup schedule paused.

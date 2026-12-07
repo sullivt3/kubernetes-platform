@@ -1,0 +1,178 @@
+# Phase 1 completion plan
+
+Recorded December 7, 2026. **Status: planning only; implementation has not started.**
+Thomas requested this detailed plan before authorizing work. Do not execute its
+steps automatically. Preserve the existing implementation and current environment.
+
+The plan has **10 focused steps to close Phase 1 completely**. Most of its
+foundation already exists; the work is finishing missing functionality, correcting
+incomplete data handling, and proving the existing flows work together.
+
+The original Phase 1 covers the dashboard, cluster registration/connectivity,
+health, nodes, namespaces, pods, utilization, and cluster detail pages. This plan
+also includes **global resource search** as an explicit carryover from the original
+UI requirements. The original nine core items are:
+
+- Build the dashboard.
+- Implement cluster registration.
+- Connect to existing Kubernetes clusters.
+- Retrieve cluster health.
+- Retrieve nodes.
+- Retrieve namespaces.
+- Retrieve pods.
+- Display resource utilization.
+- Build cluster detail pages.
+
+## Ten-step delivery plan
+
+1. **Establish the Phase 1 acceptance checklist**
+
+   Map each original requirement to its existing UI, backend implementation,
+   tests, and remaining gaps. Define supported connection/authentication methods
+   and what “complete” means for each item.
+
+   **Done when:** every requirement has a concrete acceptance test, with optional
+   extensions separated from required work.
+
+2. **Finish the cluster registration and connection experience**
+
+   Review import through pasted/file-loaded kubeconfig, context selection,
+   validation, encrypted storage, connection testing, address overrides,
+   reconnecting, and unregistering. Verify the supported credential-update path
+   and make connection failures understandable.
+
+   Cover invalid configuration, rejected credentials, TLS failures, unreachable
+   endpoints, duplicate registration behavior, and permission restrictions.
+
+   **Done when:** users can connect, troubleshoot, update supported connection
+   settings, and safely unregister a cluster without exposing credentials or
+   changing the cluster itself.
+
+3. **Make health and freshness reporting reliable**
+
+   Clearly distinguish current observations, stale observations, unavailable
+   data, authentication failures, and network failures. Ensure an unreachable
+   cluster does not delay other cluster views or make the platform unusable.
+
+   Stored health currently retains earlier observations after failures; ensure
+   those old figures cannot look like current healthy data.
+
+   **Done when:** every health display communicates its source, age, and
+   limitations accurately.
+
+4. **Complete node, namespace, pod, and cluster-detail consistency**
+
+   Verify namespace/node filtering, selection changes, refresh behavior, counts,
+   events, and navigation between related views.
+
+   Correct incomplete-list handling: some node and namespace rollups currently
+   discard truncation information. Partial inventories must not produce
+   apparently complete totals.
+
+   **Done when:** lists and summaries agree, or explicitly explain why their
+   coverage differs.
+
+5. **Finish the dashboard and utilization presentation**
+
+   Reconcile the dashboard with the original overview requirements:
+   cluster/infrastructure health, running workloads, alerts, recent activity,
+   active operations, and resource utilization.
+
+   Reuse existing infrastructure and monitoring data. Clearly distinguish actual
+   CPU/memory usage from resource requests and capacity. Show storage utilization
+   only where an appropriate source exists; missing data must remain visibly
+   unavailable.
+
+   **Done when:** dashboard figures are useful, traceable, and accurately labelled
+   across healthy, empty, stale, and partially unavailable environments.
+
+6. **Implement the resource-search backend**
+
+   Support the originally requested searchable entities:
+
+   - Clusters and registered infrastructure.
+   - Nodes, pods, Deployments, namespaces, and Services.
+
+   Use existing inventories and Kubernetes read APIs. Define selected-cluster and
+   broader authorized-cluster search behavior, result limits, deadlines, bounded
+   concurrency, and partial-result reporting.
+
+   Enforce organization/project permissions and existing restrictions on reserved
+   session resources. Search resource metadata rather than Secret values or
+   arbitrary resource contents.
+
+   **Done when:** search returns relevant, authorized results without letting a
+   slow cluster stall the whole request.
+
+7. **Complete global search and result navigation**
+
+   Extend the existing search dialog while preserving page and recent-operation
+   results. Add grouped resource results showing type, cluster, namespace, and
+   relevant status.
+
+   Include keyboard navigation, debounced requests, loading/error/partial-result
+   states, and cancellation of obsolete requests. Selecting a result must open
+   the correct cluster and resource—even when another cluster was previously
+   selected.
+
+   Remove the current misleading message suggesting connected resources already
+   become searchable.
+
+   **Done when:** users can find a resource and reliably reach its details using
+   either keyboard or mouse.
+
+8. **Add targeted automated acceptance coverage**
+
+   Test the completed Phase 1 flows, concentrating on meaningful boundaries:
+
+   - Cross-organization/project isolation and viewer/operator permissions.
+   - Connection failures, missing metrics, stale observations, and partial inventories.
+   - Search limits, timeouts, context changes, and correct navigation.
+   - Empty states and failure recovery.
+
+   **Done when:** the acceptance checklist is covered and relevant
+   backend/frontend checks pass.
+
+9. **Run live end-to-end validation**
+
+   Validate the complete experience against Fedora using administrator, operator,
+   and viewer accounts. Exercise registration, dashboard observations, resource
+   views, utilization, search, and navigation.
+
+   Use disposable registrations and isolated fixtures where necessary. Simulate
+   connectivity failures through a temporary forwarding endpoint, preserving
+   the original registration and node networking.
+
+   **Done when:** the real browser/API/worker flows pass, fixtures are removed,
+   and the environment returns to its original healthy state.
+
+10. **Close Phase 1 in the documentation**
+
+    Publish the completed requirement/evidence matrix, supported behavior,
+    remaining explicit limitations, and usage instructions. Update the roadmap
+    and handoff, removing stale statements about functionality that has now been
+    completed.
+
+    **Done when:** Phase 1 can be marked complete with supporting evidence,
+    without implying that production hardening or every provider integration
+    is finished.
+
+## Boundaries and checkpoints
+
+**The largest new feature is Steps 6–7: resource search.** Steps 2–5 are primarily
+completion and consistency work around existing functionality. These are ten
+focused delivery steps, not a promise to finish in ten tool calls or a single
+session. Record implementation, checks, evidence and remaining work at each
+checkpoint when work is later authorized.
+
+This plan excludes new workload-creation forms, provider implementations, CSI
+installers, production deployment packaging, and HA certification. Those remain
+separate workstreams. It does not authorize changes to host networking, production
+systems, backup schedules or archive destinations, or committing/pushing changes.
+
+The [Phases 1–8 loose-ends table](phases-1-8-loose-ends.md) gives the broader
+functional context. The [production readiness review](production-readiness-review.md)
+remains authoritative for unresolved dependency findings and release gates.
+Completing this plan does not by itself grant production approval. Independent
+repository replication remains deferred and the monitoring backup schedule stays
+paused until Thomas directs otherwise.

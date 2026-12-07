@@ -135,6 +135,9 @@ npm run build
 
 ## Documentation
 
+* [Phases 1–8 loose ends](documentation/phases-1-8-loose-ends.md): remaining functionality and validation, in the phase-by-phase table.
+* [Phase 1 completion plan](documentation/phase-1-completion-plan.md): ten planned delivery steps and acceptance criteria; implementation has not started.
+* [Production readiness review](documentation/production-readiness-review.md): December 7 assessment, current dependency findings, release gates and a prioritized qualification plan. The current lab is not approved for general production or an HA claim.
 * [Architecture](documentation/architecture.md): module boundaries, orchestration engine, security model, structure decisions
 * [Configuration](documentation/configuration.md): every environment variable, key rotation
 * [API](documentation/api.md): endpoints and conventions (OpenAPI at `/api/v1/docs`)
