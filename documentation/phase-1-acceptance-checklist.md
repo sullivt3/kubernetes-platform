@@ -3,10 +3,11 @@
 **Established:** December 7, 2026, against source baseline `a9605f1`.
 **Step 1 status: complete — requirements, source/test mapping and acceptance contract documented.**
 **Step 2 status: complete — registration/connection implementation and bounded validation recorded below.**
-**Phase 1 completion: not yet established. Steps 3–10 remain unstarted.**
+**Step 3 status: complete — health freshness, concurrency, isolation and bounded validation recorded below.**
+**Phase 1 completion: not yet established. Steps 4–10 remain unstarted.**
 
 Step 1 was inspection/documentation only, with no application changes or tests.
-Thomas subsequently authorized Step 2. Its checks and implementation are recorded
+Thomas subsequently authorized Steps 2–3. Their checks and implementation are recorded
 below; older test anchors remain identified separately. Unchecked acceptance items
 require review and recorded verification during the later authorized steps.
 
@@ -25,7 +26,7 @@ coverage found by inspection, not a fresh assertion that every acceptance item p
 | P1-01 Dashboard | `frontend/features/dashboard/dashboard.tsx`, `cluster-health.tsx` | `/health/ready`, cluster inventory/observations, operations/catalog APIs | Kubernetes summary tests; navigation tests; prior role/browser checks. Need acceptance coverage for stale/partial/error summaries and the dashboard's infrastructure/storage scope. | 3, 5, 8, 9 |
 | P1-02 Cluster registration | `frontend/features/kubernetes/import-cluster.tsx` | `api/routes/cluster_live.py`; `kubernetes/kubeconfig.py`; `KubernetesService.inspect_kubeconfig/import_cluster` | `test_kubernetes.py`: parser/context/auth/minification, inspect/import/validation tests. Step 2 browser/file/context/error and duplicate-registration checks passed; see the completion record below. | 2, 8, 9 |
 | P1-03 Existing-cluster connectivity | Import/settings/connection recovery components | `kubernetes/client.py`, `service.py`, `workflows.py`; credential update API | Existing TLS/client-cert/auth/unreachable/reconnect tests; connection recovery regressions and live drills. Step 2 token replacement/cache/reconnect validation passed without broadening authentication support; health freshness remains Step 3. | 2, 3, 8, 9 |
-| P1-04 Cluster health | Dashboard cards, cluster overview, `ClusterStateBadge`, `LiveError` | `reads.summary`, `record_observation`, `probe_clusters`; live `/health` | Existing degraded/unreachable/probe/summary tests. Stored last-known health survives failure; freshness and partial-source presentation need explicit verification and changes where missing. | 3, 5, 8, 9 |
+| P1-04 Cluster health | Dashboard cards, cluster overview, `ClusterStateBadge`, `LiveError` | `reads.summary`, `record_observation`, `probe_clusters`; live `/health` | Existing degraded/unreachable/probe/summary tests. Step 3 freshness, retained-failure, optional-source and isolation checks passed; broader dashboard/completeness acceptance remains. | 3, 5, 8, 9 |
 | P1-05 Nodes | `frontend/features/kubernetes/resources.tsx`, cluster node views | `reads.nodes`, `KubernetesService.nodes/node`; node endpoints | Existing live-read, node-view and quantity tests. `reads.nodes` drops list truncation, and node rollups discard Pod-list truncation. Need honest coverage and detail/navigation checks. | 4, 8, 9 |
 | P1-06 Namespaces | `NamespacesTable` and existing namespace filters | `reads.namespaces`, `KubernetesService.namespaces` | Existing live-read tests. Namespace reads and Pod rollups lose truncation information; verify totals, empty/partial states and correct cluster context. | 4, 8, 9 |
 | P1-07 Pods | Cluster `PodsTable`; workload resource table/detail | `reads.pods`, `KubernetesService.pods`; existing workload read API | Existing live-read/status/filter tests and workload tests. Pod inventory already exposes truncation; verify consumption consistently across views and search. | 4, 7, 8, 9 |
@@ -116,16 +117,16 @@ multiple criteria, but evidence must identify which ones they verify.
 
 ### P1-04 Health and freshness
 
-- [ ] **04a:** Initial observation, healthy, degraded, unreachable, authentication/
+- [x] **04a:** Initial observation, healthy, degraded, unreachable, authentication/
   permission failure and successful recovery are tested without overwriting
   lifecycle states owned by provisioning/upgrade/delete operations.
-- [ ] **04b:** Adopt a shared freshness policy: with the existing 60-second probe
+- [x] **04b:** Adopt a shared freshness policy: with the existing 60-second probe
   interval, observations older than 180 seconds are visibly stale. Never-observed
   data is unknown; failures retain prior data only as explicitly last-known data.
   Test boundaries with a controlled clock rather than waiting three minutes.
-- [ ] **04c:** Paused/failed probing cannot leave an apparently current green health
+- [x] **04c:** Paused/failed probing cannot leave an apparently current green health
   display indefinitely. Live requests and stored observations are labelled distinctly.
-- [ ] **04d:** One slow/failing cluster cannot block healthy-cluster/platform use.
+- [x] **04d:** One slow/failing cluster cannot block healthy-cluster/platform use.
   Remote calls remain bounded; partial sources and refresh failure are visible.
 
 ### P1-05 Nodes
@@ -288,5 +289,35 @@ dependency update, node reconfiguration or production deployment was performed.
 The checked connection criteria do not close health freshness, partial inventory,
 dashboard/utilization or search acceptance. Production dependency findings remain
 unresolved, independent repository replication is deferred, and monitoring backups
-remain paused. **Next: Step 3, health and freshness reporting, only when authorized.**
+remain paused. **Step 3 was next after Step 2; Thomas subsequently authorized it, as recorded below.**
 Thomas subsequently authorized committing and pushing the pending Steps 1–2 work.
+
+## Step 3 completion record
+
+Completed December 7, 2026, against committed baseline `ccff26d`. Thomas authorized
+Step 3; **04a–04d** are verified within the scope below. See
+[cluster health and freshness](cluster-health.md) for the UI/API contract.
+
+| Evidence | Result / scope |
+|---|---|
+| State and freshness policy | New `kubernetes/health.py` evaluates saved observations at response time: current at age ≤180 seconds, stale above 180, unknown without usable successful data, unavailable after a failure. Retained data is explicitly last known; success and attempt timestamps remain separate. |
+| UI behavior | Dashboard/list/detail/picker use a shared freshness badge/notice. Browser time updates every five seconds even without fresh responses. Stored/live sources, last attempts, partial sources and failed refreshes are visible; stale/unknown/unavailable coverage cannot produce an all-clear. |
+| Optional source handling | Unreadable readiness is unknown/degraded. Missing/denied/failed metrics retain readable core health with unavailable usage and explicit partial-source messages. Existing Pod truncation also marks partial coverage. Node/namespace completeness and deeper metric-sample validation remain Steps 4–5. |
+| Concurrency and isolation | Row locks are acquired after remote reads, refreshing lifecycle state before saving. Connection/credential changes invalidate in-flight results. Bounded transport/pagination and eight-way probes preserve independent healthy commits; inventory remains database-only. |
+| Backend verification | **149 passed** across `test_cluster_health_freshness.py`, Kubernetes, registration, API and identity. Covers controlled clock boundaries, unknown timestamps, initial/degraded/failure/recovery states, lifecycle ownership and concurrent upgrades, in-flight rotation, optional-source refusal, read budgets and a healthy probe committing before a deliberately blocked peer. Existing verified HTTPS/authentication tests remain included. One existing TestClient/httpx deprecation warning remains. |
+| Static/frontend verification | Ruff check/format passed; Mypy passed across **215 source files**. Frontend type checking, ESLint, **57 tests across ten files** and Linux production build passed. New frontend cases cover aging a frozen response, error priority and conservative unknown/server-stale handling. |
+| Browser/live verification | Real stale API metadata on a temporary registration appeared as stale/last known on dashboard/list. An advanced browser clock with frozen inventory responses aged a current badge into stale; this did not pause the scheduler or wait a real three minutes. A fixture-only unreachable loopback address returned 503 with retained data while original Fedora health and management readiness returned 200. Operator error views and administrator/viewer recovery/live metadata passed. |
+| Cleanup/postflight | Temporary registration removed with shared original credential retained; test logins logged out. Original endpoint/settings/ciphertext unchanged; **2 Ready Fedora nodes/17 healthy active pods**, no active operations/sessions, backups paused and replication deferred. Local UI/API and one process per role verified; the stopped rollout container was removed. |
+
+Private drivers, allowlisted metadata and credential-free screenshots are ignored
+under `.tools/phase1-step3-validation/`; checks/build output is under `.tools/step3-*`.
+Native API/worker/scheduler reloaded while idle without config changes; current UI
+is `kplatform-test-ui:phase1-step3`. No migration, dependency update, original
+connection reconfiguration or Kubernetes workload/host/network changes occurred.
+
+This closes the Step 3 observation contract, not all inventory/dashboard/metrics
+acceptance or production qualification. Remaining production review findings stay
+open, replication deferred and backup schedules paused. **Step 4 (node, namespace,
+Pod and cluster-detail consistency) is unstarted; await authorization.** Step 3
+implementation, tests, documentation and evidence records were subsequently
+authorized by Thomas for commit and push.

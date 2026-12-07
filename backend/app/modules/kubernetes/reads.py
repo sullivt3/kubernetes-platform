@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+from app.core.errors import PlatformError
 from app.modules.kubernetes import views
 from app.modules.kubernetes.client import (
     ClusterAPI,
@@ -17,6 +19,40 @@ from app.modules.kubernetes.client import (
 )
 
 Obj = dict[str, Any]
+
+
+class HealthAPI:
+    """Bound pagination and parallel health reads with a shared transport budget."""
+
+    def __init__(self, api: ClusterAPI) -> None:
+        self.api = api
+        self.deadline = time.monotonic() + 20
+
+    def request(self, method: str, path: str, **kwargs: Any) -> tuple[int, bytes]:
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise ClusterUnreachableError("Cluster health reads exceeded their time budget")
+        kwargs["timeout"] = min(remaining, kwargs.get("timeout") or 10)
+        kwargs["max_response_bytes"] = 8 * 1024 * 1024
+        return self.api.request(method, path, **kwargs)
+
+    def close(self) -> None:
+        pass  # The underlying cached transport belongs to the caller.
+
+
+def _optional(fn: Any, api: ClusterAPI) -> tuple[Any, Obj]:
+    try:
+        value = fn(api)
+        return value, {
+            "state": "unavailable" if value is None else "available",
+            "message": "Metrics API unavailable or not installed" if value is None else None,
+        }
+    except PlatformError as exc:
+        return None, {
+            "state": "forbidden" if exc.details.get("http_status") == 403 else "unavailable",
+            "code": exc.code,
+            "message": exc.message,
+        }
 
 
 def version(api: ClusterAPI) -> Obj:
@@ -79,21 +115,28 @@ def events(
 
 def summary(api: ClusterAPI) -> Obj:
     """Full health summary. Raises ClusterUnreachableError/ClusterAuthError when the API can't be used."""
+    api = HealthAPI(api)
     ver = version(api)  # fail fast if unreachable
     with ThreadPoolExecutor(max_workers=4) as pool:
-        f_ready = pool.submit(readyz, api)
+        f_ready = pool.submit(_optional, readyz, api)
         f_nodes = pool.submit(nodes, api)
         f_pods = pool.submit(pods, api)
-        f_metrics = pool.submit(node_metrics, api)
-        ready, node_list, (pod_list, truncated), metrics = (
+        f_metrics = pool.submit(_optional, node_metrics, api)
+        (ready, readiness_source), node_list, (pod_list, truncated), (metrics, metrics_source) = (
             f_ready.result(),
             f_nodes.result(),
             f_pods.result(),
             f_metrics.result(),
         )
-    result = views.summarize(ver, ready, node_list, pod_list, metrics)
-    result["readyz_checks"] = ready[1]
+    result = views.summarize(ver, ready or (False, []), node_list, pod_list, metrics)
+    if ready is None:
+        result["api_ready"] = None
+        result["alerts"] = [a for a in result["alerts"] if not a["message"].startswith("API server not ready:")]
+        result["alerts"].append({"severity": "warning", "message": "API readiness could not be checked"})
+    result["readyz_checks"] = ready[1] if ready else []
     result["pods_truncated"] = truncated
+    result["sources"] = {"readiness": readiness_source, "metrics": metrics_source}
+    result["partial"] = truncated or readiness_source["state"] != "available" or metrics_source["state"] != "available"
     return result
 
 

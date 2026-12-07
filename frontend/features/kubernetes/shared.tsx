@@ -10,7 +10,8 @@ import { useSelectedCluster } from "@/components/layout/cluster-context";
 import { useCan } from "@/components/providers/auth";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ClusterStateBadge } from "@/features/clusters/cluster-state";
+import { HealthObservationNotice } from "@/features/clusters/health-observation";
+import { ClusterHealthBadge } from "@/features/clusters/cluster-state";
 import { ApiError } from "@/lib/api/client";
 import { useClusters } from "@/lib/api/hooks";
 import { isUnreachable, type ResourceUsage } from "@/lib/api/kube";
@@ -26,7 +27,7 @@ export function LiveError({ error, clusterId, onRetry }: { error: unknown; clust
         <CloudOff className="mt-0.5 size-5 shrink-0 text-amber-400" />
         <div className="space-y-1">
           <p className="font-medium text-amber-200">
-            {apiError.code === "cluster_auth_failed" ? "The cluster rejected the platform's credentials" : "The cluster's API server is unreachable"}
+            {apiError.details.category === "permission" ? "Kubernetes permission denied" : apiError.details.category === "tls" ? "TLS verification failed" : apiError.code === "cluster_auth_failed" ? "The cluster rejected the platform's credentials" : "The cluster's API server is unreachable"}
           </p>
           <p className="text-muted-foreground">{apiError.message}</p>
           <p className="text-muted-foreground">
@@ -129,8 +130,9 @@ export function ClusterScope({ children }: { children: (clusterId: string) => Re
           >
             <span className="flex items-center justify-between gap-2">
               <span className="font-medium">{c.name}</span>
-              <ClusterStateBadge state={c.lifecycle_state} />
+              <ClusterHealthBadge cluster={c} />
             </span>
+            <HealthObservationNotice observation={c.health_observation} observedAt={c.observed_at} hasData={Boolean(c.health)} error={c.health_error} />
             <span className="text-xs text-muted-foreground">
               {c.kubernetes_version ?? "unknown version"} · {c.health ? `${c.health.nodes.ready}/${c.health.nodes.total} nodes ready` : "not observed yet"}
               {c.observed_at && ` · ${formatRelative(c.observed_at)}`}

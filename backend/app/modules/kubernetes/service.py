@@ -34,6 +34,8 @@ from app.modules.infrastructure.models import ProviderConnection
 from app.modules.kubernetes import client as kclient
 from app.modules.kubernetes import kubeconfig, reads, security_report, views
 from app.modules.kubernetes.connection_guards import require_connection_idle
+from app.modules.kubernetes.health import observation
+from app.modules.kubernetes.health import timestamp as health_timestamp
 from app.modules.providers.registry import provider_registry
 from app.orchestration.models import Operation
 from app.orchestration.service import OperationService
@@ -171,6 +173,7 @@ def connection_target(session: Session, secret_store: SecretStore, cluster: Clus
 
 def record_observation(cluster: Cluster, summary: dict[str, Any] | None, error: PlatformError | None) -> None:
     detail = dict(cluster.status_detail or {})
+    detail["attempted_at"] = _now().isoformat()
     if summary is not None:
         trimmed = {k: v for k, v in summary.items() if k != "readyz_checks"}
         detail["health"] = trimmed
@@ -186,10 +189,38 @@ def record_observation(cluster: Cluster, summary: dict[str, Any] | None, error: 
             "code": error.code,
             "message": error.message,
             "observed_at": _now().isoformat(),
+            "category": error.details.get("category")
+            or (
+                "authentication"
+                if error.code == "cluster_auth_failed"
+                else "network"
+                if error.code == "cluster_unreachable"
+                else "error"
+            ),
         }
         if cluster.lifecycle_state in OBSERVABLE:
             cluster.lifecycle_state = ClusterLifecycleState.UNREACHABLE
     cluster.status_detail = detail
+
+
+def save_observation(
+    session: Session,
+    cluster: Cluster,
+    summary: dict[str, Any] | None,
+    error: PlatformError | None,
+    started: datetime,
+    connection: tuple[Any, ...],
+) -> None:
+    # Lock only after remote work; preserve concurrent lifecycle transitions and
+    # refuse results obtained with superseded connection material.
+    session.refresh(cluster, with_for_update=True)
+    changed = health_timestamp((cluster.status_detail or {}).get("connection_changed_at"))
+    current = (cluster.access_credential_id, cluster.api_server_override, cluster.tls_server_name)
+    if current != connection or (changed is not None and changed > started):
+        session.rollback()
+        raise InvalidStateError("The cluster connection changed during this health read; retry")
+    record_observation(cluster, summary, error)
+    session.commit()
 
 
 class KubernetesService:
@@ -312,16 +343,22 @@ class KubernetesService:
     # ------------------------------------------------------------------ live reads
 
     def health(self, principal: Principal, cluster_id: uuid.UUID) -> dict[str, Any]:
-        cluster, api = self.api(principal, cluster_id)
+        cluster = self.cluster(principal, cluster_id)
+        started = _now()
+        connection = (cluster.access_credential_id, cluster.api_server_override, cluster.tls_server_name)
         try:
+            _, api = self.api(principal, cluster_id)
             summary = reads.summary(api)
         except PlatformError as exc:
-            record_observation(cluster, None, exc)
-            self.session.commit()
+            save_observation(self.session, cluster, None, exc, started, connection)
             raise
-        record_observation(cluster, summary, None)
-        self.session.commit()
-        return summary
+        except Exception:
+            logger.exception("Live health read for cluster %s failed", cluster_id)
+            error = kclient.KubernetesAPIError("Cluster health could not be read; retry or inspect platform logs")
+            save_observation(self.session, cluster, None, error, started, connection)
+            raise error from None
+        save_observation(self.session, cluster, summary, None, started, connection)
+        return {**summary, "observation": observation(cluster.status_detail, source="live")}
 
     def nodes(self, principal: Principal, cluster_id: uuid.UUID) -> list[dict[str, Any]]:
         _, api = self.api(principal, cluster_id)
@@ -513,6 +550,13 @@ class KubernetesService:
         before = {"server_override": cluster.api_server_override, "tls_server_name": cluster.tls_server_name}
         cluster.api_server_override = server_override or None
         cluster.tls_server_name = tls_server_name or None
+        detail = dict(cluster.status_detail or {})
+        detail["connection_changed_at"] = _now().isoformat()
+        detail["health_error"] = {
+            "code": "connection_updated",
+            "message": "Connection settings changed; verification is pending",
+        }
+        cluster.status_detail = detail
         audit.record(
             self.session,
             principal=principal,
@@ -601,18 +645,26 @@ def probe_clusters(session_factory: sessionmaker[Session], secret_store: SecretS
             cluster = session.get(Cluster, cluster_id)
             if cluster is None or cluster.lifecycle_state not in OBSERVABLE:
                 return "skipped"
+            started = _now()
+            connection = (cluster.access_credential_id, cluster.api_server_override, cluster.tls_server_name)
             try:
                 summary = reads.summary(api_for(session, secret_store, cluster))
-                record_observation(cluster, summary, None)
+                error: PlatformError | None = None
                 result = "ok"
             except PlatformError as exc:
-                record_observation(cluster, None, exc)
+                summary, error = None, exc
                 result = "unreachable"
-            except Exception as exc:
+            except Exception:
                 logger.exception("Probe of cluster %s failed", cluster_id)
-                record_observation(cluster, None, PlatformError(str(exc)))
+                summary, error = (
+                    None,
+                    PlatformError("The health probe failed unexpectedly; retry or inspect platform logs"),
+                )
                 result = "unreachable"
-            session.commit()
+            try:
+                save_observation(session, cluster, summary, error, started, connection)
+            except InvalidStateError:
+                return "skipped"
             return result
 
     counts: dict[str, int] = {}

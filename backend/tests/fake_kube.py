@@ -111,6 +111,7 @@ class FakeKube:
         body: Any = None,
         content_type: str = "application/json",
         timeout: float | None = None,
+        max_response_bytes: int | None = None,
     ) -> tuple[int, bytes]:
         if self.unreachable:
             raise ClusterUnreachableError("Cannot reach the Kubernetes API (simulated)")

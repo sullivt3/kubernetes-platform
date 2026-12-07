@@ -18,6 +18,7 @@ from app.core.principal import Principal
 from app.modules.cluster_lifecycle.distributions.spec import ClusterSpec, MachineTemplate, Taint
 from app.modules.cluster_lifecycle.models import Cluster
 from app.modules.cluster_lifecycle.service import ClusterService
+from app.modules.kubernetes.health import observation
 from app.orchestration.service import OperationService
 
 router = APIRouter(prefix="/clusters", tags=["clusters"])
@@ -44,6 +45,7 @@ class ClusterOut(ApiModel):
     health: dict[str, Any] | None = None
     health_error: dict[str, Any] | None = None
     observed_at: str | None = None
+    health_observation: dict[str, Any] = Field(default_factory=dict)
 
 
 class ClusterNode(BaseModel):
@@ -92,6 +94,7 @@ def _summary(service: ClusterService, cluster: Cluster, counts: dict[uuid.UUID, 
     out.health = detail.get("health")
     out.health_error = detail.get("health_error")
     out.observed_at = detail.get("observed_at")
+    out.health_observation = observation(detail)
     out.node_count = counts.get(cluster.id) or (out.health or {}).get("nodes", {}).get("total", 0)
     active = service.active_operation(cluster.id)
     out.active_operation_id = active.id if active else None

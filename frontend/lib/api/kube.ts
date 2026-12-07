@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { ApiError, api, apiRequest } from "./client";
 import { queryKeys } from "./hooks";
-import type { OperationDetail } from "./types";
+import type { HealthObservation, OperationDetail } from "./types";
 
 export interface ResourceUsage {
   allocatable_m?: number;
@@ -26,7 +26,10 @@ export interface ClusterAlert {
 export interface ClusterHealth {
   version: string | null;
   platform?: string | null;
-  api_ready: boolean;
+  api_ready: boolean | null;
+  observation?: HealthObservation;
+  partial?: boolean;
+  sources?: Record<string, { state: string; code?: string; message?: string | null }>;
   nodes: { total: number; ready: number; not_ready: string[] };
   pods: { total: number; running: number; pending: number; failed: number; succeeded: number; problems: number; restarts: number };
   cpu: ResourceUsage;

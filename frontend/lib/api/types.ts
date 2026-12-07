@@ -220,8 +220,19 @@ export interface ClusterSummary {
   connected: boolean;
   /** Last observed health (periodic probe); see observed_at. */
   health: import("./kube").ClusterHealth | null;
-  health_error: { code: string; message: string; observed_at?: string; operation_id?: string } | null;
+  health_error: { code: string; message: string; observed_at?: string; operation_id?: string; category?: string } | null;
   observed_at: string | null;
+  health_observation?: HealthObservation;
+}
+
+export interface HealthObservation {
+  state: "current" | "stale" | "unknown" | "unavailable";
+  source: "stored" | "live";
+  observed_at: string | null;
+  evaluated_at: string;
+  age_seconds: number | null;
+  stale_after_seconds: number;
+  last_attempt_at: string | null;
 }
 
 export interface ClusterNode {

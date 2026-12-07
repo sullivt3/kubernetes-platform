@@ -17,6 +17,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ClusterDetail } from "@/lib/api/types";
+import { HealthObservationNotice } from "@/features/clusters/health-observation";
+import { useHealthClock } from "@/features/clusters/health-clock";
+import { observationState } from "@/features/clusters/health-status";
 import {
   useClusterHealth,
   useInstallMetricsServer,
@@ -87,17 +90,21 @@ export function ClusterOverview({ cluster }: { cluster: ClusterDetail }) {
   const canWrite = useCan("clusters.write");
   const health = useClusterHealth(cluster.id);
   const [metricsOpen, setMetricsOpen] = useState(false);
+  const now = useHealthClock();
   if (health.isLoading) return <Skeleton className="h-72" />;
   if (health.isError) return <LiveError error={health.error} clusterId={cluster.id} onRetry={() => health.refetch()} />;
   const h = health.data!;
   const checks = h.readyz_checks ?? [];
+  const current = observationState(h.observation, h.observation?.observed_at, true, false, now) === "current";
   return (
     <div className="space-y-6">
+      <HealthObservationNotice observation={h.observation} hasData={true} />
+      {h.partial && <div role="status" className="rounded-md border border-amber-500/30 p-3 text-sm text-amber-200">Partial health coverage.{h.pods_truncated && " Pod inventory is incomplete."}{Object.entries(h.sources ?? {}).filter(([, source]) => source.state !== "available").map(([name, source]) => <p key={name}>{name}: {source.message ?? source.state}</p>)}</div>}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Stat
           icon={PlugZap}
           label="API server"
-          value={h.api_ready ? "Ready" : "Not ready"}
+          value={h.api_ready === null ? "Unknown" : h.api_ready ? "Ready" : "Not ready"}
           tone={h.api_ready ? undefined : "danger"}
           detail={`${h.version} · ${checks.filter((c) => c.ok).length}/${checks.length} readiness checks`}
         />
@@ -128,9 +135,9 @@ export function ClusterOverview({ cluster }: { cluster: ClusterDetail }) {
             <CardDescription>Derived from live cluster state</CardDescription>
           </CardHeader>
           <CardContent>
-            {h.alerts.length === 0 ? (
+            {h.alerts.length === 0 && current && !h.partial ? (
               <p className="flex items-center gap-2 text-sm text-emerald-300"><CheckCircle2 className="size-4" /> No problems detected.</p>
-            ) : (
+            ) : h.alerts.length === 0 ? <p className="text-sm text-amber-300">{current ? "Health coverage is incomplete; no all-clear is available." : "No current alert assessment; displayed figures are last known."}</p> : (
               <ul className="space-y-2">
                 {h.alerts.map((a) => (
                   <li key={a.message} className="flex gap-2 text-sm">
@@ -175,7 +182,7 @@ export function ClusterSettings({ cluster, onDelete }: { cluster: ClusterDetail;
             <p className="text-sm text-muted-foreground">To replace a kubeconfig or expired credentials, open <Link className="text-primary underline underline-offset-4" href="/security/credentials">Security → Credentials</Link>, find the credential for this cluster (imports use cluster-{cluster.name}-kubeconfig), choose Replace, then return here to test the connection. Session cleanup and cluster operations must finish before replacement.</p>
             {cluster.health_error && (
               <p className="rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-sm text-amber-200">
-                {cluster.health_error.code === "credentials_updated" ? "Connection verification needed" : "Last connection attempt failed"}{cluster.health_error.observed_at ? ` (${formatDateTime(cluster.health_error.observed_at)})` : ""}: {cluster.health_error.message}
+                {["credentials_updated", "connection_updated"].includes(cluster.health_error.code) ? "Connection verification needed" : "Last connection attempt failed"}{cluster.health_error.observed_at ? ` (${formatDateTime(cluster.health_error.observed_at)})` : ""}: {cluster.health_error.message}
               </p>
             )}
             <div className="grid gap-4 md:grid-cols-2">

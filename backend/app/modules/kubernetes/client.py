@@ -85,6 +85,7 @@ class ClusterAPI(Protocol):
         body: Any = None,
         content_type: str = "application/json",
         timeout: float | None = None,
+        max_response_bytes: int | None = None,
     ) -> tuple[int, bytes]: ...
 
     def close(self) -> None: ...
@@ -122,11 +123,12 @@ class KubeClient:
             raise ClusterUnreachableError(f"Invalid API server URL '{target.server}'")
         self._base = target.server
         self._token = target.kubeconfig.token
+        self._connect_timeout = connect_timeout
         self._timeout = urllib3.Timeout(connect=connect_timeout, read=read_timeout)
         try:
             context = _ssl_context(target)
         except ssl.SSLError as exc:
-            raise ClusterAuthError(f"Invalid TLS material in kubeconfig: {exc}") from exc
+            raise ClusterAuthError(f"Invalid TLS material in kubeconfig: {exc}", details={"category": "tls"}) from exc
         pool_kwargs: dict[str, Any] = {
             "ssl_context": context,
             "retries": False,
@@ -168,13 +170,17 @@ class KubeClient:
                 body=payload,
                 headers=headers,
                 preload_content=max_response_bytes is None,
-                timeout=urllib3.Timeout(connect=self._timeout.connect_timeout, read=timeout) if timeout else None,
+                timeout=urllib3.Timeout(total=timeout, connect=min(self._connect_timeout, timeout), read=timeout)
+                if timeout
+                else None,
+                retries=False,
             )
         except urllib3.exceptions.SSLError as exc:
             raise ClusterUnreachableError(
                 f"TLS verification of {self.target.server} failed: {exc.reason if hasattr(exc, 'reason') else exc}. "
                 "If you reach the API through a different address, set the TLS server name to the name/IP in the "
                 "API server certificate.",
+                details={"category": "tls"},
             ) from exc
         except urllib3.exceptions.HTTPError as exc:
             raise ClusterUnreachableError(f"Cannot reach the Kubernetes API at {self.target.server}: {exc}") from exc
@@ -191,6 +197,10 @@ class KubeClient:
                     if len(chunks) > max_response_bytes:
                         raise KubernetesAPIError("Kubernetes response exceeded the configured size limit")
                 data = bytes(chunks)
+            except urllib3.exceptions.HTTPError as exc:
+                raise ClusterUnreachableError(
+                    "The Kubernetes API response could not be read within its limits"
+                ) from exc
             finally:
                 response.close()
                 response.release_conn()
@@ -198,8 +208,14 @@ class KubeClient:
             data = response.data
         if response.status in (401, 403):
             raise ClusterAuthError(
-                f"The Kubernetes API rejected the platform's credentials (HTTP {response.status})",
-                details={"path": path},
+                "The Kubernetes identity lacks permission for this request (HTTP 403)"
+                if response.status == 403
+                else "The Kubernetes API rejected the platform's credentials (HTTP 401)",
+                details={
+                    "path": path,
+                    "http_status": response.status,
+                    "category": "permission" if response.status == 403 else "authentication",
+                },
             )
         return response.status, data
 

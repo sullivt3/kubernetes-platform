@@ -23,7 +23,8 @@ import { ApiError } from "@/lib/api/client";
 import { useCluster, useDeleteCluster } from "@/lib/api/hooks";
 import type { ClusterDetail } from "@/lib/api/types";
 import { formatRelative } from "@/lib/format";
-import { ClusterStateBadge } from "./cluster-state";
+import { HealthObservationNotice } from "@/features/clusters/health-observation";
+import { ClusterHealthBadge } from "./cluster-state";
 import { WorkerPools } from "./worker-pools";
 
 const TABS = ["overview", "nodes", "namespaces", "pods", "events", "topology", "settings", "operations"] as const;
@@ -136,7 +137,7 @@ export function ClusterDetailView({ params }: { params: Promise<{ id: string }> 
         }
         actions={
           <>
-            <ClusterStateBadge state={c.lifecycle_state} />
+            <ClusterHealthBadge cluster={c} />
             {c.active_operation_id && (
               <Button asChild size="sm" variant="outline"><Link href={`/operations/${c.active_operation_id}`}>View progress</Link></Button>
             )}
@@ -151,6 +152,8 @@ export function ClusterDetailView({ params }: { params: Promise<{ id: string }> 
           onRetry={c.status_detail.operation_id ? () => router.push(`/operations/${c.status_detail.operation_id}`) : undefined}
         />
       )}
+
+      <HealthObservationNotice observation={c.health_observation} observedAt={c.observed_at} hasData={Boolean(c.health)} error={c.health_error} />
 
       <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
         <TabsList className="flex-wrap">

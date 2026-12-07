@@ -136,8 +136,9 @@ npm run build
 ## Documentation
 
 * [Phases 1–8 loose ends](documentation/phases-1-8-loose-ends.md): remaining functionality and validation, in the phase-by-phase table.
-* [Phase 1 completion plan](documentation/phase-1-completion-plan.md): Steps 1–2 complete; [acceptance checklist and evidence](documentation/phase-1-acceptance-checklist.md). Steps 3–10 have not started.
+* [Phase 1 completion plan](documentation/phase-1-completion-plan.md): Steps 1–3 complete; [acceptance checklist and evidence](documentation/phase-1-acceptance-checklist.md). Steps 4–10 have not started.
 * [Registering and reconnecting clusters](documentation/cluster-registration.md): supported kubeconfigs, import, credential replacement, connection troubleshooting and safe unregister.
+* [Cluster health and freshness](documentation/cluster-health.md): current/stale/unknown/unavailable observations, live versus stored data, partial coverage, isolation and validation evidence.
 * [Production readiness review](documentation/production-readiness-review.md): December 7 assessment, current dependency findings, release gates and a prioritized qualification plan. The current lab is not approved for general production or an HA claim.
 * [Architecture](documentation/architecture.md): module boundaries, orchestration engine, security model, structure decisions
 * [Configuration](documentation/configuration.md): every environment variable, key rotation

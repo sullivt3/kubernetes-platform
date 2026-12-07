@@ -1,6 +1,19 @@
+"use client";
+
 import { AlertTriangle, CheckCircle2, Clock, Loader2, Trash2, XCircle } from "lucide-react";
 
 import { StatusPill } from "@/components/common/status";
+import type { ClusterSummary } from "@/lib/api/types";
+import { useHealthClock } from "./health-clock";
+import { clusterObservation, OBSERVATION_LABEL } from "./health-status";
+
+export function ClusterHealthBadge({ cluster }: { cluster: ClusterSummary }) {
+  const state = clusterObservation(cluster, useHealthClock());
+  if (["active", "degraded", "unreachable"].includes(cluster.lifecycle_state) && state !== "current") {
+    return <StatusPill tone={state === "unknown" ? "neutral" : "warning"} icon={AlertTriangle}>{OBSERVATION_LABEL[state]}</StatusPill>;
+  }
+  return <ClusterStateBadge state={cluster.lifecycle_state} />;
+}
 
 export function ClusterStateBadge({ state }: { state: string }) {
   switch (state) {

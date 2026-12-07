@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, Boxes, CheckCircle2, CloudOff, Plus, Upload } from "lucide-react";
+import { AlertTriangle, Boxes, CheckCircle2, Plus, Upload } from "lucide-react";
 import Link from "next/link";
 
 import { EmptyState, ErrorState, Section } from "@/components/common/page";
@@ -9,11 +9,14 @@ import { useCan } from "@/components/providers/auth";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ClusterStateBadge } from "@/features/clusters/cluster-state";
+import { HealthObservationNotice } from "@/features/clusters/health-observation";
+import { ClusterHealthBadge } from "@/features/clusters/cluster-state";
 import { UsageBar } from "@/features/kubernetes/shared";
 import { useClusters } from "@/lib/api/hooks";
 import type { ClusterSummary } from "@/lib/api/types";
 import { formatRelative } from "@/lib/format";
+import { useHealthClock } from "@/features/clusters/health-clock";
+import { clusterObservation } from "@/features/clusters/health-status";
 
 function ClusterCard({ cluster }: { cluster: ClusterSummary }) {
   const h = cluster.health;
@@ -29,13 +32,12 @@ function ClusterCard({ cluster }: { cluster: ClusterSummary }) {
                 {cluster.observed_at && ` · observed ${formatRelative(cluster.observed_at)}`}
               </p>
             </div>
-            <ClusterStateBadge state={cluster.lifecycle_state} />
+            <ClusterHealthBadge cluster={cluster} />
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
-          {cluster.lifecycle_state === "unreachable" && cluster.health_error && (
-            <p className="flex gap-2 text-xs text-amber-300"><CloudOff className="size-4 shrink-0" /> {cluster.health_error.message}</p>
-          )}
+          <HealthObservationNotice observation={cluster.health_observation} observedAt={cluster.observed_at} hasData={Boolean(h)} error={cluster.health_error} />
+          {h?.partial && <p className="text-xs text-amber-300">Partial health coverage; open the cluster for source details.</p>}
           {!h && cluster.lifecycle_state !== "unreachable" && (
             <p className="text-sm text-muted-foreground">
               {cluster.connected ? "Waiting for the first health observation." : "Not connected yet."}
@@ -71,16 +73,18 @@ export function ClusterHealthSection() {
   const clusters = useClusters();
   const canWrite = useCan("clusters.write");
   const list = clusters.data ?? [];
+  const now = useHealthClock();
+  const allCurrent = list.every((c) => clusterObservation(c, now) === "current" && !c.health?.partial) && !clusters.isError;
   const alerts = list.flatMap((c) => [
-    ...(c.health?.alerts ?? []).map((a) => ({ ...a, cluster: c })),
-    ...(c.lifecycle_state === "unreachable" ? [{ severity: "critical" as const, message: "Cluster API unreachable", cluster: c }] : []),
+    ...(c.health?.alerts ?? []).map((a) => ({ ...a, message: `${clusterObservation(c, now) === "current" ? "" : "Last known: "}${a.message}`, cluster: c })),
+    ...(clusterObservation(c, now) !== "current" ? [{ severity: "warning" as const, message: c.health_error?.message ?? "Current health is unknown or stale", cluster: c }] : []),
   ]);
 
   return (
     <>
       <Section
         title="Cluster health & utilization"
-        description="Observed every minute from each cluster's API. Utilization shows live usage when metrics-server is installed, otherwise requested resources."
+        description="Stored API observations, normally refreshed every minute; stale after 180 seconds. Usage is measured when metrics are available, otherwise figures show requests."
       >
         {clusters.isLoading && <Skeleton className="h-48" />}
         {clusters.isError && <ErrorState error={clusters.error} onRetry={() => clusters.refetch()} />}
@@ -107,9 +111,9 @@ export function ClusterHealthSection() {
         <Section title="Alerts" description="From the latest observation of each cluster">
           <Card>
             <CardContent>
-              {alerts.length === 0 ? (
+              {alerts.length === 0 && allCurrent ? (
                 <p className="flex items-center gap-2 text-sm text-emerald-300"><CheckCircle2 className="size-4" /> No problems detected across {list.length} cluster(s).</p>
-              ) : (
+              ) : alerts.length === 0 ? <p className="text-sm text-amber-300">Current health coverage is incomplete; no all-clear is available.</p> : (
                 <ul className="space-y-2">
                   {alerts.map((a, i) => (
                     <li key={`${a.cluster.id}-${i}`} className="flex flex-wrap items-center gap-2 text-sm">

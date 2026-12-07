@@ -171,6 +171,11 @@ See [Cluster integrations](cluster-integrations.md) for configuration, ownership
 
 ### Cluster connectivity and live data
 
+Inventory/detail `health_observation` describes saved health freshness separately
+from lifecycle state. Direct health results include a live `observation`, optional
+source coverage and nullable readiness. See [cluster health](cluster-health.md)
+for the 180-second freshness contract, error categories and bounded-read behavior.
+
 See [Registering and reconnecting a cluster](cluster-registration.md) for supported
 authentication, the 512 KiB input limit, independent duplicate registrations,
 credential replacement and operation/session guards. Linked kubeconfig replacement

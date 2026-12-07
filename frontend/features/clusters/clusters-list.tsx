@@ -10,7 +10,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useClusters } from "@/lib/api/hooks";
 import { formatRelative } from "@/lib/format";
-import { ClusterStateBadge } from "./cluster-state";
+import { HealthObservationNotice } from "@/features/clusters/health-observation";
+import { ClusterHealthBadge } from "./cluster-state";
 
 export function ClustersList() {
   const clusters = useClusters();
@@ -70,11 +71,12 @@ export function ClustersList() {
                   <TableRow key={c.id} className="group">
                     <TableCell>
                       <Link href={`/kubernetes/clusters/${c.id}`} className="font-medium group-hover:underline">{c.name}</Link>
+                      <HealthObservationNotice observation={c.health_observation} observedAt={c.observed_at} hasData={Boolean(c.health)} error={c.health_error} />
                       {c.description && <p className="max-w-64 truncate text-xs text-muted-foreground">{c.description}</p>}
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-2">
-                        <ClusterStateBadge state={c.lifecycle_state} />
+                        <ClusterHealthBadge cluster={c} />
                         {c.active_operation_id && (
                           <Link href={`/operations/${c.active_operation_id}`} className="text-xs text-sky-400 hover:underline">progress</Link>
                         )}

@@ -95,6 +95,7 @@ Clusters created by the platform use the distinct **Delete** lifecycle instead.
 The Step 2 implementation is covered by registration, TLS/transport, API,
 credential, session, connection-recovery and tenant/role regressions. The
 [Phase 1 acceptance checklist](phase-1-acceptance-checklist.md) records the final
-check results and bounded live evidence. General health freshness, inventory
-completeness, dashboard and resource search are subsequent Phase 1 steps.
-This connection milestone does not establish production or HA readiness.
+check results and bounded live evidence. Health freshness was subsequently
+completed in Step 3; see [cluster health and freshness](cluster-health.md).
+Inventory completeness, broader dashboard/utilization and resource search remain
+subsequent Phase 1 steps. These milestones do not establish production or HA readiness.

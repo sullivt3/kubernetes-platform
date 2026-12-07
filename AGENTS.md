@@ -22,9 +22,9 @@ recovery handoffs below, plus
 entries are historical and their pending-work instructions are superseded by
 Thomas’s authorization of these features. Migration head is 0023.
 
-**Phase 1 closure update:** Steps 1–2 are complete. See the December 7 Step 2
-handoff below and `documentation/phase-1-acceptance-checklist.md`. Steps 3–10
-remain unstarted; await Thomas's instruction before health/freshness work.
+**Phase 1 closure update:** Steps 1–3 are complete. See the December 7 Step 3
+handoff below and `documentation/phase-1-acceptance-checklist.md`. Steps 4–10
+remain unstarted; await Thomas's instruction before inventory-consistency work.
 
 ## Product goal
 
@@ -2191,6 +2191,67 @@ remain unresolved. Thomas subsequently authorized committing and pushing the
 pending Steps 1–2 implementation, tests, documentation and evidence records.
 **Step 3 not started; await authorization before continuing implementation.**
 
+## December 7, 2026: Phase 1 Step 3 health/freshness complete
+
+Thomas authorized Step 3. Implemented the observation contract in
+`documentation/cluster-health.md`; acceptance 04a–04d is checked with bounded
+evidence. Steps 4–10 remain unstarted. Do not start inventory consistency, search,
+broader dashboard/utilization work or production remediation automatically.
+
+`kubernetes/health.py` evaluates saved health separately from lifecycle state:
+current at age ≤180 seconds, stale above 180, unknown with no usable successful
+timestamp/data, unavailable after error or pending connection verification.
+Inventory/detail responses add `health_observation`; live health adds `observation`
+with source live. Separate attempt/success timestamps and retained last-known
+figures remain visible. Freshness is evaluated on reads and by a shared browser
+five-second clock, even without successful refreshes. Dashboard/list/detail/picker
+badges cannot indefinitely present stale operational health as Active, and alerts
+cannot give an all-clear with stale/unknown/unavailable/partial coverage.
+
+Readiness and metrics have explicit source status. Unreadable readiness is null/
+unknown and degraded; missing/denied/failed metrics retain core health with usage
+unavailable and partial-source explanation. Pod truncation also marks partial.
+Core inventory failure retains the last successful summary with a separate error.
+HTTP 401/403 and TLS failures carry distinguishable categories; unexpected failures
+use safe saved/HTTP messages. Inventory truncation/rollup completeness and deeper
+metric-sample coverage/age qualification remain Steps 4–5, not closed by this work.
+
+Health transport shares a 20-second budget across paginated/parallel reads, with
+per-call remaining-budget limits capped at ten seconds and 8 MiB responses. This
+is not certification of a universal provider credential-refresh/network RTO.
+Independent probes commit before blocked peers; list/detail inventory remains
+database-only. Save acquires a fresh cluster row lock after remote work, preserving
+concurrent upgrades/deletions. Connection edits and linked credential replacement
+record `connection_changed_at`; older in-flight observations are rejected (409
+for live reads, skipped by probes) rather than restoring superseded health.
+
+Final verification: **149 backend tests** across health/Kubernetes/registration/
+API/identity; Ruff check/format; Mypy **215 source files**; frontend type/lint/
+**57 tests across ten files**/production build passed. Controlled-clock tests cover
+the exact boundary and unknown timestamps; concurrency cases cover lifecycle
+changes, credential rotation and healthy probe commit before slow-peer release.
+One existing TestClient/httpx deprecation warning remains.
+
+Live/browser checks passed with a temporary registration sharing the original
+credential only on the server: real stale API metadata/dashboard/list labels,
+frozen-response browser-clock aging, fixture-only unreachable address returning
+503 with retained data while original cluster health/platform readiness stayed
+200, operator error views and administrator/viewer recovery/live source labels.
+Clock aging was simulated; no real three-minute scheduler outage was claimed.
+Fixture unregistered/shared original credential retained; test logins logged out.
+Original endpoint/settings/ciphertext unchanged; Fedora **2 Ready nodes/17 healthy
+active pods**, no active operations/sessions, backups paused and replication deferred.
+
+Native API/worker/scheduler reloaded while idle without configuration changes;
+one process per role and UI/API readiness verified. PID handoff remains
+`.tools/notifications-validation/local-pids.json`. UI now
+`kplatform-test-ui:phase1-step3`; exact stopped rollout container removed after
+success. Ignored evidence: `.tools/phase1-step3-validation/` and `.tools/step3-*`.
+No migration/dependency/host/network/workload changes or new production/HA claim.
+Review findings remain open. Thomas subsequently authorized committing and pushing
+the completed Step 3 implementation, tests, documentation and evidence records.
+**Step 4 not started; await authorization before further implementation.**
+
 ## Documentation entry points
 
 **December 6, 2026 priority update:** Thomas explicitly deferred repository
@@ -2208,11 +2269,13 @@ separate work; do not start another drill or feature automatically.
 - `documentation/phases-1-8-loose-ends.md`: phase-by-phase loose-ends table and
   functional-scope boundaries.
 - `documentation/phase-1-completion-plan.md`: ten-step Phase 1 completion plan;
-  Steps 1–2 complete; Steps 3–10 awaiting authorization.
+  Steps 1–3 complete; Steps 4–10 awaiting authorization.
 - `documentation/phase-1-acceptance-checklist.md`: requirement/source/test mapping,
-  supported connection methods, measurable acceptance and Steps 1–2 completion evidence.
+  supported connection methods, measurable acceptance and Steps 1–3 completion evidence.
 - `documentation/cluster-registration.md`: supported import inputs/authentication,
   address/TLS settings, credential replacement/reconnect, duplicates and unregister.
+- `documentation/cluster-health.md`: observation freshness/source contract, partial
+  source handling, failure/recovery, bounded reads and concurrency/isolation evidence.
 - `documentation/production-readiness-review.md`: current release decision,
   dependency-audit findings and PR-01–PR-10 acceptance/qualification plan.
 - `documentation/command-center-connection-recovery.md`: reviewed same-cluster API

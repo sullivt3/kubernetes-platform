@@ -140,6 +140,7 @@ class CredentialService:
                 cluster.api_endpoint = resolved.server
                 cluster.kubeconfig_context = context
                 detail = dict(cluster.status_detail or {})
+                detail["connection_changed_at"] = datetime.now(UTC).isoformat()
                 detail.pop("health", None)
                 detail.pop("observed_at", None)
                 detail["health_error"] = {

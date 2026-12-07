@@ -1,11 +1,11 @@
 # Phase 1 completion plan
 
-Recorded December 7, 2026. **Status: Steps 1–2 complete; Steps 3–10 not started.**
+Recorded December 7, 2026. **Status: Steps 1–3 complete; Steps 4–10 not started.**
 Step 1's inspection/documentation deliverable is the
 [Phase 1 acceptance checklist](phase-1-acceptance-checklist.md), including source/
 test mapping, supported connection methods, gaps and measurable completion criteria.
-Thomas subsequently authorized Step 2, which is implemented and validated below.
-Await authorization before proceeding to Step 3. Preserve the existing implementation
+Thomas subsequently authorized Steps 2–3, implemented and validated below.
+Await authorization before proceeding to Step 4. Preserve the existing implementation
 and environment.
 
 The plan has **10 focused steps to close Phase 1 completely**. Most of its
@@ -66,6 +66,17 @@ UI requirements. The original nine core items are:
    changing the cluster itself.
 
 3. **Make health and freshness reporting reliable**
+
+   **Completed December 7, 2026.** Shared observation metadata distinguishes
+   current/stale/unknown/unavailable health; cached browser data ages without a
+   successful refresh. Saved/live source labels, last-known/error handling,
+   optional-source coverage and bounded reads are implemented. Health saves
+   preserve concurrent lifecycle transitions and reject results from superseded
+   connections. See [cluster health](cluster-health.md) and the
+   [Step 3 evidence](phase-1-acceptance-checklist.md#step-3-completion-record).
+   Validation: 149 backend regressions, Ruff/Mypy, frontend type/lint/57 tests/
+   production build, controlled-clock browser checks and real unreachable-fixture
+   recovery with the original Fedora cluster preserved. Step 4 remains unstarted.
 
    Clearly distinguish current observations, stale observations, unavailable
    data, authentication failures, and network failures. Ensure an unreachable
