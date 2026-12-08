@@ -136,9 +136,9 @@ npm run build
 ## Documentation
 
 * [Phases 1–8 loose ends](documentation/phases-1-8-loose-ends.md): remaining functionality and validation, in the phase-by-phase table.
-* [Phase 1 completion plan](documentation/phase-1-completion-plan.md): Steps 1–9 complete; [acceptance checklist and evidence](documentation/phase-1-acceptance-checklist.md). Step 10 has not started.
+* [Phase 1 completion plan](documentation/phase-1-completion-plan.md): All ten steps complete; [acceptance checklist and evidence](documentation/phase-1-acceptance-checklist.md). [Phase 1 closure and usage](documentation/phase-1-closure.md) records supported scope and limits.
 * [Automated Phase 1 acceptance](documentation/phase-1-automated-acceptance.md): requirement-to-test mapping, isolated API regression command and maintained fixture UI runner; live qualification remains separate.
-* [Phase 1 live validation](documentation/phase-1-live-validation.md): verified certificate/token imports, three-role Fedora UI/API reads, isolated forwarding failure/recovery and cleanup; final closure review remains Step 10.
+* [Phase 1 live validation](documentation/phase-1-live-validation.md): verified certificate/token imports, three-role Fedora UI/API reads, isolated forwarding failure/recovery and cleanup; final closure is recorded separately from production readiness.
 * [Dashboard and utilization](documentation/dashboard-utilization.md): registered SSH liveness, workload coverage, activity/operations, measured CPU/memory versus requests/capacity, and selected-cluster filesystem measurements with explicit freshness and source limits.
 * [Resource-search backend](documentation/resource-search.md): authorized metadata search with selected/broader scope, bounded remote reads and explicit partial coverage. [Global search](documentation/global-search.md) now adds grouped results, explicit scope and pinned navigation.
 * [Registering and reconnecting clusters](documentation/cluster-registration.md): supported kubeconfigs, import, credential replacement, connection troubleshooting and safe unregister.
@@ -169,7 +169,7 @@ npm run build
 | 0 | Foundation ✅ |
 | 3 | SSH machines, inspection, network discovery, local Docker provider, Proxmox VE (preview), cloud foundations (preview) ✅ |
 | 4 | kubeadm installation engine, cluster create/delete, provisioning during install, kube-vip HA, node add/remove, node management, post-install smoke test ✅ |
-| 1 | Dashboard and cluster connectivity: import, live health/nodes/namespaces/pods/events, utilization ✅ |
+| 1 | Complete within [documented scope](documentation/phase-1-closure.md): dashboard, certificate/token import/reconnect, health/nodes/namespaces/pods/events/detail, utilization and bounded global resource search; all ten closure steps verified. Production/HA qualification remains separate. |
 | 2 | Kubernetes workload management: resources, YAML apply with dry-run diff, logs, terminal ✅ |
 | 5 | kubeadm upgrades, cloud VM provisioning, autoscaling policies, AWS load balancers, managed EKS/AKS/GKE create/delete/scale/upgrade; overdue Kind/k3d, K3s/RKE2 and vSphere paths implemented as preview; creation wizard VM, CNI and storage wiring |
 | 6 | Networking and storage ✅: resource management, live DNS diagnostics, PV/PVC, StorageClasses, CSI inventory and NFS CSI install/reconcile/remove (preview); ResourceQuotas and LimitRanges |

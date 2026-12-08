@@ -462,8 +462,12 @@ migrations. Validation happens in the application.
   * Every data view implements loading, error (with retry), empty and success states.
 * **Live updates:** `LiveUpdatesProvider` subscribes to the organization change feed and invalidates queries. If
   the feed is unavailable, queries fall back to polling, and the top bar shows which mode is active.
-* **Navigation:** `lib/navigation.ts` is the single source of truth for the sidebar, search and the planned-feature
-  route.
+* **Navigation:** `lib/navigation.ts` supplies the sidebar, local page-search entries and planned-feature
+  routes. Global search also retains recent-operation matches and queries the authenticated
+  `modules/resource_search` backend for bounded resource metadata. Its client aborts obsolete
+  requests, shows source coverage and opens UUID/cluster/namespace/name/UID-pinned destinations;
+  replaced targets hide their controls. See [global search](global-search.md) and
+  [Phase 1 closure](phase-1-closure.md).
   * Items not yet implemented carry a `phase` and are served by `app/[...slug]`, which shows an explicit
     "planned for Phase N" page. Nothing simulates functionality.
   * Tests guarantee that every implemented item has a real page.

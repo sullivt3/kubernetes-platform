@@ -7,7 +7,7 @@ This document records the remaining work; it does not authorize implementation.
 
 | Area | What remains |
 |---|---|
-| **Phase 1: qualification** | Steps 6–7 resource search and Step 8 targeted automated acceptance are complete. Step 9 bounded Fedora live qualification passed. Step 10 Phase 1 closure review remains. |
+| **Phase 1: complete within scope** | No functional closure items remain. All ten steps are complete; [final evidence, usage and limits](phase-1-closure.md) distinguish the supported lab qualification from open production/HA/provider/storage release gates. |
 | **Phase 2: workload UI** | Deployment creation has a guided form; most other resources use YAML/templates. Broader forms and a generic API-resource explorer remain unfinished. |
 | **Phases 3–5: infrastructure/lifecycle** | Preview integrations need real-environment validation. HA creation, upgrades, node replacement and failure recovery need qualification on the combinations we intend to support. |
 | **Phase 6: storage** | Velero needs a real workload-volume restore test against the intended storage provider. Additional CSI installers are optional extensions. |
@@ -24,7 +24,7 @@ supported deployment without expanding every optional feature while release
 blockers remain unresolved.
 
 The [Phase 1 completion plan](phase-1-completion-plan.md) breaks the first phase
-into ten focused steps. Steps 1–9 are complete; Step 10 remains. The linked acceptance checklist distinguishes implementation, test evidence and remaining qualification.
+into ten focused steps. All ten steps are complete within the [closure contract](phase-1-closure.md). The linked acceptance checklist distinguishes implementation, test evidence and remaining qualification.
 The separate [production readiness review](production-readiness-review.md) tracks
 dependency findings and release gates `PR-01`–`PR-10`; phase completion does not
 remove those gates. [Phase 8 remaining work](phase-8-remaining.md) retains the

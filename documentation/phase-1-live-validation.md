@@ -3,7 +3,8 @@
 Completed December 8, 2026 against baseline `16b24c9`. This qualifies the supported
 Phase 1 flows in the existing local management environment and two-node Fedora
 cluster. It is not a production/HA certification, provider matrix test or actual
-Fedora control-plane outage. Step 10's final closure review remains unstarted.
+Fedora control-plane outage. The subsequent [Step 10 closure review](phase-1-closure.md) records functional
+completion under these qualification limits.
 
 ## Environment and isolation
 
@@ -79,7 +80,7 @@ hostname/IP. A supplemental browser assertion was corrected to use the actual
 Pod link instead of a button. Both were harness corrections; no application fix
 was required.
 
-Step 9 is complete within this scope. Step 10 must reconcile the final requirement/
-evidence matrix, supported limits and remaining qualification before declaring
-Phase 1 closed. Existing production review findings and the deferred independent
+Step 9 is complete within this scope. The subsequent [Step 10 review](phase-1-closure.md)
+reconciles the final requirement/evidence matrix, supported limits and usage and
+declares functional Phase 1 complete. Existing production review findings and the deferred independent
 backup repository remain unchanged.

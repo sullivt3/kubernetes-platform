@@ -71,5 +71,6 @@ atomic concurrency precondition for every existing mutation API.
 See the [Step 7 acceptance record](phase-1-acceptance-checklist.md#step-7-completion-record)
 for automated and live evidence, including controlled failure/cancellation and
 cross-cluster fixtures. The Fedora checks are read-only and do not establish
-production latency or broad multi-cluster/HA qualification. Steps 8–10 still
-cover targeted acceptance gaps, broader end-to-end qualification and Phase 1 closure.
+production latency or broad multi-cluster/HA qualification. Steps 8–10 subsequently
+completed automated acceptance, bounded live validation and the
+[Phase 1 closure review](phase-1-closure.md). Production qualification remains separate.

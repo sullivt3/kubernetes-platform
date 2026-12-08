@@ -7,6 +7,10 @@ local recovery milestones are complete within their documented scope. Release
 engineering, a production deployment contract, independent recovery and target
 qualification still need closure.
 
+**December 8 functional milestone:** [Phase 1 is closed within its supported scope](phase-1-closure.md).
+That documentation/evidence review did not rerun this dependency audit or close
+any production finding below. The release decision remains unchanged.
+
 This is a repository and read-only local-environment review. It is not a penetration
 test, compliance certification, fresh full regression run or authorization to deploy.
 No application dependencies/configuration were changed, no services were restarted,

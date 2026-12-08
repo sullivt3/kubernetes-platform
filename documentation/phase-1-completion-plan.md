@@ -1,12 +1,13 @@
 # Phase 1 completion plan
 
-Recorded December 7, 2026. **Status: Steps 1–9 complete; Step 10 not started.**
+Recorded December 7; closed December 8, 2026. **Status: all ten steps complete.**
+See the [final Phase 1 scope/evidence/usage record](phase-1-closure.md).
 Step 1's inspection/documentation deliverable is the
 [Phase 1 acceptance checklist](phase-1-acceptance-checklist.md), including source/
 test mapping, supported connection methods, gaps and measurable completion criteria.
-Thomas subsequently authorized Steps 2–9, implemented and validated below.
-Await authorization before proceeding to Step 10. Preserve the existing implementation
-and environment.
+Thomas subsequently authorized Steps 2–10, implemented and validated below.
+Phase 1 is functionally closed. Await authorization before any next workstream;
+preserve the existing implementation, environment and qualification limits.
 
 The plan has **10 focused steps to close Phase 1 completely**. Most of its
 foundation already exists; the work is finishing missing functionality, correcting
@@ -242,7 +243,8 @@ UI requirements. The original nine core items are:
    17 healthy active Pods and paused backups verified. See
    [live evidence and limits](phase-1-live-validation.md). Metrics-server was
    unavailable; measured filesystem data and honest CPU/memory fallback passed.
-   No application change or broader production/HA approval. Step 10 is unstarted.
+   No application change or broader production/HA approval. Step 10 was subsequently
+   completed below.
 
    Validate the complete experience against Fedora using administrator, operator,
    and viewer accounts. Exercise registration, dashboard observations, resource
@@ -256,6 +258,15 @@ UI requirements. The original nine core items are:
    and the environment returns to its original healthy state.
 
 10. **Close Phase 1 in the documentation**
+
+    **Completed December 8, 2026.** All 39 acceptance criteria reviewed and
+    linked to implementation, automated and live/fixture evidence. Published the
+    [completed requirement matrix, supported behavior, limits and usage](phase-1-closure.md).
+    Reconciled current checklist/roadmap/guides/README/handoff; dated historical
+    entries remain explicitly historical. No required Phase 1 feature is deferred.
+    This closes functional Phase 1, not production hardening or HA/provider/storage
+    qualification. No new suite/drill or application change was necessary; only
+    documentation consistency checks ran. Further work needs Thomas's instruction.
 
     Publish the completed requirement/evidence matrix, supported behavior,
     remaining explicit limitations, and usage instructions. Update the roadmap

@@ -22,9 +22,9 @@ recovery handoffs below, plus
 entries are historical and their pending-work instructions are superseded by
 Thomas’s authorization of these features. Migration head is 0023.
 
-**Phase 1 closure update (December 8):** Steps 1–9 are complete. See the Step 9
-handoff below and `documentation/phase-1-acceptance-checklist.md`. Step 10 remains
-unstarted; await Thomas's instruction before declaring Phase 1 closed.
+**Phase 1 closure update (December 8):** all ten steps and 39 criteria are complete
+within `documentation/phase-1-closure.md`. See the latest Step 10 handoff below.
+This is functional closure, not production/HA approval; await Thomas's next instruction.
 
 ## Product goal
 
@@ -2561,6 +2561,52 @@ production/HA approval. Ignored evidence `.tools/phase1-step9-validation/` inclu
 preflight/live/views/postflight metadata and private drivers. Step 10 owns final
 matrix reconciliation and closure; existing production findings remain open.
 
+## December 8, 2026: Phase 1 Step 10 closure complete
+
+Thomas authorized committing/pushing Step 9, then completing Step 10. Step 9 is
+on GitHub as `4849364`; Step 8 as `16b24c9`. **Phase 1 is functionally complete:
+all ten steps and 39 acceptance criteria passed within the documented contract.**
+No required Phase 1 item is deferred. Final matrix, evidence, limits and usage:
+`documentation/phase-1-closure.md`; checklist Step 10 records the decision.
+Thomas subsequently authorized committing and pushing this Phase 1 closure
+milestone. **Await Thomas's next instruction; do not start another feature, phase,
+drill or production hardening automatically.**
+
+Reviewed criteria against the existing 247-backend/72-frontend Step 8 checks,
+three-role maintained fixture UI runner, earlier targeted browser tests and Step 9
+real Fedora certificate/token import, four worker operations, three-role reads/
+navigation, forwarding fault/recovery and cleanup. No new suite, audit or live drill
+was run for documentation closure. Corrected stale current matrix/plan/README/
+loose-ends/guide status and architecture's resource-search description; historical
+dated handoffs remain snapshots, not pending-work instructions.
+
+Supported generic imports remain embedded CA plus certificate/key or bearer token
+over verified HTTPS; external files/auth plugins/insecure transports are rejected.
+No automatic generic token renewal. Health/SSH and metric sample freshness, partial
+inventory lower bounds and measured-vs-requested resources remain explicit. Search
+is bounded metadata enumeration (six-second budget/eight registrations/500 objects
+per source, four in flight per request/eight per process, 50 UI hits/ten per kind),
+not an exhaustive index. Live CPU/memory readings were unavailable in Fedora;
+fixture accuracy and live fallback evidence are separately identified. Existing
+Prometheus filesystem measurements passed; no addon was installed. Relay-fault
+qualification used independent access paths to one physical Fedora cluster,
+not actual control-plane loss, general latency SLOs or multi-cluster HA.
+
+Production review findings remain open; the review now links functional closure
+without changing its release decision or presenting a new dependency audit.
+Later-phase forms/explorer, provider/HA/storage qualification, administration and
+integration work remain in the loose-ends table. Independent repository replication
+stays deferred; leave monitoring backup schedules paused. Do not regenerate the
+dated Help/PDF overview solely to change historical claims.
+
+No application/dependency/migration/configuration/host/network/workload/backup
+change for Step 10. Last tested environment is Step 9's unchanged original settings,
+two Ready nodes/17 healthy active Pod identities, no fixtures or active work/sessions,
+UI/API/native roles healthy. UI `kplatform-test-ui:phase1-step8`; PID handoff remains
+`.tools/notifications-validation/local-pids.json`. This is as-tested evidence,
+not a continuing availability guarantee. Step 10 checks cover criteria uniqueness,
+source/evidence/file/anchor links, stale-current-status review and diff/secret patterns.
+
 ## Documentation entry points
 
 **December 6, 2026 priority update:** Thomas explicitly deferred repository
@@ -2577,10 +2623,12 @@ separate work; do not start another drill or feature automatically.
 - `README.md`: product status, setup, checks and phase roadmap.
 - `documentation/phases-1-8-loose-ends.md`: phase-by-phase loose-ends table and
   functional-scope boundaries.
+- `documentation/phase-1-closure.md`: final requirement/evidence matrix, supported
+  behavior/limits, usage, exclusions and production-readiness separation.
 - `documentation/phase-1-completion-plan.md`: ten-step Phase 1 completion plan;
-  Steps 1–9 complete; Step 10 awaiting authorization.
+  All ten steps complete within the closure contract; further work awaits instruction.
 - `documentation/phase-1-acceptance-checklist.md`: requirement/source/test mapping,
-  supported connection methods, measurable acceptance and Steps 1–9 completion evidence.
+  supported connection methods, measurable acceptance and Steps 1–10 completion evidence.
 - `documentation/phase-1-live-validation.md`: certificate/token imports, three-role
   Fedora reads, forwarding-endpoint failure/recovery, cleanup and qualification limits.
 - `documentation/phase-1-automated-acceptance.md`: acceptance/test mapping,

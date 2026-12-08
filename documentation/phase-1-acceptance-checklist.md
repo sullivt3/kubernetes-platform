@@ -10,12 +10,13 @@
 **Step 7 status: complete — global resource search and pinned navigation recorded below.**
 **Step 8 status: complete — targeted automated acceptance and reproducible UI runner recorded below.**
 **Step 9 status: complete — bounded live Fedora import/read/failure/recovery evidence recorded below.**
-**Phase 1 completion: not yet established. Step 10 remains unstarted.**
+**Step 10 status: complete — final requirement/evidence and supported-scope review recorded below.**
+**Phase 1 completion: established December 8, 2026, within the [closure contract](phase-1-closure.md).**
 
 Step 1 was inspection/documentation only, with no application changes or tests.
-Thomas subsequently authorized Steps 2–9. Their checks and implementation are recorded
-below; older test anchors remain identified separately. Unchecked acceptance items
-require review and recorded verification during the later authorized steps.
+Thomas subsequently authorized Steps 2–10. Their checks and implementation are recorded
+below; older test anchors remain identified separately. All criteria now have
+recorded evidence under the closure contract; no required item remains unchecked.
 
 The original Phase 1 contains nine requirements: dashboard, cluster registration,
 existing-cluster connectivity, health, nodes, namespaces, pods, utilization and
@@ -24,21 +25,25 @@ original UI requirements, included by the [ten-step completion plan](phase-1-com
 
 ## Requirement-to-implementation matrix
 
-Paths in this table are repository-relative. “Existing” identifies code and test
-coverage found by inspection, not a fresh assertion that every acceptance item passes.
+The ten requirement groups below cover all 39 checked criteria. “Complete” means
+functional completion under the [supported scope and limits](phase-1-closure.md),
+not production/HA approval. The [automated map](phase-1-automated-acceptance.md)
+identifies individual suites; [live validation](phase-1-live-validation.md) separates
+real Fedora results from controlled fixtures. Dated step records below preserve
+historical snapshots; the closure decision supersedes their old pending-work notes.
 
-| ID / requirement | Existing UI | Existing backend | Existing coverage / remaining gap | Delivery steps |
-|---|---|---|---|---|
-| P1-01 Dashboard | `frontend/features/dashboard/dashboard.tsx`, `cluster-health.tsx`, `overview-sections.tsx`, `storage-overview.tsx` | Readiness, registered machines, cluster observations, audit, operations, fixed monitoring metric | Step 5 source/coverage and stale/partial/error checks, role/browser validation and selected-cluster live filesystem query passed. Broader integrated qualification remains Steps 8–9. | 3, 5, 8, 9 |
-| P1-02 Cluster registration | `frontend/features/kubernetes/import-cluster.tsx` | `api/routes/cluster_live.py`; `kubernetes/kubeconfig.py`; `KubernetesService.inspect_kubeconfig/import_cluster` | `test_kubernetes.py`: parser/context/auth/minification, inspect/import/validation tests. Step 2 browser/file/context/error and duplicate-registration checks passed; see the completion record below. | 2, 8, 9 |
-| P1-03 Existing-cluster connectivity | Import/settings/connection recovery components | `kubernetes/client.py`, `service.py`, `workflows.py`; credential update API | Existing TLS/client-cert/auth/unreachable/reconnect tests; connection recovery regressions and live drills. Step 2 token replacement/cache/reconnect validation passed without broadening authentication support; health freshness remains Step 3. | 2, 3, 8, 9 |
-| P1-04 Cluster health | Dashboard cards, cluster overview, `ClusterStateBadge`, `LiveError` | `reads.summary`, `record_observation`, `probe_clusters`; live `/health` | Step 3 freshness, retained-failure, optional-source and isolation checks passed. Step 5 dashboard/source-completeness checks passed; integrated qualification remains Steps 8–9. | 3, 5, 8, 9 |
-| P1-05 Nodes | `frontend/features/kubernetes/resources.tsx`, cluster node views | `reads.nodes`, `KubernetesService.nodes/node`; node endpoints | Step 4 preserves Node/Pod limits, optional-source failures, count scopes and detail/navigation identity; Step 5 adds measured sample freshness, capacity and request completeness. | 4, 8, 9 |
-| P1-06 Namespaces | `NamespacesTable` and existing namespace filters | `reads.namespaces`, `KubernetesService.namespaces` | Existing live-read tests. Step 4 namespace/Pod coverage, totals, empty/error states, filtering and context checks passed. | 4, 8, 9 |
-| P1-07 Pods | Cluster `PodsTable`; workload resource table/detail | `reads.pods`, `KubernetesService.pods`; existing workload read API | Existing live-read/status/filter tests and workload tests. Step 4 inventory/deep-link/filter checks passed; Step 7 search groups and pinned resource navigation passed. | 4, 7, 8, 9 |
-| P1-08 Resource utilization | `UsageBar`, overview/node views; dashboard storage | `usage.samples`, `reads.node_metrics`, `views.node_usage/summarize`, fixed monitoring metric | Step 5 validates timestamps/windows/quantities, complete aggregates, independent CPU/memory coverage and request completeness; frontend aging and filesystem source boundaries verified. | 3, 5, 8, 9 |
-| P1-09 Cluster detail pages | `frontend/features/clusters/cluster-detail.tsx`, `cluster-panels.tsx`, resource views | Cluster detail, health/nodes/namespaces/pods/events/topology/connection routes | Existing API, permission and navigation coverage plus prior browser checks. Step 4 selected-cluster/deep-link/filter/refresh checks passed; Step 7 adds validated pinned resource routes and replacement-UID handling. | 2, 4, 7, 8, 9 |
-| P1-10 Global resource search — carryover | `frontend/components/layout/global-search.tsx`, `features/search/`: pages/operations and grouped resource results | `GET /search/resources`; `modules/resource_search/service.py` | Steps 6–7 backend matching/scope/limits/partial coverage, UI grouping/cancellation and pinned navigation passed; broader qualification remains Steps 8–10. | 6, 7, 8, 9 |
+| Requirement / criteria | Final delivery | Evidence / qualification boundary | Status |
+|---|---|---|---|
+| P1-01 Dashboard / 01a–01d | Platform/cluster/SSH health, workload coverage, alerts, activity/operations and measured storage, with scope/age/partial states. | Steps 5/8 presentation and source tests/browser checks; Step 9 real storage and dashboard usability during isolated failure. Catalog counts remain catalog counts. | Complete |
+| P1-02 Registration / 02a–02c | Paste/file import, context selection, actionable validation, independent encrypted credentials and tracked operations. | Parser/registration/identity tests; Steps 2/9 certificate/token browser imports and actual workers; viewer denied. | Complete |
+| P1-03 Connectivity / 03a–03d | Verified supported kubeconfigs, TLS/address overrides, credential replacement/reconnect and guarded unregister. | TLS client/server and concurrency guards; Step 2 replacement/recovery; Step 9 endpoint fault and four worker import/reconnect operations with cleanup. Generic auth plugins excluded. | Complete |
+| P1-04 Health / 04a–04d | Current/stale/unknown/unavailable observations, retained data and independent optional sources. | Freshness/budget/concurrency tests; Steps 3/9 failure/recovery and original/platform independence. Access-path failure, not a physical control-plane outage. | Complete |
+| P1-05 Nodes / 05a–05c | Readiness/conditions, inventory/Pods/events, resources, details and coverage. | Inventory/Kubernetes/quantity/UID tests; Steps 4/9 live Node/detail/search/reload and roles. | Complete |
+| P1-06 Namespaces / 06a–06c | Namespace inventory/status/rollups and namespace-scoped navigation with explicit coverage. | Inventory/filter/count/tenant tests; Steps 4/9 namespace→Pods, empty state, refresh and scoped reads. | Complete |
+| P1-07 Pods / 07a–07c | Pod identity/state/restarts/readiness, node/namespace/problem filtering and consistent detail/search navigation. | Inventory/workload/search/UID/reserved-boundary tests; Steps 4/7/9 live and controlled target/navigation checks. | Complete |
+| P1-08 Utilization / 08a–08d | Valid measured CPU/memory distinguished from requests/capacity; identified optional measured filesystem source. | Quantity/sample/coverage/storage tests; live filesystem data and unavailable CPU/memory fallback. Accurate measured CPU/memory is fixture verified while metrics-server is unavailable in Fedora. | Complete |
+| P1-09 Detail/context / 09a–09c | Pinned identity/filter/history/reload, context reset, missing/replaced errors and role/keyboard/mobile behavior. | Actual OIDC/API scope tests across two organizations/projects; URL/UID tests and maintained fixture UI runner; Steps 4/7/9 browser qualification. | Complete |
+| P1-10 Search / 10a–10h | Pages/operations plus seven resource types; explicit scope/type, grouping, debounce/cancel, partial limits and pinned destinations. | Search pagination/size/deadline/admission/ranking/role tests and UI cap; Steps 7–9 fixture/live navigation and partial search during relay outage. Bounded metadata enumeration, not an exhaustive index. | Complete |
 
 Relevant existing tests are [Kubernetes tests](../backend/tests/test_kubernetes.py),
 [identity tests](../backend/tests/test_identity.py), [workload tests](../backend/tests/test_workloads.py),
@@ -194,7 +199,8 @@ Actual backend bounds are stricter than the initial ceilings: six seconds,
 500 objects per cluster/kind and eight registrations, with four concurrent sources
 per request/eight per process. The dialog requests at most 50 hits and displays
 at most ten per group. See [backend contract](resource-search.md) and
-[global search](global-search.md). Broader qualification remains Steps 8–10.
+[global search](global-search.md). Steps 8–10 subsequently completed the bounded qualification and closure review;
+see the [final closure decision](phase-1-closure.md).
 
 - [x] **10a:** Retain page/recent-operation results; add authorized clusters,
   registered infrastructure, Nodes, Pods, Deployments, Namespaces and Services.
@@ -257,6 +263,12 @@ not by themselves verify browser navigation or resource-search behavior.
   capacity certification or exact 600-second interactive-token denial guarantee is implied.
 - Preserve independent-storage deferral and paused monitoring backups. Live tests
   later require authorization through their delivery step; Step 1 grants none.
+
+## Historical implementation and validation records
+
+These entries are dated snapshots. Old “unstarted” and commit/push notes describe
+their original checkpoints; the current closure decision appears at the top and
+in the Step 10 record. They do not authorize more work.
 
 ## Step 1 completion record
 
@@ -525,3 +537,29 @@ were kept in memory. UI stays `kplatform-test-ui:phase1-step8`, with unchanged
 native configuration and PID handoff `.tools/notifications-validation/local-pids.json`.
 Thomas subsequently authorized committing/pushing Step 9 evidence and completing
 Step 10. The closure decision is recorded separately below once reviewed.
+
+
+## Step 10 completion record
+
+Completed December 8, 2026 after Step 9 evidence was committed/pushed as `4849364`.
+Thomas authorized the closure review. Reviewed all **39 unique checked criteria**
+across the nine core requirements and search carryover. No required Phase 1 item
+remains open under the supported contract; no unchecked item was waived or hidden.
+
+Published [Phase 1 closure](phase-1-closure.md) with the completed requirement/
+evidence matrix, source and authentication contract, concrete usage steps, limits,
+known live-versus-fixture boundaries and outside-phase work. Updated the current
+matrix, plan, README, loose-ends table, guides, production-review cross-reference
+and agent handoff; historical validation records remain dated snapshots.
+
+Verification was documentation-only: criterion counts/uniqueness, evidence
+references, repository links/anchors and diff/added-content checks. Reused the
+247-backend/72-frontend Step 8 evidence and successful Step 9 live/views/postflight
+records without claiming a newly executed suite or drill. No application,
+configuration, dependency, migration, workload, host or backup change occurred.
+
+**Phase 1 is functionally complete.** Production readiness and HA/provider/storage
+qualification remain separate and retain their open findings. Independent backup
+replication stays deferred and monitoring backup schedules stay paused. No next
+feature/drill is authorized by closure. Thomas subsequently authorized committing
+and pushing this closure milestone; Step 9 is on GitHub as `4849364`.

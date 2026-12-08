@@ -85,6 +85,6 @@ Controlled browser responses exercise failure-only states; clock advancement
 tests cached-data aging without claiming a real outage of the scheduler.
 
 See the [Step 5 completion record](phase-1-acceptance-checklist.md#step-5-completion-record)
-for exact checks and environment cleanup. Resource search (Steps 6–7), broader
-Phase 1 qualification (Steps 8–10), production dependency findings, HA/provider
-qualification and independent backup replication remain separate work.
+for exact checks and environment cleanup. Resource search (Steps 6–7) and
+validation/closure (Steps 8–10) were subsequently completed; see [Phase 1 closure](phase-1-closure.md). Production dependency findings,
+HA/provider qualification and independent backup replication remain separate work.
