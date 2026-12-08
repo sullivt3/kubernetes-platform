@@ -34,7 +34,7 @@ function ClusterSelector() {
   const canWrite = useCan("clusters.write");
   const { clusterId, setClusterId } = useSelectedCluster();
   const items = clusters.data ?? [];
-  const pinnedId = /^\/kubernetes\/clusters\/([^/]+)$/.exec(pathname)?.[1];
+  const pinnedId = /^\/kubernetes\/clusters\/([^/]+)$/.exec(pathname)?.[1] ?? (pathname === "/kubernetes/resource" ? search.get("cluster") : null);
   const selected = items.find((c) => c.id === (pinnedId ?? clusterId));
   useEffect(() => {
     if (pinnedId && pinnedId !== clusterId && clusters.data?.some((c) => c.id === pinnedId)) setClusterId(pinnedId);
@@ -66,7 +66,8 @@ function ClusterSelector() {
         {items.map((cluster) => (
           <DropdownMenuItem key={cluster.id} onSelect={() => {
             setClusterId(cluster.id);
-            if (/^\/kubernetes\/clusters\/[^/]+$/.test(pathname)) router.push(`/kubernetes/clusters/${cluster.id}?${new URLSearchParams({ tab: search.get("tab") ?? "overview" })}`);
+            if (pathname === "/kubernetes/resource") router.push(`/kubernetes/clusters/${cluster.id}`);
+            else if (/^\/kubernetes\/clusters\/[^/]+$/.test(pathname)) router.push(`/kubernetes/clusters/${cluster.id}?${new URLSearchParams({ tab: search.get("tab") ?? "overview" })}`);
             else if (["/kubernetes/nodes", "/kubernetes/namespaces", "/kubernetes/topology", "/workloads/pods"].includes(pathname)) router.replace(pathname);
           }}>
             <span className="flex-1 truncate">{cluster.name}</span>

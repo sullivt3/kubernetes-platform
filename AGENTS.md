@@ -22,9 +22,9 @@ recovery handoffs below, plus
 entries are historical and their pending-work instructions are superseded by
 Thomas’s authorization of these features. Migration head is 0023.
 
-**Phase 1 closure update:** Steps 1–5 are complete. See the December 7 Step 5
-handoff below and `documentation/phase-1-acceptance-checklist.md`. Steps 6–10
-remain unstarted; await Thomas's instruction before resource-search work.
+**Phase 1 closure update:** Steps 1–7 are complete. See the December 7 Step 7
+handoff below and `documentation/phase-1-acceptance-checklist.md`. Steps 8–10
+remain unstarted; await Thomas's instruction before the next acceptance stage.
 
 ## Product goal
 
@@ -2366,6 +2366,102 @@ No migration/dependency/host/network/workload/monitoring configuration changes o
 production/HA approval. Existing review findings remain open. Thomas subsequently authorized committing/pushing Step 5 and starting Step 6.
 Keep Step 7 UI work separate until authorized.
 
+## December 7, 2026: Phase 1 Step 6 resource-search backend complete
+
+Thomas authorized committing/pushing Step 5, then starting Step 6. Step 5 is on
+GitHub as `c6a7bda`. Step 6 adds `GET /search/resources` in
+`api/routes/resource_search.py`, backed by `modules/resource_search/service.py`.
+Guide: `documentation/resource-search.md`. The current dialog still searches only
+pages/operations. **Step 7 UI/navigation is not started; await authorization.**
+
+Metadata search covers clusters, registered machines, Nodes, Pods, Deployments,
+namespaces and Services. Trimmed 2–128 character literal matching, selected
+registration versus authorized organization/project scope, assigned machines,
+optional namespace/kind filters and deterministic identity/ranking are explicit.
+Only allowlisted metadata/status summaries are returned; no Secrets, annotation/
+content search or raw objects. Existing permission checks, tenant scopes,
+encrypted client pool and reserved runtime guards remain authoritative.
+
+Remote bounds: six seconds, eight registrations, 500 objects per cluster/kind,
+200-row pages, 1 MiB per response, two-second/remaining transport timeouts,
+four in flight per request/eight admitted per API process with no unbounded queue.
+Database matches cap at 200 per kind; final hits default 30/max 100. Source coverage,
+omitted results/clusters and timeout/busy/skipped states are explicit. Independent
+results survive failure. Workers receive prepared clients/scalars, no ORM state;
+timed-out workers retain a bounded slot until they exit. This is not a universal
+database/provider credential-refresh latency SLA or a production search index.
+
+Validation: initial 20 search tests passed, then **144 final clean sequential
+search/identity/inventory/API/Kubernetes regressions** passed, including 23 final
+search cases. Ruff check/format and Mypy **220 source files** passed. One existing
+TestClient/httpx deprecation warning remains. Two overlapping test launchers
+were stopped and their invalid results discarded before the final sequential run;
+only the isolated test schema was affected. No frontend source changes; do not
+claim resource-dialog validation from Step 5's build. Real Fedora API search passed
+as administrator/operator/viewer through the UI proxy: saved cluster, Ready Node,
+assigned worker1 and namespace-scoped kinds, complete coverage. Fixture tests
+establish failure/overload/isolation boundaries, not a real multi-cluster outage.
+
+Logins logged out, no fixture cluster/credential created, original connection
+unchanged. Fedora 2 Ready nodes/17 healthy active Pods, no active operations/sessions,
+backups paused and replication deferred. Native idle services reloaded without
+configuration changes; UI/API and one process per role verified. Run the native
+restart helper from `backend/` so it reads the existing development `.env`.
+PID handoff stays `.tools/notifications-validation/local-pids.json`; UI remains
+`kplatform-test-ui:phase1-step5` (no UI rollout). Ignored evidence under
+`.tools/phase1-step6-validation/`, `.tools/step6-*`. No dependency/migration/
+host/network/workload/monitoring/backup changes or production/HA approval.
+**Step 6 uncommitted/unpushed. Steps 7–10 unstarted.**
+
+## December 7, 2026: Phase 1 Step 7 global resource search complete
+
+Thomas authorized Step 7 after Step 6, then authorized committing and pushing
+the completed Steps 6–7 implementation, tests and documentation. Step 5 baseline
+is `c6a7bda`. Do not begin Step 8 without instruction. Guide: `documentation/global-search.md`;
+acceptance 10a–10h and the remaining search portion of 07c are recorded.
+
+The existing global dialog preserves immediate page/recent-operation search and
+adds resource groups with kind/cluster/namespace/status. Resource calls debounce
+300 ms, default to the selected cluster and require an explicit broader scope
+without a selection. Type controls, 50 requested hits/ten displayed per kind,
+coverage details and pending/empty/error/retry/partial states are explicit.
+`features/search/use-resource-search.ts` clears timers, aborts previous requests
+and hides obsolete rows on semantic query/scope/type/access changes or close;
+out-of-order callbacks cannot publish after abort. Backend bounds still control
+work already admitted server-side. No resource-search history/index is stored.
+
+`lib/api/resource-search.ts` defines response types, grouping and validated local
+destinations. Clusters open existing detail routes, machines open UUID-pinned
+`/infrastructure/machines/[id]`, Kubernetes hits open `/kubernetes/resource` with
+cluster/kind/namespace/name/UID. Authorized routes synchronize the top bar;
+changing cluster clears the prior target. Existing Node/workload components are
+reused; namespace targets show coverage/summary and link to scoped Pods. Node and
+namespace summaries now include UID; replacement/missing expected UID hides
+detail/actions and asks for a new search. This is not an atomic mutation guard.
+Missing or denied targets show errors without selecting another cluster.
+
+Validation: 60 backend search/inventory/workload tests, Ruff check/format, Mypy 220
+files, frontend type/lint/71 tests in thirteen files and final production build
+passed. One existing TestClient/httpx deprecation warning remains. Real Fedora
+browser checks cover all seven types, page/operation preservation/navigation,
+keyboard Node selection/reload, operator/viewer and mobile access. Default has no
+Pods; a real kube-system Pod was used without installing/creating workloads.
+Controlled browser cases cover debounce, abort on query/scope change, group/source
+limits, failure/retry/empty states, cross-cluster/namespace same-name navigation,
+UID replacement and deleted targets. Fake second registration/namespace live only
+in browser responses. Harness selectors/timing/safe-error assertions were corrected;
+no real cross-cluster or tenant-outage qualification is implied.
+
+Logins logged out, no fixture registration/credential created, original connection
+unchanged. Fedora 2 Ready nodes/17 healthy active Pods, no active operations/sessions,
+backups paused and replication deferred. Idle native services reloaded without
+config changes; UI/API and one process per role verified. PID handoff remains
+`.tools/notifications-validation/local-pids.json`; UI
+`kplatform-test-ui:phase1-step7-final`. Exact stopped rollout containers removed
+after final success. Ignored evidence: `.tools/phase1-step7-validation/`, `.tools/step7-*`.
+No dependencies/migrations/host/network/workload/monitoring/backup changes or
+production/HA approval. **Steps 8–10 unstarted.**
+
 ## Documentation entry points
 
 **December 6, 2026 priority update:** Thomas explicitly deferred repository
@@ -2383,9 +2479,13 @@ separate work; do not start another drill or feature automatically.
 - `documentation/phases-1-8-loose-ends.md`: phase-by-phase loose-ends table and
   functional-scope boundaries.
 - `documentation/phase-1-completion-plan.md`: ten-step Phase 1 completion plan;
-  Steps 1–5 complete; Steps 6–10 awaiting authorization.
+  Steps 1–7 complete; Steps 8–10 awaiting authorization.
 - `documentation/phase-1-acceptance-checklist.md`: requirement/source/test mapping,
-  supported connection methods, measurable acceptance and Steps 1–5 completion evidence.
+  supported connection methods, measurable acceptance and Steps 1–7 completion evidence.
+- `documentation/resource-search.md`: metadata search API, scope/identity,
+  bounds/source coverage and completed Step 7 UI integration.
+- `documentation/global-search.md`: dialog scope/controls, keyboard behavior,
+  request cancellation, coverage and pinned detail/UID navigation.
 - `documentation/dashboard-utilization.md`: dashboard sources/scope, CPU/memory
   sample validation and completeness, requests/capacity, SSH TTL and filesystem
   freshness/coverage boundaries.

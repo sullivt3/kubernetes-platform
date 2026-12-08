@@ -6,10 +6,12 @@
 **Step 3 status: complete — health freshness, concurrency, isolation and bounded validation recorded below.**
 **Step 4 status: complete — inventory coverage, navigation and context consistency recorded below.**
 **Step 5 status: complete — dashboard source scope and utilization freshness/coverage recorded below.**
-**Phase 1 completion: not yet established. Steps 6–10 remain unstarted.**
+**Step 6 status: complete — bounded metadata-search backend and scope/coverage validation recorded below.**
+**Step 7 status: complete — global resource search and pinned navigation recorded below.**
+**Phase 1 completion: not yet established. Steps 8–10 remain unstarted.**
 
 Step 1 was inspection/documentation only, with no application changes or tests.
-Thomas subsequently authorized Steps 2–5. Their checks and implementation are recorded
+Thomas subsequently authorized Steps 2–7. Their checks and implementation are recorded
 below; older test anchors remain identified separately. Unchecked acceptance items
 require review and recorded verification during the later authorized steps.
 
@@ -31,10 +33,10 @@ coverage found by inspection, not a fresh assertion that every acceptance item p
 | P1-04 Cluster health | Dashboard cards, cluster overview, `ClusterStateBadge`, `LiveError` | `reads.summary`, `record_observation`, `probe_clusters`; live `/health` | Step 3 freshness, retained-failure, optional-source and isolation checks passed. Step 5 dashboard/source-completeness checks passed; integrated qualification remains Steps 8–9. | 3, 5, 8, 9 |
 | P1-05 Nodes | `frontend/features/kubernetes/resources.tsx`, cluster node views | `reads.nodes`, `KubernetesService.nodes/node`; node endpoints | Step 4 preserves Node/Pod limits, optional-source failures, count scopes and detail/navigation identity; Step 5 adds measured sample freshness, capacity and request completeness. | 4, 8, 9 |
 | P1-06 Namespaces | `NamespacesTable` and existing namespace filters | `reads.namespaces`, `KubernetesService.namespaces` | Existing live-read tests. Step 4 namespace/Pod coverage, totals, empty/error states, filtering and context checks passed. | 4, 8, 9 |
-| P1-07 Pods | Cluster `PodsTable`; workload resource table/detail | `reads.pods`, `KubernetesService.pods`; existing workload read API | Existing live-read/status/filter tests and workload tests. Step 4 inventory/deep-link/filter checks passed; search integration remains Steps 6–7. | 4, 7, 8, 9 |
+| P1-07 Pods | Cluster `PodsTable`; workload resource table/detail | `reads.pods`, `KubernetesService.pods`; existing workload read API | Existing live-read/status/filter tests and workload tests. Step 4 inventory/deep-link/filter checks passed; Step 7 search groups and pinned resource navigation passed. | 4, 7, 8, 9 |
 | P1-08 Resource utilization | `UsageBar`, overview/node views; dashboard storage | `usage.samples`, `reads.node_metrics`, `views.node_usage/summarize`, fixed monitoring metric | Step 5 validates timestamps/windows/quantities, complete aggregates, independent CPU/memory coverage and request completeness; frontend aging and filesystem source boundaries verified. | 3, 5, 8, 9 |
-| P1-09 Cluster detail pages | `frontend/features/clusters/cluster-detail.tsx`, `cluster-panels.tsx`, resource views | Cluster detail, health/nodes/namespaces/pods/events/topology/connection routes | Existing API, permission and navigation coverage plus prior browser checks. Step 4 selected-cluster/deep-link/filter/refresh checks passed; future resource search navigation remains Steps 6–7. | 2, 4, 7, 8, 9 |
-| P1-10 Global resource search — carryover | `frontend/components/layout/global-search.tsx`: pages/recent operations only | No resource-search aggregation API identified | Resource-search functionality is missing. Navigation tests do not cover resource search. The empty-state message incorrectly suggests connection enables it. | 6, 7, 8, 9 |
+| P1-09 Cluster detail pages | `frontend/features/clusters/cluster-detail.tsx`, `cluster-panels.tsx`, resource views | Cluster detail, health/nodes/namespaces/pods/events/topology/connection routes | Existing API, permission and navigation coverage plus prior browser checks. Step 4 selected-cluster/deep-link/filter/refresh checks passed; Step 7 adds validated pinned resource routes and replacement-UID handling. | 2, 4, 7, 8, 9 |
+| P1-10 Global resource search — carryover | `frontend/components/layout/global-search.tsx`, `features/search/`: pages/operations and grouped resource results | `GET /search/resources`; `modules/resource_search/service.py` | Steps 6–7 backend matching/scope/limits/partial coverage, UI grouping/cancellation and pinned navigation passed; broader qualification remains Steps 8–10. | 6, 7, 8, 9 |
 
 Relevant existing tests are [Kubernetes tests](../backend/tests/test_kubernetes.py),
 [identity tests](../backend/tests/test_identity.py), [workload tests](../backend/tests/test_workloads.py),
@@ -155,11 +157,11 @@ multiple criteria, but evidence must identify which ones they verify.
   detail fields reflect actual objects, including pending/failing/terminating cases.
 - [x] **07b:** Namespace/node/problem filtering and refresh target the correct
   cluster. Empty and incomplete results are labelled; invalid filters fail safely.
-- [ ] **07c:** List/detail/search entry points agree on resource identity. Ordinary
+- [x] **07c:** List/detail/search entry points agree on resource identity. Ordinary
   resource access continues to protect reserved Command Center runtime resources.
   Existing Phase 2 mutation/log/terminal features are regression boundaries, not new scope.
-  Step 4 verified list/detail identity and reserved-resource protection; the search
-  portion remains unchecked until resource search is implemented in Steps 6–7.
+  Step 4 verified list/detail identity and reserved-resource protection; Steps 6–7
+  subsequently verified metadata-search boundaries and pinned navigation.
 
 ### P1-08 Utilization
 
@@ -185,32 +187,39 @@ multiple criteria, but evidence must identify which ones they verify.
 
 ### P1-10 Global resource search
 
-- [ ] **10a:** Retain page/recent-operation results; add authorized clusters,
+**Backend portions verified in Step 6; UI/navigation verified in Step 7.**
+Actual backend bounds are stricter than the initial ceilings: six seconds,
+500 objects per cluster/kind and eight registrations, with four concurrent sources
+per request/eight per process. The dialog requests at most 50 hits and displays
+at most ten per group. See [backend contract](resource-search.md) and
+[global search](global-search.md). Broader qualification remains Steps 8–10.
+
+- [x] **10a:** Retain page/recent-operation results; add authorized clusters,
   registered infrastructure, Nodes, Pods, Deployments, Namespaces and Services.
   Infrastructure search uses existing inventory, not new live cloud API discovery.
-- [ ] **10b:** Default remote search to the selected cluster, with an explicit
+- [x] **10b:** Default remote search to the selected cluster, with an explicit
   all-authorized-clusters option. Organization/project scope remains enforced
   server-side; an empty scope never falls back to another tenant's resources.
-- [ ] **10c:** Initial search contract: trimmed, case-insensitive metadata-name
+- [x] **10c:** Initial search contract: trimmed, case-insensitive metadata-name
   matching; 2–128 characters for remote resource queries; 300 ms input debounce;
   at most 10 displayed results per resource group and 50 resource results overall.
   Local page search may continue for shorter input.
-- [ ] **10d:** Initial remote-search bounds: at most four simultaneous remote calls
+- [x] **10d:** Initial remote-search bounds: at most four simultaneous remote calls
   per search, an eight-second response budget and at most 1,000 enumerated objects
   per resource kind per cluster. Return partial/limited coverage and unvisited
   sources explicitly; never perform unbounded full-fleet reads for every keystroke.
   Test stalled sources, enumeration limits and budget exhaustion.
-- [ ] **10e:** These initial bounds are Phase 1 acceptance targets, not measured
+- [x] **10e:** These initial bounds are Phase 1 acceptance targets, not measured
   production SLOs. Preserve source continuation/truncation information; do not
   claim an exhaustive search from a capped first batch. Update this checklist
   before changing the output, enumeration or deadline contract.
-- [ ] **10f:** Results identify kind, cluster, namespace where applicable, name and
+- [x] **10f:** Results identify kind, cluster, namespace where applicable, name and
   available status. No Secret values, unrestricted object payloads, management
   credentials or reserved runtime resources are searchable.
-- [ ] **10g:** Selecting a result changes cluster context when necessary and opens
+- [x] **10g:** Selecting a result changes cluster context when necessary and opens
   the exact resource/detail. Identically named resources in different namespaces/
   clusters remain distinct; deleted results fail gracefully.
-- [ ] **10h:** Keyboard navigation, loading, no-match, permission/partial/source-error
+- [x] **10h:** Keyboard navigation, loading, no-match, permission/partial/source-error
   states and obsolete-request cancellation work. Out-of-order responses cannot
   replace results for a newer query/context. Remove the misleading connected-
   resources empty-state promise once the real feature is implemented.
@@ -387,3 +396,64 @@ PID handoff remains `.tools/notifications-validation/local-pids.json`. UI is
 `.tools/phase1-step5-validation/` and `.tools/step5-*`. No migration, dependency,
 host/network, workload, monitoring configuration or backup policy change occurred.
 **Steps 6–10 remain unstarted.** Thomas subsequently authorized committing and pushing this work, then starting Step 6.
+
+## Step 6 completion record
+
+Completed December 7, 2026, after Step 5 was committed and pushed as `c6a7bda`.
+Thomas then authorized starting Step 6. This completes the resource-search
+**backend**; combined search/navigation acceptance remains unchecked until Step 7.
+
+| Evidence | Result / scope |
+|---|---|
+| Search types/identity | All seven entity types supported through one metadata-only endpoint. Saved cluster names/machine names and SSH hosts; live names/namespaces/labels. Allowlisted responses include resource/cluster identity, namespace, source/read time and bounded status summaries, with deterministic exact/prefix/substring ranking. No Secret endpoint, annotation/content search or raw resource payload returned. |
+| Authorization | Existing encrypted Kubernetes access and reserved adapter reused. API policy requires cluster-read access, plus infrastructure-read access for machines. Explicit and ORM organization/project constraints, selected-cluster 404 without fallback, assigned-machine scope and reserved namespaces/Pods are tested. Real OIDC dependencies cover unauthenticated, member-denied and viewer/operator/admin reads plus project-header isolation. |
+| Bounded/partial reads | Six-second remote budget; eight registrations; 500 objects per source; 200-row requested pages; 1 MiB response cap; two-second/remaining transport timeouts; four in flight per request/eight admitted per process. Bounded database match and final result counts. Repeated pagination, source refusal/absence, response/cluster/result truncation and saturated capacity are explicit coverage states. Slow-peer fixture verifies timely return with fast-peer results and no ORM work in background workers. |
+| Automated verification | Search tests cover machine binding/address lookup, literal SQL wildcard characters, metadata-only matching, scope, credentials/access absence, limits, redaction, overload and slow peers. **144 tests passed** in the final clean sequential search/authorization/inventory/API/Kubernetes run, including 23 search cases; one existing TestClient/httpx deprecation warning remains. Ruff check/format and Mypy **220 source files** passed. No frontend source changed, so Step 5's frontend build/test evidence is retained without claiming a new UI search test. |
+| Live Fedora | Real administrator/operator/viewer sessions queried saved clusters, selected Nodes with Ready status, assigned worker1 and namespace-scoped collections covering all seven requested kinds. Source coverage was complete. These were read-only API checks through the running frontend proxy, not new dialog behavior or a live failure/overload drill. |
+| Cleanup/postflight | Test logins logged out, no fixture registration/credential created, original endpoint/settings/ciphertext unchanged. Fedora **2 Ready nodes/17 healthy active Pods**. Idle native API/worker/beat reloaded from the backend configuration directory; UI/API readiness and one process per role verified. No active operations/sessions; backups paused and independent replication deferred. |
+
+An initial 20-case search run passed. Two later test launchers overlapped on the
+isolated test database; those runs were stopped and their results discarded.
+The final regression run used one test process and rebuilt the test schema.
+Development data and Fedora were unaffected. Remote-search limits do not certify
+database/provider-token latency or broader production/HA readiness.
+
+PID handoff remains `.tools/notifications-validation/local-pids.json`; UI remains
+`kplatform-test-ui:phase1-step5` because no frontend rollout was needed. Private
+drivers/allowlisted reports are ignored under `.tools/phase1-step6-validation/`;
+test/static logs are under `.tools/step6-*`. No dependency, migration, cluster
+workload, host/network, monitoring or backup-policy changes occurred.
+**Steps 7–10 remain unstarted. Step 6 changes are not committed or pushed.**
+
+## Step 7 completion record
+
+Completed December 7, 2026. Thomas authorized completing global resource search
+and navigation. **10a–10h and the remaining search portion of 07c** are verified
+for the supported UI/API contract; this does not close Steps 8–10 or establish
+production readiness. Guide: [global search](global-search.md).
+
+| Evidence | Result / scope |
+|---|---|
+| Dialog behavior | Preserves immediate permission-filtered page and recent-operation matching. Resources use a 300 ms debounce, selected-cluster default, explicit all-authorized scope and type controls. Grouped rows identify kind/name/cluster/namespace/status; requests cap at 50 hits and display caps at ten per group. The old connection-enables-search promise is removed. |
+| Source/access states | Pending, short/long input, absent selection, complete empty, failed/retry and partial/limited states remain distinct. Expandable source coverage identifies omitted work; resource failures do not hide local page/operation matches. Backend authorization, project scopes and reserved-resource exclusions remain authoritative. |
+| Cancellation/context | Input/type/scope/access-context changes hide obsolete rows immediately, clear pending timers and abort the previous browser request. Closing unmounts state; reopening starts fresh. Async callbacks check their abort signal before publishing. Existing identity/context changes reload caches. This does not forcibly terminate server work already admitted under Step 6 bounds. |
+| Result identity | Cluster UUID and machine UUID routes; Kubernetes destination pins cluster/kind/namespace/name/UID. Authorized destinations synchronize the selector; changing the cluster from a resource page clears the target. Existing Node/workload views are reused; namespace results show summary/coverage and a pinned Pod link. Node/namespace summaries now retain UID; changed/missing expected UID hides details/actions and explains replacement. This is a read/navigation safeguard, not an atomic mutation API precondition. |
+| Automated checks | **60 backend tests passed** across search, inventory consistency and workloads, including UID retention across node/namespace/workload details. Ruff check/format and Mypy **220 source files** passed. Frontend type/lint, **71 tests across thirteen files**, and final Linux production build passed. New tests cover all destination types, same names in different scope, invalid identities/path injection, UID mismatch, group caps and local matching. One existing backend TestClient/httpx deprecation warning remains. |
+| Real Fedora/browser | Real page/operation matching/navigation, all seven resource kinds by mouse, Node selection by keyboard and pinned reload, operator/viewer reads, explicit broader scope without a selected cluster and mobile layouts passed. No Pod exists in default; real Pod checks use an existing kube-system Pod. No workload was created. |
+| Controlled browser cases | Controlled clock verifies debounce; held requests verify abort on newer query/scope, with previous rows hidden. Partial/group caps, coverage details, failed search with retained recent operations, retry, empty/short/long input, same-named Pods in different cluster/namespace targets, replacement UID and deleted targets are fixtures. The second registration and namespace exist only in browser responses; no real registration, namespace or access grant was created. |
+| Cleanup/postflight | Test logins logged out, original endpoint/settings/ciphertext unchanged, Fedora **2 Ready nodes/17 healthy active Pods**. No active operations/sessions; backup schedules paused and independent replication deferred. Native API/worker/beat reloaded while idle without config changes; one process per role and UI/API readiness verified. Exact stopped rollout containers removed after successful final validation. |
+
+Initial browser assertions were corrected to distinguish native select options
+from command-list results, await the resource group instead of matching a recent
+operation, use a controlled clock for debounce under build load, and expect the
+shared safe not-found message. Earlier attempts cleaned up successfully. These
+were harness corrections; controlled clock/cross-cluster/error fixtures are not
+claims of a real scheduler, tenant or multi-cluster outage.
+
+Final test UI: `kplatform-test-ui:phase1-step7-final`. PID handoff remains
+`.tools/notifications-validation/local-pids.json`; ignored validation material is
+under `.tools/phase1-step7-validation/` and `.tools/step7-*`. The search button text
+was constrained to fit the existing top bar; the final image repeated frontend
+checks after that adjustment. No dependency/migration/host/network/workload/
+monitoring/backup-policy change occurred. Thomas subsequently authorized committing and pushing the completed Steps 6–7
+implementation, tests and documentation. **Steps 8–10 are unstarted.**

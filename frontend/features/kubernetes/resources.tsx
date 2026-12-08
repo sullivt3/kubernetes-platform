@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 
+import { REPLACED_RESOURCE, sameResource } from "@/lib/api/resource-search";
+
 import { AlertTriangle, Plus } from "lucide-react";
 import { useState } from "react";
 
@@ -53,10 +55,11 @@ function Pct({ value, total }: { value: number | null; total: number }) {
 
 // ---------------------------------------------------------------------------- nodes
 
-function NodeDialog({ clusterId, name, onClose }: { clusterId: string; name: string | null; onClose: () => void }) {
+export function NodeDialog({ clusterId, name, onClose, expectedUid }: { clusterId: string; name: string | null; onClose: () => void; expectedUid?: string | null }) {
   const node = useClusterNode(clusterId, name);
   const cluster = useCluster(clusterId);
-  const n = node.data;
+  const replaced = node.data && !sameResource(expectedUid, node.data.uid);
+  const n = replaced ? undefined : node.data;
   return (
     <Dialog open={name !== null} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-3xl">
@@ -65,6 +68,7 @@ function NodeDialog({ clusterId, name, onClose }: { clusterId: string; name: str
           <DialogDescription>Live from the Kubernetes API</DialogDescription>
         </DialogHeader>
         {node.isLoading && <Skeleton className="h-64" />}
+        {replaced && !node.isError && <p role="alert">{REPLACED_RESOURCE}</p>}
         {node.isError && <LiveError error={node.error} clusterId={clusterId} onRetry={() => node.refetch()} />}
         {n && !node.isError && (
           <div className="min-w-0 space-y-5 text-sm">

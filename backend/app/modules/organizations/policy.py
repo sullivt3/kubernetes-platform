@@ -58,6 +58,8 @@ def request_permission(request: HTTPConnection) -> str:
         return "catalog.read"
     if path.startswith("/system"):
         return "system.read" if read else "platform.manage"
+    if path.startswith("/search/resources"):
+        return "clusters.read" if read else "clusters.write"
     if path.startswith("/clusters"):
         if path.endswith("/reveal"):
             return "secrets.reveal"

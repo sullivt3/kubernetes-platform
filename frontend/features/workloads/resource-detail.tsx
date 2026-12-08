@@ -1,5 +1,7 @@
 "use client";
 
+import { REPLACED_RESOURCE, sameResource } from "@/lib/api/resource-search";
+
 import { Eye, Pause, Play, RotateCcw, RotateCw, Scaling, Trash2, Zap } from "lucide-react";
 import { useState } from "react";
 import { InventoryNotice } from "@/features/kubernetes/inventory-controls";
@@ -241,7 +243,7 @@ export function ResourceDetailDialog({
 }: {
   clusterId: string;
   kind: ResourceKind;
-  target: { namespace: string; name: string } | null;
+  target: { namespace: string; name: string; uid?: string | null } | null;
   onClose: () => void;
 }) {
   const canWrite = useCan("clusters.write");
@@ -256,7 +258,9 @@ export function ResourceDetailDialog({
   const [policyDialog, setPolicyDialog] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const d = detail.isError ? undefined : detail.data;
+  const actualUid = (detail.data?.object.metadata as { uid?: unknown } | undefined)?.uid;
+  const replaced = Boolean(detail.data && !sameResource(target?.uid, actualUid));
+  const d = detail.isError || replaced ? undefined : detail.data;
   const isPod = kind === "pods";
   const containers = [...(d?.containers ?? []), ...(d?.init_containers ?? [])];
 
@@ -268,6 +272,7 @@ export function ResourceDetailDialog({
           <DialogDescription>{config.scope === "cluster" ? "Cluster-scoped object · live from the cluster" : `Namespace ${target?.namespace} · live from the cluster`}</DialogDescription>
         </DialogHeader>
         {detail.isLoading && <Skeleton className="h-80" />}
+        {replaced && !detail.isError && <p role="alert">{REPLACED_RESOURCE}</p>}
         {detail.isError && <LiveError error={detail.error} clusterId={clusterId} onRetry={() => detail.refetch()} />}
         {d && target && (
           <>

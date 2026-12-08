@@ -129,6 +129,7 @@ def node_view(node: Obj, pods: list[Obj], usage: Obj | None) -> Obj:
     requested = [pod_requests(p) for p in active]
     return {
         "name": meta.get("name"),
+        "uid": meta.get("uid"),
         "roles": node_roles(node),
         "ready": ready,
         "status": (
@@ -198,6 +199,7 @@ def namespace_view(ns: Obj, pods: list[Obj]) -> Obj:
     phases = Counter((p.get("status") or {}).get("phase") or "Unknown" for p in pods)
     return {
         "name": meta.get("name"),
+        "uid": meta.get("uid"),
         "status": (ns.get("status") or {}).get("phase"),
         "created": meta.get("creationTimestamp"),
         "labels": meta.get("labels") or {},

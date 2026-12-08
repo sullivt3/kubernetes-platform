@@ -55,6 +55,7 @@ export interface NodeCondition {
 }
 
 export interface KubeNode {
+  uid?: string | null;
   coverage?: InventoryCoverage;
   name: string;
   roles: string[];
@@ -112,6 +113,7 @@ export interface KubeNodeDetail extends KubeNode {
 }
 
 export interface KubeNamespace {
+  uid?: string | null;
   coverage?: InventoryCoverage;
   name: string;
   status: string;

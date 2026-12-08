@@ -278,7 +278,7 @@ function CheckIcon({ status }: { status: "pass" | "warn" | "fail" }) {
   return <XCircle className="size-4 text-red-400" />;
 }
 
-function MachineDetails({ machine }: { machine: Machine }) {
+export function MachineDetails({ machine }: { machine: Machine }) {
   const facts: [string, string | number | undefined | null][] = [
     ["Operating system", machine.os_info.pretty_name],
     ["Kernel", machine.os_info.kernel],

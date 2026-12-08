@@ -1,11 +1,11 @@
 # Phase 1 completion plan
 
-Recorded December 7, 2026. **Status: Steps 1–5 complete; Steps 6–10 not started.**
+Recorded December 7, 2026. **Status: Steps 1–7 complete; Steps 8–10 not started.**
 Step 1's inspection/documentation deliverable is the
 [Phase 1 acceptance checklist](phase-1-acceptance-checklist.md), including source/
 test mapping, supported connection methods, gaps and measurable completion criteria.
-Thomas subsequently authorized Steps 2–5, implemented and validated below.
-Await authorization before proceeding to Step 6. Preserve the existing implementation
+Thomas subsequently authorized Steps 2–7, implemented and validated below.
+Await authorization before proceeding to Step 8. Preserve the existing implementation
 and environment.
 
 The plan has **10 focused steps to close Phase 1 completely**. Most of its
@@ -144,6 +144,19 @@ UI requirements. The original nine core items are:
 
 6. **Implement the resource-search backend**
 
+   **Completed December 7, 2026.** Added the authenticated metadata-only
+   `GET /search/resources` API for all seven entity types, selected registration
+   or authorized organization/project scope, stable identities/ranking, fixed
+   limits and source-specific partial coverage. Slow or rejected cluster sources
+   retain independent results; bounded process admission avoids an unbounded
+   executor queue. Existing credentials/reads and reserved-runtime filtering
+   remain authoritative. See [resource search](resource-search.md) and the
+   [Step 6 evidence](phase-1-acceptance-checklist.md#step-6-completion-record).
+   Backend tests and real Fedora checks establish API behavior; the existing
+   search dialog was still pages/operations only at this stage; Step 7 is completed
+   below. No frontend work,
+   schema migration or dependency change was needed.
+
    Support the originally requested searchable entities:
 
    - Clusters and registered infrastructure.
@@ -161,6 +174,18 @@ UI requirements. The original nine core items are:
    slow cluster stall the whole request.
 
 7. **Complete global search and result navigation**
+
+   **Completed December 7, 2026.** Existing pages/recent operations remain
+   immediate; resource requests use a 300 ms debounce, explicit selected/broader
+   scope, type controls, cancellation and grouped identity/status results.
+   Coverage/limits, pending/empty/errors and retry are distinct. Destination
+   routes pin machine UUID or cluster/kind/namespace/name/UID, reuse detail views
+   and reject replaced targets without exposing their controls. Top-bar selection,
+   reload and missing targets preserve scope. See [global search](global-search.md)
+   and the [Step 7 evidence](phase-1-acceptance-checklist.md#step-7-completion-record).
+   Validation: 60 backend search/inventory/workload tests, 71 frontend tests,
+   type/lint/build/Ruff/Mypy and read-only Fedora/controlled browser checks.
+   Steps 8–10 remain unstarted; broader Phase 1 qualification is still pending.
 
    Extend the existing search dialog while preserving page and recent-operation
    results. Add grouped resource results showing type, cluster, namespace, and

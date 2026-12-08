@@ -117,6 +117,29 @@ Changing this connection does not configure the server's network, update a
 cluster's API endpoint, or regenerate Kubernetes certificates. Provider-provisioned
 machines retain their provider-managed identity and do not expose this action.
 
+### Resource search
+
+`GET /search/resources?q=<text>&cluster_id=<optional-uuid>&kind=pod&kind=node`
+returns allowlisted metadata hits and per-source coverage. Query text is trimmed,
+case-insensitive and 2–128 characters. Optional `kind` accepts cluster, machine,
+node, pod, deployment, namespace and service; omitted searches all seven.
+`namespace` restricts namespaced collection paths; `limit` defaults to 30 and
+has a maximum of 100. A selected cluster limits machine results to its assignments;
+without selection the current authorized organization/project scope applies.
+Unknown/inaccessible selected clusters return 404 without fallback. Requires
+`clusters.read`, plus `infrastructure.read` when machines are included.
+
+The six-second remote budget, eight-cluster cap, 500-object source cap, bounded
+worker admission and response limits produce explicit partial coverage. Responses
+include `items`, `coverage`, `partial`, `results_truncated`, `clusters_truncated`,
+`limits` and `elapsed_ms`, with `Cache-Control: no-store`. No Secret, arbitrary
+object-content or reserved-session search is supported. See
+[resource search](resource-search.md) for identity/status semantics, pagination,
+scope, failure handling and the completed Step 7 UI integration. Node detail and
+Node/namespace inventory summaries also include `uid` when supplied by Kubernetes;
+the UI uses this to detect replaced search targets. See [global search](global-search.md)
+for pinned resource and machine destination routes.
+
 ### Provider connections and provisioning
 
 | Method | Path | Description |

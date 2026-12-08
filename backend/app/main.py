@@ -38,6 +38,7 @@ from app.api.routes import (
     observability,
     operations,
     provider_connections,
+    resource_search,
     system,
     workloads,
 )
@@ -124,6 +125,7 @@ def create_app() -> FastAPI:
         machines,
         network_storage,
         provider_connections,
+        resource_search,
         cluster_live,
         monitoring,
         notifications,
