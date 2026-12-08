@@ -1,0 +1,204 @@
+# Phase 2 reviewed edits and mutation safeguards
+
+**Step 3 complete:** P2-02a–02d verified against baseline `3971ea6`. Step 2 was committed and
+pushed before this work. Thomas subsequently authorized committing and publishing Step 3; see Git history for the milestone commit. Guided forms, generic
+explorer delivery and live workload qualification retain their later plan steps.
+
+## Two mutation contracts
+
+**YAML is an approved proposal.** A server dry run issues a five-minute, actor-bound
+review. Execution requires that review, the exact intent and typed `APPLY`.
+**Short actions are direct authenticated requests.** Scale, restart, rollback,
+CronJob trigger/suspend and delete retain their existing API routes and synchronous
+auditing; they now require the observed target UID/resourceVersion. Their UI
+confirmations are intent prompts, not stored grants or claims of a Kubernetes dry
+run. Long-running infrastructure/workflow operations keep their existing engine.
+
+All paths still enforce platform membership/project permissions, Kubernetes RBAC,
+admission and reserved-runtime restrictions. A discovery verb is not authority.
+Viewers cannot mutate/reveal/exec. UI disabling supplements independent server
+checks; it cannot replace them.
+
+## YAML usage and wire contract
+
+1. Edit/import YAML and select the default namespace. File imports are limited to
+   2 MiB; the server also enforces 2,000,000 characters, UTF-8 bytes, 50 documents/
+   expanded objects, bounded nesting/expansion and duplicate-target rejection.
+2. Choose **Dry run & diff**. The API validates every supported object before issuing
+   a review. The preview lists add/change/remove **field paths**, not scalar values
+   or raw admission errors. Read the intended values in your editor.
+3. Resolve validation, immutable-field, permission and ownership conflicts. Force
+   defaults off. An explicit ownership override requires selecting it, typing
+   `TAKE OWNERSHIP` and obtaining a new review; it cannot bypass identity/RBAC checks.
+4. Choose **Apply**, inspect the confirmation and type `APPLY`. Every new opening
+   starts with empty confirmation input, including after success or expiry.
+5. Inspect per-object execution results. They distinguish applied, unchanged,
+   rejected, unknown outcome and skipped; never assume a batch is atomic.
+
+`POST /api/v1/clusters/{id}/apply` retains its path. Review example:
+
+```json
+{
+  "manifest": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: demo\ndata:\n  mode: example\n",
+  "namespace": "default",
+  "dry_run": true,
+  "force_conflicts": false
+}
+```
+
+A successful response adds `review_id` and `expires_at` to `dry_run`, `ok` and
+`results`. To execute, send the **same** manifest/default namespace/force flag and
+optional editor `expected_target`, plus `dry_run: false`, that `review_id` and
+`confirm: "APPLY"`. To request force during review, add
+`force_confirmation: "TAKE OWNERSHIP"`. An existing-object editor supplies:
+
+```json
+{"expected_target": {"uid": "observed-object-uid", "resource_version": "observed-version"}}
+```
+
+Do not invent versions: obtain them from detail `object.metadata.uid` and
+`object.metadata.resourceVersion`. The browser invalidates its proposal on text,
+namespace, cluster, force or live editor-identity/version changes, or expiry.
+Restoring exactly the original intent is only usable while its original review is
+unexpired; the backend always repeats target/admission checks.
+
+**Compatibility tightening:** unreviewed execution returns 428. Old clients must
+obtain a review and confirm it; the server does not silently manufacture approval.
+Missing required action bodies can return 422. Stale/mismatched/used/expired reviews
+return 409 (inaccessible or wrong-category/actor/context IDs return 404). Roll out
+the matching UI and API together. No migration is needed: the existing encrypted
+`custom_resource_reviews` table is reused under category `workload.apply`, isolated
+from CRD/Helm/workflow review contracts; Alembic head remains `0023`.
+
+## Server guarantees and limits
+
+Reviews bind subject, organization, selected project context, effective resource
+project, registration, connection/credential configuration, exact text, default
+namespace, force option and optional editor identity. Payloads are sealed with the
+existing key-ID secret store. SQL row locking and a committed attempted receipt
+claim the review **before** remote writes. An API crash/timeout cannot replay that
+review: inspect live state and obtain a new one.
+
+Every target is read and dry-run again before the first write. Expiry and connection/
+project binding are checked again before claiming and before each later write.
+Existing objects carry UID/resourceVersion into the server-side apply request;
+new objects use create-only POST so a racing object is never adopted. Admission
+cannot silently rename/rescope the reviewed target; unexpected identity in a write
+response is reported as uncertain. New write
+dispatch stops when the review expires or its dispatch budget is exhausted. Already
+in-flight remote requests cannot be cancelled retroactively.
+
+There is a 30-second remote-dispatch budget per review/execution/action; each
+request's read timeout is limited to the remaining budget and at most ten seconds.
+This is a client dispatch bound, not a real-time completion SLA. Split large/slow
+batches and review the remainder. A budget rejection before dispatch is a known
+non-write; a transport/unsupported-success response after dispatch is uncertain.
+
+Existing-object updates use SSA manager `kubernetes-platform` with force off by
+default. A declared override is bound into the review and value-free audit. No
+automatic manager migration is performed. Create-only POST and other managers'
+Update/Apply entries can require explicit ownership resolution on later edits.
+Unchanged declarative values are reported without a write; a dry run does not itself
+transfer ownership. Trusted installer `apply_objects` retains its prior explicit
+force behavior; it is not a public user-approval bypass. See the upstream
+[SSA ownership contract](https://kubernetes.io/docs/reference/using-api/server-side-apply/).
+
+Status and managedFields cannot be supplied as user desired state. Omitted metadata
+finalizers/owners are retained; explicit changes remain visible in the proposal.
+Full YAML retains unrepresented fields. Declarative omission can remove fields
+previously owned by the platform; this is shown as field-path removal, not a lossy
+form conversion. Other managers' unmentioned fields follow Kubernetes SSA rules.
+There is no hidden delete/recreate for immutable fields. Namespace-dependent batches
+that cannot pass a real dry run are refused; create the namespace first rather than
+pretending its dependent objects were validated.
+
+The fixed registry's writable workload/network/storage kinds (including the existing
+Gateway API types), Namespace, HPA and PodDisruptionBudget are classified for this
+path. Inspect-only/security kinds, CRD definitions and **unclassified** custom or
+built-in kinds cannot use it. Existing guarded CRD workflows retain their own
+schema/reveal/review policies. Future generic explorer work must classify additional
+capabilities explicitly, not reopen an unrestricted proxy.
+
+## Direct action preconditions
+
+| Route | New required proof / confirmation |
+|---|---|
+| Scale, restart, rollback, CronJob trigger/suspend | JSON `expected_target: {uid, resource_version}` alongside existing action parameters. Restart/trigger now require a JSON body. |
+| Resource delete | Existing query `confirm=<resource name>` plus `expected_uid` and `expected_resource_version`. |
+| Set/update Deployment scaling policy | JSON `expected_target` for the Deployment and `related_target` for the observed platform HPA (null for expected absence). |
+| Delete scaling policy | JSON `expected_target`, HPA `related_target` and `confirm: <Deployment name>`; UI requires typing that name. |
+
+The request adapter verifies primary/related identities, then attaches UID/version
+preconditions to patches and deletes; rollback JSON patches start with identity/
+version tests. PUT policy updates preserve unrepresented metadata/spec/status fields.
+The policy integration refuses an HPA managed elsewhere or targeting another
+workload. A mismatch fails rather than replacing/adopting it. Direct actions require
+current proof even if the browser previously showed a confirmation.
+
+These are API-server object concurrency guards, not a cross-object transaction.
+For example, a CronJob can change after its checked read while a separate Job POST
+is in flight. Controller readiness, HPA interaction, downstream scheduling and
+full action/log/terminal outcome qualification remain Step 11; accepted mutation
+is not convergence. The implementation follows Kubernetes' documented
+[conditional write semantics](https://kubernetes.io/docs/reference/using-api/api-concepts/).
+
+## Sensitive data and partial failure
+
+Parser/admission errors expose fixed classifications and allowlisted field paths,
+never supplied values. Immutable errors explain that explicit replacement is
+needed. Plan/receipt/audit summaries contain identifiers, actions and outcomes.
+Review values are encrypted at rest; attempted/expired-on-use payloads are wiped.
+Unused encrypted proposals follow the existing review-table retention/backups;
+expiry is an authority deadline, not a claim of immediate physical deletion from
+all backups. No new global retention certification is claimed.
+
+Entered YAML stays transient in browser memory. Mutation variables are released
+with zero cache retention/reset after settlement; no local/session storage is used.
+Raw Secret export is disabled, including nested Lists and unclassifiable malformed
+YAML. Placeholder Secret values cannot be applied. Other supported YAML exports
+are explicitly user-requested drafts, not automatic Secret downloads.
+
+Execution stops later objects on failure and does not roll back earlier success.
+`applied: true` means a successful write response, `false` a non-write/rejection,
+`null` an uncertain outcome. Skipped objects have `action: "skipped"`. A consumed
+review cannot be retried, even if the response was lost. Direct action transport
+failures also tell the user to inspect state before retrying. Failed-write audits
+withhold raw response data.
+
+## Verification and supported qualification
+
+After sourcing `scripts/dev-env.sh`, run pytest **sequentially** from `backend/`
+against the dedicated test database:
+
+```bash
+pytest tests/test_workload_reviews.py tests/test_workloads.py \
+  tests/test_inventory_consistency.py tests/test_identity.py \
+  tests/test_custom_resources.py tests/test_kubernetes.py -q
+ruff check app/modules/workloads app/api/routes/workloads.py app/modules/kubernetes/apply.py
+ruff format --check app/modules/workloads app/api/routes/workloads.py app/modules/kubernetes/apply.py
+mypy app
+```
+
+Recorded: 196 combined cases passed, followed by 73 final workload/review cases
+(including 38 review-boundary cases) covering registered Gateway support, expiry
+during validation, immutable errors and admission identity changes. These overlapping runs are not additive unique totals. Earlier
+67 workload/review cases also passed. Ruff check/format and Mypy (222 source files)
+passed. One existing TestClient/httpx deprecation warning remains.
+
+The Linux UI image passed typecheck, lint, 81 tests across 15 files and production
+build. [Mutation browser acceptance](../scripts/check-phase2-mutations.py) intercepts
+all API requests; writes affect only its synthetic fixture state:
+
+```bash
+source scripts/dev-env.sh
+PHASE2_UI_BASE=http://127.0.0.1:3000 python scripts/check-phase2-mutations.py
+PHASE2_UI_BASE=http://127.0.0.1:3000 python scripts/check-phase2-workspaces.py
+```
+
+The first runner covers fresh typed confirmation, exact proposal/namespace/force/
+expiry, partial/unknown/skipped results, Secret export/storage, editor-version
+invalidation, action proof/typed policy removal and viewer denial. The second
+retains Step 2's ten-kind/three-role read/navigation coverage. Real API authority
+uses the backend OIDC/tenant tests; browser roles and Kubernetes transport are
+fixtures. Neither runner is a live Fedora mutation drill. Step 13 owns that gate.
+Final local runtime/release evidence is recorded in the acceptance checklist.

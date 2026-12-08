@@ -333,15 +333,16 @@ All node changes are audited (`node.cordon`, `node.labels`, `node.taints`, `node
   * Deployment scaling policies create an `autoscaling/v2` HPA for CPU or memory utilization, with explicit replica
     bounds and scale-down stabilization. The Deployment detail view reads and edits the associated HPA.
   * Delete requires `confirm=<name>` (428 otherwise), as everywhere else.
-* **YAML apply is plan-then-apply.**
-  * `POST /apply` with `dry_run: true` parses every document, resolves each kind by discovery (so CRDs work), and
-    runs a **server-side apply with `dryRun=All`**. The response shows per object whether it would be created,
-    changed or left unchanged, plus a unified diff between the live object and the dry-run result. Admission
-    webhooks and schema validation therefore run exactly as they would for real.
-  * Objects in a namespace that the same manifest creates cannot be dry-run (the namespace does not exist yet);
-    they are reported with a note and validated when applied.
-  * `dry_run: false` applies with server-side apply (field manager `kubernetes-platform`, `force=true`). The UI
-    only enables *Apply* after a successful dry run of the current text.
+* **YAML apply has server-bound reviews.** `workloads/reviews.py` seals exact intent in the existing
+  review table under an isolated category, binding actor/context, connection and target UID/version for
+  five minutes. Execution revalidates targets/admission and commits a single-use attempted receipt before
+  writes. Create-only POST prevents raced-object adoption; SSA updates default force off. Field-path-only
+  previews/errors and metadata audits withhold values. Batches stop on rejection/uncertain outcomes,
+  reporting later objects as skipped; no atomic rollback is promised. Short actions use existing routes
+  with UID/version proofs through `workloads/preconditions.py`; policy PUT preserves unrepresented fields
+  and refuses foreign ownership. Trusted installer apply keeps its explicit prior force contract. No new
+  migration or blanket Celery routing. See [the mutation contract](phase-2-mutations.md) for limits and
+  client compatibility.
 * **Secrets.** Secret values are replaced by `<redacted>` in every list, detail and YAML view. Apply refuses a
   manifest that still contains the redaction marker, so a redacted copy can never overwrite real data. Revealing
   values is a separate POST that is audited.

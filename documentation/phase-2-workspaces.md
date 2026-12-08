@@ -1,7 +1,9 @@
 # Phase 2 core resource workspaces
 
 Step 2 implements acceptance criteria **P2-01a–01d** for the ten core workload
-kinds. Source baseline: `53cb885`; changes are uncommitted. **Step 2 is complete; Steps 3–14 are unstarted.** Step 3 mutation
+kinds. Source baseline: `53cb885`; published in `3971ea6`. **Step 2 is complete.**
+Step 3 subsequently added the [mutation contract](phase-2-mutations.md); the
+[current plan](phase-2-completion-plan.md) owns current authorization/status. Step 3 mutation
 safeguards, additional forms and generic discovery remain separate work.
 
 ## Using the workspace
@@ -111,5 +113,5 @@ process per role were verified after the idle API reload; worker/beat and existi
 configuration were preserved. Backups remain paused. Earlier development-page
 timeouts and a polling/click race were runner timing issues; a real rapid-typing
 defect was fixed with optimistic filter state before the final clean release run.
-Temporary dev servers/candidate containers are stopped. This step is not committed
-or pushed and does not authorize Step 3.
+Temporary dev servers/candidate containers are stopped. Step 2 was subsequently committed/pushed in `3971ea6`; Step 3 was authorized
+separately. This historical validation record does not authorize additional steps.

@@ -1,16 +1,17 @@
 # Phase 2 completion plan
 
 Recorded December 8, 2026, against baseline `2b484ea`.
-**Status: Steps 1–2 complete; Steps 3–14 unstarted.**
+**Status: Steps 1–3 complete; Steps 4–14 unstarted.**
 Thomas authorized establishing the [acceptance checklist](phase-2-acceptance-checklist.md).
-It defines 56 acceptance criteria (four verified in Step 2; 52 pending), per-kind
+It defines 56 acceptance criteria (eight verified in Steps 2–3; 48 pending), per-kind
 actions/common fields, explorer/schema limits, evidence ownership and environmental
 gates. No application
 implementation or live validation was performed in Step 1. Phase 1 remains closed
 within its [documented contract](phase-1-closure.md). Do not restart the project,
-replace its resource-management architecture or begin Step 3 automatically.
+replace its resource-management architecture or begin Step 4 automatically.
 Step 2 implementation and bounded evidence are recorded in
-[core resource workspaces](phase-2-workspaces.md).
+[core resource workspaces](phase-2-workspaces.md); Step 3 is recorded in
+[reviewed mutations](phase-2-mutations.md).
 
 The plan has **14 focused steps to finish Phase 2 completely**. Much of its backend
 and daily-operation UI already exists. The main additions are broader guided
@@ -122,7 +123,11 @@ Primary source anchors:
    **Done when:** list, detail, search and owner navigation agree on the intended
    cluster/namespace/object, with correct coverage and safe failed-target behavior.
 
-3. **Finish shared review, edit and mutation safeguards**
+3. **Finish shared review, edit and mutation safeguards — complete**
+
+   Completed December 8, 2026: [mutation contract and evidence](phase-2-mutations.md).
+   P2-02a–02d verified through backend authority/concurrency/race cases, UI intent/
+   confirmation checks and the final Linux build. No new live Fedora mutation drill.
 
    Reuse and tighten the existing YAML plan/apply and action paths. Specify which
    safeguards the backend enforces and which are browser conveniences; do not
@@ -371,4 +376,4 @@ No existing production-readiness finding is closed by Phase 2 functionality.
 Independent backup replication stays deferred and the validated monitoring backup
 schedule stays paused. Thomas subsequently authorized Step 2 implementation and validation. It changed
 shared read workspaces and reloaded the local test UI/idle API; it did not authorize
-managed workload/host/access changes, a live drill, commit or push. Await Thomas's instruction before starting Step 3.
+managed workload/host/access changes, a live drill, commit or push. Await Thomas's instruction before starting Step 4.

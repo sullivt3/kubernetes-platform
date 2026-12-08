@@ -94,6 +94,7 @@ class FakeStore:
         self.requests: list[tuple[str, str, dict[str, Any]]] = []
         self.logs: dict[str, str] = {}
         self.uid = 0
+        self.version = 0
         # "namespace/name" of pods whose eviction a PodDisruptionBudget currently refuses (429).
         self.pdb_blocked: set[str] = set()
         self.put_namespace("default")
@@ -126,6 +127,11 @@ class FakeStore:
             meta.setdefault("namespace", "default")
         self.uid += 1
         meta.setdefault("uid", f"uid-{self.uid}")
+        self.version = (
+            max(self.version, int(meta["resourceVersion"]) if str(meta.get("resourceVersion", "")).isdecimal() else 0)
+            + 1
+        )
+        meta.setdefault("resourceVersion", str(self.version))
         meta.setdefault("creationTimestamp", "2026-01-01T00:00:00Z")
         meta["generation"] = meta.get("generation", 0) + 1
         self.objects[self.path_for(obj)] = obj
@@ -202,8 +208,16 @@ class FakeStore:
             if obj is None:
                 return self._err(404, "not found")
             if method == "PATCH":
-                obj["spec"]["replicas"] = payload["spec"]["replicas"]
-            return self._ok({"spec": {"replicas": obj["spec"].get("replicas", 1)}})
+                if any(
+                    payload.get("metadata", {}).get(key) not in (None, obj["metadata"].get(key))
+                    for key in ("uid", "resourceVersion")
+                ):
+                    return self._err(409, "precondition failed")
+                if params.get("dryRun") != "All":
+                    obj["spec"]["replicas"] = payload["spec"]["replicas"]
+                    self.version += 1
+                    obj["metadata"]["resourceVersion"] = str(self.version)
+            return self._ok({"metadata": obj["metadata"], "spec": {"replicas": obj["spec"].get("replicas", 1)}})
         if method == "GET":
             if path in self.objects:
                 return self._ok(self.objects[path])
@@ -231,6 +245,17 @@ class FakeStore:
             elif field.startswith("spec.nodeName="):
                 items = [o for o in items if (o.get("spec") or {}).get("nodeName") == field.split("=", 1)[1]]
             return self._ok({"items": items, "metadata": {}})
+        existing = self.objects.get(path)
+        if existing and method in {"PATCH", "PUT", "DELETE"}:
+            identity = (
+                (payload or {}).get("preconditions" if method == "DELETE" else "metadata", {})
+                if isinstance(payload, dict)
+                else {}
+            )
+            if any(
+                identity.get(key) not in (None, existing["metadata"].get(key)) for key in ("uid", "resourceVersion")
+            ):
+                return self._err(409, "precondition failed")
         if method == "PATCH" and content_type == "application/apply-patch+yaml":
             error = self.validate(payload)
             if error:
@@ -246,18 +271,28 @@ class FakeStore:
                 result["metadata"].pop("namespace")
             if params.get("dryRun") == "All":
                 return self._ok(result)
+            result["metadata"].pop("resourceVersion", None)
             return self._ok(self.put(result))
         if method == "PATCH":
             obj = self.objects.get(path)
             if obj is None:
                 return self._err(404, "not found")
+            if params.get("dryRun") == "All":
+                obj = copy.deepcopy(obj)
             if content_type == "application/json-patch+json":
                 for op in payload:
+                    if op["op"] == "test":
+                        key = op["path"].removeprefix("/metadata/")
+                        if obj.get("metadata", {}).get(key) != op["value"]:
+                            return self._err(409, "precondition failed")
+                        continue
                     assert op["op"] == "replace" and op["path"] == "/spec/template"
                     obj["spec"]["template"] = op["value"]
             else:
                 obj.update(merge(obj, payload))
             obj["metadata"]["generation"] = obj["metadata"].get("generation", 1) + 1
+            self.version += 1
+            obj["metadata"]["resourceVersion"] = str(self.version)
             return self._ok(obj)
         if method == "POST":
             if "/namespaces/" in path:
@@ -266,11 +301,21 @@ class FakeStore:
                 )
             if self.path_for(payload) in self.objects:
                 return self._err(409, "already exists")
+            if params.get("dryRun") == "All":
+                return self._ok(copy.deepcopy(payload), 201)
             return self._ok(self.put(payload), 201)
+        if method == "PUT":
+            if path not in self.objects:
+                return self._err(404, "not found")
+            if params.get("dryRun") == "All":
+                return self._ok(payload)
+            payload["metadata"].pop("resourceVersion", None)
+            return self._ok(self.put(payload))
         if method == "DELETE":
             if path not in self.objects:
                 return self._err(404, "not found")
-            del self.objects[path]
+            if params.get("dryRun") != "All":
+                del self.objects[path]
             return self._ok({"status": "Success"})
         return self._err(404, "not found")
 

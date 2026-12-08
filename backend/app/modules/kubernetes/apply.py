@@ -86,10 +86,10 @@ def parse_manifest(text: str) -> list[Obj]:
     return objects
 
 
-def _apply(api: ClusterAPI, path: str, obj: Obj, *, dry_run: bool) -> Obj:
+def _apply(api: ClusterAPI, path: str, obj: Obj, *, dry_run: bool, force: bool = False) -> Obj:
     import json
 
-    params: dict[str, Any] = {"fieldManager": FIELD_MANAGER, "force": "true"}
+    params: dict[str, Any] = {"fieldManager": FIELD_MANAGER, "force": "true" if force else "false"}
     if dry_run:
         params["dryRun"] = "All"
     status, data = api.request(
@@ -195,7 +195,7 @@ def apply_objects(api: ClusterAPI, objects: list[Obj], *, on_applied: Any = None
     discovery = Discovery(api)
     applied = []
     for obj in _ordered(objects):
-        _apply(api, discovery.object_path(obj), obj, dry_run=False)
+        _apply(api, discovery.object_path(obj), obj, dry_run=False, force=True)
         label = f"{obj['kind']}/{obj['metadata']['name']}"
         applied.append(label)
         if on_applied:

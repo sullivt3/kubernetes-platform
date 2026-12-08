@@ -1,9 +1,11 @@
 "use client";
 
 import { CheckCircle2, ChevronRight, Download, FileUp, FlaskConical, Rocket, XCircle } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
+import { ConfirmDialog } from "@/components/common/confirm-dialog";
+import { applyIntent, currentReview, containsSecret } from "./review-state";
 import { StatusPill } from "@/components/common/status";
 import { YamlEditor, yamlProblems } from "@/components/common/yaml-editor";
 import { useCan } from "@/components/providers/auth";
@@ -12,7 +14,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ApiError } from "@/lib/api/client";
-import { useApply, type ApplyResponse, type PlanResult } from "@/lib/api/workloads";
+import { useApply, type ApplyResponse, type PlanResult, type ExpectedTarget } from "@/lib/api/workloads";
 import { cn } from "@/lib/utils";
 
 function DiffView({ diff }: { diff: string }) {
@@ -36,7 +38,7 @@ function DiffView({ diff }: { diff: string }) {
   );
 }
 
-const ACTION_TONE = { create: "info", update: "warning", unchanged: "neutral", error: "danger" } as const;
+const ACTION_TONE = { create: "info", update: "warning", unchanged: "neutral", error: "danger", skipped: "neutral" } as const;
 
 function ResultRow({ result }: { result: PlanResult }) {
   const [open, setOpen] = useState(result.action === "update" || result.action === "error");
@@ -72,7 +74,7 @@ export function PlanResults({ response }: { response: ApplyResponse }) {
     <div className="space-y-2">
       <p className="flex items-center gap-2 text-sm">
         {response.ok ? <CheckCircle2 className="size-4 text-emerald-400" /> : <XCircle className="size-4 text-red-400" />}
-        {response.dry_run ? "Server dry run" : "Applied"}:{" "}
+        {response.dry_run ? "Server dry run" : "Execution results"}:{" "}
         {Object.entries(counts).map(([action, n]) => `${n} ${action}`).join(", ")}
       </p>
       <div className="rounded-md border border-border">{response.results.map((r, i) => <ResultRow key={i} result={r} />)}</div>
@@ -82,7 +84,7 @@ export function PlanResults({ response }: { response: ApplyResponse }) {
 
 /**
  * Edit → server dry run (diff + validation) → apply. Apply is only enabled after a
- * successful dry run of the exact text being applied.
+ * unexpired server-bound review of the exact text, namespace, options and target.
  */
 export function YamlApplyPanel({
   clusterId,
@@ -92,8 +94,10 @@ export function YamlApplyPanel({
   allowFiles = true,
   height,
   onApplied,
+  expectedTarget,
 }: {
   clusterId: string;
+  expectedTarget?: ExpectedTarget;
   initial: string;
   defaultNamespace?: string;
   allowNamespace?: boolean;
@@ -104,22 +108,32 @@ export function YamlApplyPanel({
   const canWrite = useCan("clusters.write");
   const [text, setText] = useState(initial);
   const [namespace, setNamespace] = useState(defaultNamespace);
-  const [planned, setPlanned] = useState<{ text: string; response: ApplyResponse } | null>(null);
+  const [planned, setPlanned] = useState<{ intent: string; response: ApplyResponse } | null>(null);
   const [applied, setApplied] = useState<ApplyResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [force, setForce] = useState(false);
+  const [forceConfirmation, setForceConfirmation] = useState("");
+  const [confirming, setConfirming] = useState(false);
+  const [now, setNow] = useState(0);
+  useEffect(() => { const tick = () => setNow(Date.now()); tick(); const timer = setInterval(tick, 1000); return () => clearInterval(timer); }, []);
   const apply = useApply(clusterId);
-  const syntax = yamlProblems(text).filter((p) => p.severity === "error");
-  const planIsCurrent = planned?.text === text && planned.response.ok;
+  const syntax = useMemo(() => yamlProblems(text).filter((p) => p.severity === "error"), [text]);
+  const intent = applyIntent(clusterId, text, namespace, force, expectedTarget);
+  const planIsCurrent = currentReview(planned, intent, now) && (!force || forceConfirmation === "TAKE OWNERSHIP");
+  const sensitive = useMemo(() => containsSecret(text), [text]);
 
   const run = (dryRun: boolean) => {
     if (!canWrite) return;
+    if (!dryRun && !planIsCurrent) { setError("The review changed or expired. Run a fresh dry run."); setConfirming(false); return; }
+    const submittedIntent = intent;
+    setConfirming(false);
     setError(null);
     apply.mutate(
-      { manifest: text, namespace, dry_run: dryRun },
+      { manifest: text, namespace, dry_run: dryRun, review_id: dryRun ? undefined : planned?.response.review_id, confirm: dryRun ? undefined : "APPLY", force_conflicts: force, force_confirmation: forceConfirmation, expected_target: expectedTarget },
       {
         onSuccess: (response) => {
           if (dryRun) {
-            setPlanned({ text, response });
+            setPlanned({ intent: submittedIntent, response });
             setApplied(null);
           } else {
             setApplied(response);
@@ -129,7 +143,8 @@ export function YamlApplyPanel({
             onApplied?.(response);
           }
         },
-        onError: (e) => setError(e instanceof ApiError ? e.message : String(e)),
+        onError: (e) => { setPlanned(null); setError(e instanceof ApiError ? `${e.message}${Array.isArray(e.details.fields) && e.details.fields.length ? ` Fields: ${e.details.fields.join(", ")}` : ""}` : "The request failed. Inspect current state before retrying."); },
+        onSettled: () => apply.reset(),
       },
     );
   };
@@ -153,6 +168,7 @@ export function YamlApplyPanel({
                 className="sr-only"
                 onChange={async (e) => {
                   const file = e.target.files?.[0];
+                  if (file && file.size > 2 * 1024 * 1024) { setError("Manifest files must be at most 2 MiB."); return; }
                   if (file) setText(await file.text());
                 }}
               />
@@ -160,6 +176,8 @@ export function YamlApplyPanel({
             <Button
               variant="outline"
               size="sm"
+              disabled={sensitive}
+              title={sensitive ? "Secret manifests are not exported here" : "Export the YAML you entered"}
               onClick={() => {
                 const url = URL.createObjectURL(new Blob([text], { type: "application/yaml" }));
                 const a = Object.assign(document.createElement("a"), { href: url, download: "manifest.yaml" });
@@ -172,22 +190,29 @@ export function YamlApplyPanel({
           </>
         )}
         {canWrite && <div className="ml-auto flex gap-2">
-          <Button variant="outline" size="sm" disabled={syntax.length > 0 || !text.trim() || apply.isPending} onClick={() => run(true)}>
+          <Button variant="outline" size="sm" disabled={syntax.length > 0 || !text.trim() || apply.isPending || (force && forceConfirmation !== "TAKE OWNERSHIP")} onClick={() => run(true)}>
             <FlaskConical /> {apply.isPending && !planIsCurrent ? "Checking…" : "Dry run & diff"}
           </Button>
-          <Button size="sm" disabled={!planIsCurrent || apply.isPending} onClick={() => run(false)} title={planIsCurrent ? "" : "Run a successful dry run of this exact YAML first"}>
+          <Button size="sm" disabled={!planIsCurrent || apply.isPending} onClick={() => setConfirming(true)} title={planIsCurrent ? "" : "Run a successful dry run of this exact YAML first"}>
             <Rocket /> {apply.isPending && planIsCurrent ? "Applying…" : "Apply"}
           </Button>
         </div>}
       </div>
+      {canWrite && <div className="space-y-2 rounded-md border p-3 text-sm">
+        <label className="flex items-center gap-2"><input type="checkbox" checked={force} onChange={(e) => { setForce(e.target.checked); setForceConfirmation(""); }} /> Explicitly take conflicting field ownership</label>
+        <p className="text-xs text-muted-foreground">Ownership conflicts are rejected by default. Taking ownership can override another manager; review the field paths and your YAML carefully.</p>
+        {force && <Input aria-label="Field ownership confirmation" value={forceConfirmation} onChange={(e) => setForceConfirmation(e.target.value)} placeholder="Type TAKE OWNERSHIP" autoComplete="off" />}
+      </div>}
       <YamlEditor value={text} onChange={setText} readOnly={!canWrite} height={height} />
       {syntax.length > 0 && (
         <p className="text-xs text-red-300">YAML syntax: {syntax[0].message} {syntax.length > 1 ? `(+${syntax.length - 1} more)` : ""}</p>
       )}
       {error && <p role="alert" className="rounded border border-red-500/30 bg-red-500/5 p-2 text-sm text-red-300">{error}</p>}
-      {planned && planned.text !== text && <p className="text-xs text-amber-300">The YAML changed since the last dry run — run it again before applying.</p>}
+      {planned && !planIsCurrent && <p role="status" className="text-xs text-amber-300">The manifest, namespace, options or target changed, or the review expired. Run a fresh dry run.</p>}
+      {planned?.response.expires_at && <p className="text-xs text-muted-foreground">Review expires {new Date(planned.response.expires_at).toLocaleTimeString()}. Kubernetes UID/version and admission are checked again before execution.</p>}
       {planned && <PlanResults response={planned.response} />}
       {applied && <PlanResults response={applied} />}
+      <ConfirmDialog open={confirming && planIsCurrent} onOpenChange={setConfirming} destructive={false} title="Apply reviewed YAML?" description={<p>Execute the exact server-reviewed manifest in this cluster. {force && "You explicitly requested field-ownership takeover. "}Objects are applied sequentially; an error stops later objects and does not roll back prior changes.</p>} confirmText="APPLY" confirmLabel="Apply reviewed changes" pending={apply.isPending} onConfirm={() => run(false)} />
     </div>
   );
 }

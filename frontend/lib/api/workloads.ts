@@ -79,9 +79,9 @@ export interface PlanResult {
   kind: string;
   name: string;
   namespace: string | null;
-  action: "create" | "update" | "unchanged" | "error";
+  action: "create" | "update" | "unchanged" | "error" | "skipped";
   diff?: string;
-  applied: boolean;
+  applied: boolean | null;
   error?: string;
   causes?: { field: string | null; message: string | null; reason: string | null }[];
   note?: string;
@@ -89,9 +89,19 @@ export interface PlanResult {
 
 export interface ApplyResponse {
   dry_run: boolean;
+  review_id?: string;
+  expires_at?: string;
+  force_conflicts?: boolean;
   ok: boolean;
   results: PlanResult[];
 }
+
+export interface ExpectedTarget { uid: string; resource_version: string }
+export function objectIdentity(object: Record<string, unknown> | null | undefined): ExpectedTarget | undefined {
+  const meta = object?.metadata as { uid?: unknown; resourceVersion?: unknown } | undefined;
+  return typeof meta?.uid === "string" && typeof meta.resourceVersion === "string" ? { uid: meta.uid, resource_version: meta.resourceVersion } : undefined;
+}
+export function resourceIdentity(detail: ResourceDetail | undefined) { return objectIdentity(detail?.object); }
 
 const base = (clusterId: string) => `/clusters/${clusterId}`;
 const keys = {
@@ -124,74 +134,74 @@ function useInvalidate(clusterId: string) {
   return () => client.invalidateQueries({ queryKey: ["clusters", clusterId] });
 }
 
-export function useScale(clusterId: string, kind: ResourceKind) {
+export function useScale(clusterId: string, kind: ResourceKind, expected?: ExpectedTarget) {
   const invalidate = useInvalidate(clusterId);
   return useMutation({
     mutationFn: ({ namespace, name, replicas }: { namespace: string; name: string; replicas: number }) =>
-      api.post<{ replicas: number; previous: number }>(`${base(clusterId)}/resources/${kind}/${namespace}/${name}/scale`, { replicas }),
+      api.post<{ replicas: number; previous: number }>(`${base(clusterId)}/resources/${kind}/${namespace}/${name}/scale`, { replicas, expected_target: expected }),
     onSuccess: invalidate,
   });
 }
 
-export function useSetScalingPolicy(clusterId: string) {
+export function useSetScalingPolicy(clusterId: string, expected?: ExpectedTarget, related?: ExpectedTarget) {
   const invalidate = useInvalidate(clusterId);
   return useMutation({
     mutationFn: ({ namespace, name, ...body }: { namespace: string; name: string; minimum: number; maximum: number; metric: "cpu" | "memory"; target_utilization: number; scale_down_stabilization_seconds: number }) =>
-      api.put<Record<string, unknown>>(`${base(clusterId)}/deployments/${namespace}/${name}/scaling-policy`, body),
+      api.put<Record<string, unknown>>(`${base(clusterId)}/deployments/${namespace}/${name}/scaling-policy`, { ...body, expected_target: expected, related_target: related }),
     onSuccess: invalidate,
   });
 }
 
-export function useDeleteScalingPolicy(clusterId: string) {
+export function useDeleteScalingPolicy(clusterId: string, expected?: ExpectedTarget, related?: ExpectedTarget) {
   const invalidate = useInvalidate(clusterId);
   return useMutation({
     mutationFn: ({ namespace, name }: { namespace: string; name: string }) =>
-      apiRequest<void>(`${base(clusterId)}/deployments/${namespace}/${name}/scaling-policy`, { method: "DELETE" }),
+      apiRequest<void>(`${base(clusterId)}/deployments/${namespace}/${name}/scaling-policy`, { method: "DELETE", body: { expected_target: expected, related_target: related, confirm: name } }),
     onSuccess: invalidate,
   });
 }
 
-export function useRestart(clusterId: string, kind: ResourceKind) {
+export function useRestart(clusterId: string, kind: ResourceKind, expected?: ExpectedTarget) {
   const invalidate = useInvalidate(clusterId);
   return useMutation({
     mutationFn: ({ namespace, name }: { namespace: string; name: string }) =>
-      api.post<{ restarted_at: string }>(`${base(clusterId)}/resources/${kind}/${namespace}/${name}/restart`),
+      api.post<{ restarted_at: string }>(`${base(clusterId)}/resources/${kind}/${namespace}/${name}/restart`, { expected_target: expected }),
     onSuccess: invalidate,
   });
 }
 
-export function useDeleteResource(clusterId: string, kind: ResourceKind) {
+export function useDeleteResource(clusterId: string, kind: ResourceKind, expected?: ExpectedTarget) {
   const invalidate = useInvalidate(clusterId);
   return useMutation({
     mutationFn: ({ namespace, name }: { namespace: string; name: string }) =>
-      apiRequest<void>(`${base(clusterId)}/resources/${kind}/${namespace}/${name}`, { method: "DELETE", query: { confirm: name } }),
+      apiRequest<void>(`${base(clusterId)}/resources/${kind}/${namespace}/${name}`, { method: "DELETE", query: { confirm: name, expected_uid: expected?.uid, expected_resource_version: expected?.resource_version } }),
     onSuccess: invalidate,
   });
 }
 
-export function useRollback(clusterId: string) {
+export function useRollback(clusterId: string, expected?: ExpectedTarget) {
   const invalidate = useInvalidate(clusterId);
   return useMutation({
     mutationFn: ({ namespace, name, revision }: { namespace: string; name: string; revision: number }) =>
-      api.post<{ rolled_back_to: number; images: string[] }>(`${base(clusterId)}/deployments/${namespace}/${name}/rollback`, { revision }),
+      api.post<{ rolled_back_to: number; images: string[] }>(`${base(clusterId)}/deployments/${namespace}/${name}/rollback`, { revision, expected_target: expected }),
     onSuccess: invalidate,
   });
 }
 
-export function useCronJobTrigger(clusterId: string) {
+export function useCronJobTrigger(clusterId: string, expected?: ExpectedTarget) {
   const invalidate = useInvalidate(clusterId);
   return useMutation({
     mutationFn: ({ namespace, name }: { namespace: string; name: string }) =>
-      api.post<{ job: string }>(`${base(clusterId)}/cronjobs/${namespace}/${name}/trigger`),
+      api.post<{ job: string }>(`${base(clusterId)}/cronjobs/${namespace}/${name}/trigger`, { expected_target: expected }),
     onSuccess: invalidate,
   });
 }
 
-export function useCronJobSuspend(clusterId: string) {
+export function useCronJobSuspend(clusterId: string, expected?: ExpectedTarget) {
   const invalidate = useInvalidate(clusterId);
   return useMutation({
     mutationFn: ({ namespace, name, suspend }: { namespace: string; name: string; suspend: boolean }) =>
-      api.post<{ suspend: boolean }>(`${base(clusterId)}/cronjobs/${namespace}/${name}/suspend`, { suspend }),
+      api.post<{ suspend: boolean }>(`${base(clusterId)}/cronjobs/${namespace}/${name}/suspend`, { suspend, expected_target: expected }),
     onSuccess: invalidate,
   });
 }
@@ -199,7 +209,8 @@ export function useCronJobSuspend(clusterId: string) {
 export function useApply(clusterId: string) {
   const invalidate = useInvalidate(clusterId);
   return useMutation({
-    mutationFn: (body: { manifest: string; namespace: string; dry_run: boolean }) =>
+    gcTime: 0,
+    mutationFn: (body: { manifest: string; namespace: string; dry_run: boolean; review_id?: string; confirm?: string; force_conflicts?: boolean; force_confirmation?: string; expected_target?: ExpectedTarget }) =>
       api.post<ApplyResponse>(`${base(clusterId)}/apply`, body),
     onSuccess: (data) => {
       if (!data.dry_run) void invalidate();

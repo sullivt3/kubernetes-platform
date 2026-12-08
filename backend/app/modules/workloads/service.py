@@ -19,11 +19,16 @@ from typing import Any
 import yaml
 from sqlalchemy.orm import Session
 
-from app.core.errors import ConfirmationRequiredError, InvalidStateError, PlatformError, ValidationFailedError
+from app.core.errors import (
+    ConfirmationRequiredError,
+    ConflictError,
+    InvalidStateError,
+    PlatformError,
+    ValidationFailedError,
+)
 from app.core.principal import Principal
 from app.modules.auditing import service as audit
 from app.modules.cluster_lifecycle.models import Cluster
-from app.modules.kubernetes import apply as kapply
 from app.modules.kubernetes import client as kclient
 from app.modules.kubernetes import inventory, reads
 from app.modules.kubernetes.service import KubernetesService
@@ -40,19 +45,31 @@ def _check_name(value: str | None, what: str) -> None:
         raise ValidationFailedError(f"Invalid {what} '{value}'")
 
 
-def _contains_redacted(obj: Obj) -> bool:
-    if obj.get("kind") != "Secret":
-        return False
-    return any(v == summaries.REDACTED for field in ("data", "stringData") for v in (obj.get(field) or {}).values())
-
-
 class WorkloadService:
     def __init__(self, kubernetes: KubernetesService) -> None:
         self.kubernetes = kubernetes
         self.session: Session = kubernetes.session
+        self.action_guard: tuple[str, Obj, tuple[str, Obj | None] | None] | None = None
 
     def _api(self, principal: Principal, cluster_id: uuid.UUID) -> tuple[Cluster, kclient.ClusterAPI]:
-        return self.kubernetes.api(principal, cluster_id)
+        cluster, api = self.kubernetes.api(principal, cluster_id)
+        if self.action_guard:
+            from app.modules.workloads.preconditions import ActionAPI
+            from app.modules.workloads.reviews import BudgetAPI
+
+            def failed(method: str, path: str, code: str) -> None:
+                audit.record(
+                    self.session,
+                    principal=principal,
+                    action="workload.mutation.failed",
+                    resource_type="cluster",
+                    resource_id=cluster.id,
+                    details={"method": method, "path": path, "code": code},
+                )
+                self.session.commit()
+
+            api = ActionAPI(BudgetAPI(api), *self.action_guard, on_failure=failed)
+        return cluster, api
 
     def _audit(
         self,
@@ -352,7 +369,14 @@ class WorkloadService:
         }
         path = f"/apis/autoscaling/v2/namespaces/{namespace}/horizontalpodautoscalers/{hpa_name}"
         try:
-            kclient.get_json(api, path)
+            existing = kclient.get_json(api, path)
+            if (existing.get("metadata", {}).get("labels") or {}).get(
+                "app.kubernetes.io/managed-by"
+            ) != "kubernetes-platform":
+                raise ConflictError("This scaling policy is managed elsewhere; use its owning integration")
+            reference = (existing.get("spec") or {}).get("scaleTargetRef") or {}
+            if reference.get("kind") != "Deployment" or reference.get("name") != name:
+                raise ConflictError("The existing scaling policy targets another workload")
             result = kclient.send_json(api, "PUT", path, body)
             action = "deployment.scaling-policy.update"
         except kclient.NotFoundInClusterError:
@@ -381,6 +405,16 @@ class WorkloadService:
         cluster, api = self._api(principal, cluster_id)
         suffix = hashlib.sha256(f"{namespace}/{name}".encode()).hexdigest()[:8]
         hpa_name = f"kplatform-{name[:50].rstrip('-')}-{suffix}"
+        path = f"/apis/autoscaling/v2/namespaces/{namespace}/horizontalpodautoscalers/{hpa_name}"
+        existing = kclient.get_json(api, path)
+        reference = (existing.get("spec") or {}).get("scaleTargetRef") or {}
+        if (
+            ((existing.get("metadata") or {}).get("labels") or {}).get("app.kubernetes.io/managed-by")
+            != "kubernetes-platform"
+            or reference.get("kind") != "Deployment"
+            or reference.get("name") != name
+        ):
+            raise ConflictError("This scaling policy is not owned by this workload integration")
         kclient.send_json(
             api,
             "DELETE",
@@ -488,47 +522,42 @@ class WorkloadService:
     # ------------------------------------------------------------------ YAML plan / apply
 
     def apply(
-        self, principal: Principal, cluster_id: uuid.UUID, manifest: str, *, namespace: str, dry_run: bool
+        self,
+        principal: Principal,
+        cluster_id: uuid.UUID,
+        manifest: str,
+        *,
+        namespace: str,
+        dry_run: bool,
+        review_id: uuid.UUID | None = None,
+        confirm: str = "",
+        force_conflicts: bool = False,
+        force_confirmation: str = "",
+        expected_target: Obj | None = None,
     ) -> Obj:
-        _check_name(namespace, "namespace")
-        objects = kapply.parse_manifest(manifest)
-        if len(objects) > 200:
-            raise ValidationFailedError("At most 200 objects can be applied at once")
-        for obj in objects:
-            if _contains_redacted(obj):
-                raise ValidationFailedError(
-                    f"Secret '{(obj.get('metadata') or {}).get('name')}' still contains redacted values. "
-                    "Replace each <redacted> value (use stringData for plain text) before applying."
-                )
-        cluster, api = self._api(principal, cluster_id)
-        results = kapply.plan_objects(api, objects, default_namespace=namespace, apply=not dry_run)
-        if not dry_run:
-            audit.record(
-                self.session,
-                principal=principal,
-                action="kubernetes.apply",
-                resource_type="cluster",
-                resource_id=cluster.id,
-                resource_name=cluster.name,
-                details={
-                    "objects": [
-                        {
-                            "kind": r["kind"],
-                            "namespace": r["namespace"],
-                            "name": r["name"],
-                            "action": r["action"],
-                            "applied": r["applied"],
-                        }
-                        for r in results
-                    ]
-                },
+        from app.modules.workloads.reviews import ApplyReviews
+
+        reviews = ApplyReviews(self)
+        if dry_run:
+            return reviews.review(
+                principal,
+                cluster_id,
+                manifest,
+                namespace,
+                force=force_conflicts,
+                force_confirmation=force_confirmation,
+                expected=expected_target,
             )
-            self.session.commit()
-        return {
-            "dry_run": dry_run,
-            "results": results,
-            "ok": all(r["action"] != "error" for r in results),
-        }
+        return reviews.execute(
+            principal,
+            cluster_id,
+            review_id,
+            manifest,
+            namespace,
+            force=force_conflicts,
+            confirm=confirm,
+            expected=expected_target,
+        )
 
     # ------------------------------------------------------------------ secrets
 

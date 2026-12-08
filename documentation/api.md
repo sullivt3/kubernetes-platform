@@ -302,21 +302,28 @@ A missing endpoint returns `404 not_found_in_cluster`; an available endpoint wit
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/resources/{kind}?namespace=` | Summaries (status, readiness, images, age…). `truncated` is set when the list was capped. |
+| GET | `/resources/{kind}?namespace=` | Summaries with UID/version/owners, observation/coverage and `truncated`. |
 | GET | `/resources/{kind}/{namespace}/{name}` | `{kind, summary, object, yaml, events, capabilities}`, plus kind-specific fields such as deployment history and storage/network summaries. Secret values are `<redacted>`. |
-| DELETE | `/resources/{kind}/{namespace}/{name}?confirm=<name>` | Delete (204). |
-| POST | `/resources/{kind}/{namespace}/{name}/scale` | `{replicas}` (deployments, statefulsets, replicasets). |
-| PUT | `/deployments/{namespace}/{name}/scaling-policy` | `{minimum, maximum, metric: "cpu"|"memory", target_utilization, scale_down_stabilization_seconds?}` creates or updates an `autoscaling/v2` HPA; requests must exist on workload containers. |
-| DELETE | `/deployments/{namespace}/{name}/scaling-policy` | Removes the platform-managed HPA for that Deployment. |
-| POST | `/resources/{kind}/{namespace}/{name}/restart` | Rolling restart (deployments, statefulsets, daemonsets). |
-| POST | `/deployments/{namespace}/{name}/rollback` | `{revision}` → restore that revision's pod template. |
-| POST | `/cronjobs/{namespace}/{name}/trigger` | Create a Job from the CronJob now; returns the Job name. |
-| POST | `/cronjobs/{namespace}/{name}/suspend` | `{suspend: bool}`. |
-| POST | `/apply` | `{manifest, namespace?, dry_run}`. Multi-document YAML. Returns per-object `{kind, namespace, name, action: create\|update\|unchanged, diff, note?}`. Refuses manifests containing `<redacted>`. |
+| DELETE | `/resources/{kind}/{namespace}/{name}?confirm=<name>&expected_uid=&expected_resource_version=` | UID/version-guarded delete (204). |
+| POST | `/resources/{kind}/{namespace}/{name}/scale` | `{replicas, expected_target}` (deployments, statefulsets, replicasets). |
+| PUT | `/deployments/{namespace}/{name}/scaling-policy` | `{minimum, maximum, metric: "cpu"\|"memory", target_utilization, scale_down_stabilization_seconds?, expected_target, related_target?}` creates or updates an `autoscaling/v2` HPA; requests must exist on workload containers. |
+| DELETE | `/deployments/{namespace}/{name}/scaling-policy` | JSON `{expected_target, related_target, confirm: <Deployment name>}`; removes only the observed platform-owned HPA. |
+| POST | `/resources/{kind}/{namespace}/{name}/restart` | JSON `{expected_target}`; restart request (deployments, statefulsets, daemonsets). |
+| POST | `/deployments/{namespace}/{name}/rollback` | `{revision, expected_target}` → restore that revision's pod template. |
+| POST | `/cronjobs/{namespace}/{name}/trigger` | JSON `{expected_target}`; create a Job from the checked CronJob; returns its name. |
+| POST | `/cronjobs/{namespace}/{name}/suspend` | `{suspend: bool, expected_target}`. |
+| POST | `/apply` | `{manifest, namespace?, dry_run, force_conflicts?, force_confirmation?, expected_target?}` reviews exact intent; execute adds `review_id`, `confirm: "APPLY"` and `dry_run: false`. Five-minute, single-use encrypted review; field-path previews; per-object error/skipped/unknown outcomes. |
 | POST | `/secrets/{namespace}/{name}/reveal` | Decoded secret values (audited). |
 | GET | `/pods/{namespace}/{name}/logs?container=&tail=&previous=&timestamps=` | Log snapshot as `text/plain`. |
 | GET | `/pods/{namespace}/{name}/logs/stream?container=&tail=` | **SSE** `line` events while following (`error` on failure, `end` when the stream closes; capped at 15 minutes). |
 | WS | `/pods/{namespace}/{name}/exec?container=` | Interactive shell. Client sends `{"type":"input","data"}` and `{"type":"resize","cols","rows"}`; server sends `output`, `exit` and `error`. Close codes 4403 (origin) and 4400 (invalid reference). |
+
+
+Workload `expected_target` is `{uid, resource_version}` from current detail metadata.
+Policy `related_target` uses the observed HPA identity; expected absence is null.
+Unreviewed apply/missing action proof are refused (428, or 422 for a missing body);
+stale proof is 409. User SSA force defaults off; typed takeover and a fresh review
+are required. [Step 3 compatibility and limits](phase-2-mutations.md). No migration.
 
 ### Audit
 

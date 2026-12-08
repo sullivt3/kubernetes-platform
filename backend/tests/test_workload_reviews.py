@@ -1,0 +1,536 @@
+"""Phase 2 Step 3: review authority, safe errors and API-server preconditions."""
+
+from __future__ import annotations
+
+import copy
+import json
+import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from app.db.session import get_session_factory
+from app.modules.cluster_lifecycle.models import Cluster
+from app.modules.kubernetes import client as kc
+from app.modules.kubernetes.custom_resource_models import CustomResourceReview
+from app.modules.organizations.models import Organization, OrganizationMembership, User
+from tests.fake_kube import kubeconfig_text
+from tests.test_identity import ISSUER, identity  # noqa: F401
+from tests.test_workloads import DEPLOYMENT, apply, cluster_id, mutation, store  # noqa: F401
+
+API = "/api/v1"
+MARKER = "synthetic-sensitive-review-content-3821"
+
+
+def config(name="review-config", value=MARKER):
+    return {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": name}, "data": {"key": value}}
+
+
+def body(obj=None, **kwargs):
+    return {"manifest": json.dumps(obj or config()), "namespace": "default", "dry_run": True, **kwargs}
+
+
+def reviewed(client, cid, data=None, headers=None):
+    data = data or body()
+    response = client.post(f"{API}/clusters/{cid}/apply", json=data, headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["dry_run"] and response.json()["ok"]
+    return {**data, "dry_run": False, "review_id": response.json()["review_id"], "confirm": "APPLY"}, response
+
+
+def execute(client, cid, data, headers=None):
+    return client.post(f"{API}/clusters/{cid}/apply", json=data, headers=headers)
+
+
+def test_apply_requires_authoritative_review_and_typed_confirmation(client, store, cluster_id):
+    assert execute(client, cluster_id, body(dry_run=False)).status_code == 428
+    data, planned = reviewed(client, cluster_id)
+    assert MARKER not in planned.text and not any(path.endswith("/review-config") for path in store.objects)
+    assert execute(client, cluster_id, {**data, "confirm": ""}).status_code == 428
+    result = execute(client, cluster_id, data)
+    assert result.status_code == 200 and result.json()["results"][0]["applied"]
+    assert execute(client, cluster_id, data).status_code == 409
+    with get_session_factory()() as db:
+        row = db.get(CustomResourceReview, uuid.UUID(data["review_id"]))
+        assert row.ciphertext == b"" and row.result["state"] == "finished"
+        assert MARKER not in json.dumps(row.result)
+    assert MARKER not in client.get(API + "/audit-events").text
+
+
+@pytest.mark.parametrize(
+    "change", ["text", "namespace", "force", "expected", "cluster", "expiry", "connection", "category"]
+)
+def test_apply_review_is_bound_and_expires(client, store, cluster_id, change):
+    data, _ = reviewed(client, cluster_id)
+    destination = cluster_id
+    if change == "text":
+        data["manifest"] += "\n"
+    elif change == "namespace":
+        data["namespace"] = "other"
+    elif change == "force":
+        data["force_conflicts"] = True
+    elif change == "expected":
+        data["expected_target"] = {"uid": "different", "resource_version": "9"}
+    elif change == "cluster":
+        result = client.post(API + "/clusters/import", json={"name": "other", "kubeconfig": kubeconfig_text()})
+        destination = result.json()["cluster_id"]
+    else:
+        with get_session_factory()() as db:
+            row = db.get(CustomResourceReview, uuid.UUID(data["review_id"]))
+            if change == "expiry":
+                row.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+            elif change == "category":
+                row.specification = {"category": "custom_workflow"}
+            else:
+                cluster = db.get(Cluster, uuid.UUID(cluster_id))
+                cluster.api_server_override = "https://different.invalid:6443"
+            db.commit()
+    assert execute(client, destination, data).status_code in {404, 409}
+    assert not any(path.endswith("/review-config") for path in store.objects)
+    if change == "expiry":
+        with get_session_factory()() as db:
+            assert db.get(CustomResourceReview, uuid.UUID(data["review_id"])).ciphertext == b""
+
+
+def test_sensitive_payload_is_encrypted_and_errors_withhold_values(client, store, cluster_id, monkeypatch):
+    data, response = reviewed(
+        client,
+        cluster_id,
+        body(
+            {
+                "apiVersion": "v1",
+                "kind": "Secret",
+                "metadata": {"name": "review-secret"},
+                "stringData": {"token": MARKER},
+            }
+        ),
+    )
+    with get_session_factory()() as db:
+        row = db.get(CustomResourceReview, uuid.UUID(data["review_id"]))
+        assert MARKER.encode() not in row.ciphertext
+        assert MARKER not in json.dumps(row.specification)
+    assert MARKER not in response.text
+    original = store.request
+
+    def denied(method, path, **kwargs):
+        if method == "POST":
+            return 422, json.dumps(
+                {"message": MARKER, "details": {"causes": [{"field": "spec.template", "message": MARKER}]}}
+            ).encode()
+        return original(method, path, **kwargs)
+
+    monkeypatch.setattr(store, "request", denied)
+    result = client.post(f"{API}/clusters/{cluster_id}/apply", json=body())
+    assert result.status_code == 422 and MARKER not in result.text
+    assert result.json()["error"]["details"]["fields"] == ["spec.template"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "not: [" + MARKER,
+        "&cycle {apiVersion: v1, kind: ConfigMap, metadata: {name: c}, data: *cycle}",
+        "---\n" * 51,
+        json.dumps({**config(), "status": {"unsafe": MARKER}}),
+        json.dumps({**config(), "metadata": {"name": "../bad"}}),
+        json.dumps({**config(), "metadata": {"name": "bad", "namespace": "../private"}}),
+        json.dumps({**config(), "kind": "ServiceAccount"}),
+        json.dumps({**config(), "kind": "CustomResourceDefinition", "apiVersion": "apiextensions.k8s.io/v1"}),
+        json.dumps({**config(), "kind": "Widget", "apiVersion": "demo.example/v1"}),
+    ],
+)
+def test_manifest_limits_and_policy_are_fail_closed(client, store, cluster_id, bad):
+    response = client.post(f"{API}/clusters/{cluster_id}/apply", json={"manifest": bad})
+    assert response.status_code in {403, 422}
+    assert MARKER not in response.text
+    assert not any(method in {"POST", "PATCH", "PUT", "DELETE"} for method, _, _ in store.requests)
+
+
+def test_byte_limit_and_duplicate_objects_are_rejected(client, store, cluster_id):
+    oversized = json.dumps(config(value="é" * 1_100_000), ensure_ascii=False)
+    assert len(oversized) < 2_000_000
+    assert client.post(f"{API}/clusters/{cluster_id}/apply", json={"manifest": oversized}).status_code == 422
+    duplicate = json.dumps({"kind": "List", "items": [config(), config()]})
+    assert client.post(f"{API}/clusters/{cluster_id}/apply", json={"manifest": duplicate}).status_code == 422
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_live_identity_or_version_change_invalidates_review(client, store, cluster_id, replace):
+    saved = store.put(config())
+    data, _ = reviewed(client, cluster_id, body(config(value="new-value")))
+    changed = copy.deepcopy(saved)
+    changed["data"]["key"] = "concurrent-update"
+    changed["metadata"].pop("resourceVersion")
+    if replace:
+        changed["metadata"].pop("uid")
+    store.put(changed)
+    response = execute(client, cluster_id, data)
+    assert response.status_code == 409
+    assert store.objects[store.path_for(saved)]["data"]["key"] == "concurrent-update"
+
+
+def test_create_race_never_adopts_another_object(client, store, cluster_id, monkeypatch):
+    data, _ = reviewed(client, cluster_id)
+    original = store.request
+
+    def racing(method, path, **kwargs):
+        if method == "POST" and not (kwargs.get("params") or {}).get("dryRun"):
+            store.put(config(value="other-owner"))
+        return original(method, path, **kwargs)
+
+    monkeypatch.setattr(store, "request", racing)
+    result = execute(client, cluster_id, data)
+    assert result.status_code == 200 and not result.json()["ok"]
+    assert not result.json()["results"][0]["applied"]
+    assert store.objects["/api/v1/namespaces/default/configmaps/review-config"]["data"]["key"] == "other-owner"
+
+
+def test_update_race_is_rejected_by_api_server_precondition(client, store, cluster_id, monkeypatch):
+    store.put(config())
+    data, _ = reviewed(client, cluster_id, body(config(value="desired")))
+    original = store.request
+
+    def racing(method, path, **kwargs):
+        if method == "PATCH" and not (kwargs.get("params") or {}).get("dryRun"):
+            current = copy.deepcopy(store.objects[path])
+            current["data"]["key"] = "other-update"
+            current["metadata"].pop("resourceVersion")
+            store.put(current)
+        return original(method, path, **kwargs)
+
+    monkeypatch.setattr(store, "request", racing)
+    result = execute(client, cluster_id, data)
+    assert not result.json()["ok"] and result.json()["results"][0]["applied"] is False
+    assert store.objects["/api/v1/namespaces/default/configmaps/review-config"]["data"]["key"] == "other-update"
+
+
+def test_force_requires_separate_consent_and_is_audited(client, store, cluster_id, monkeypatch):
+    store.put(config())
+    original = store.request
+
+    def conflict(method, path, **kwargs):
+        if method == "PATCH" and (kwargs.get("params") or {}).get("force") != "true":
+            return 409, json.dumps({"message": MARKER}).encode()
+        return original(method, path, **kwargs)
+
+    monkeypatch.setattr(store, "request", conflict)
+    response = client.post(f"{API}/clusters/{cluster_id}/apply", json=body(config(value="desired")))
+    assert response.status_code == 409 and MARKER not in response.text
+    assert client.post(f"{API}/clusters/{cluster_id}/apply", json=body(force_conflicts=True)).status_code == 428
+    data, _ = reviewed(
+        client, cluster_id, body(config(value="desired"), force_conflicts=True, force_confirmation="TAKE OWNERSHIP")
+    )
+    assert execute(client, cluster_id, data).json()["ok"]
+    events = client.get(API + "/audit-events", params={"action": "kubernetes.apply"}).json()["items"]
+    assert events[0]["details"]["force_conflicts"] is True
+
+
+def test_partial_failure_and_unknown_outcome_are_honest_and_non_replayable(client, store, cluster_id, monkeypatch):
+    batch = {"kind": "List", "items": [config(name) for name in ("one", "two", "three")]}
+    data, _ = reviewed(client, cluster_id, body(batch))
+    original = store.request
+
+    def failing(method, path, **kwargs):
+        obj = json.loads(kwargs["body"]) if kwargs.get("body") else {}
+        if (
+            method == "POST"
+            and not (kwargs.get("params") or {}).get("dryRun")
+            and obj.get("metadata", {}).get("name") == "two"
+        ):
+            raise kc.ClusterUnreachableError(MARKER)
+        return original(method, path, **kwargs)
+
+    monkeypatch.setattr(store, "request", failing)
+    result = execute(client, cluster_id, data)
+    assert result.status_code == 200 and not result.json()["ok"] and MARKER not in result.text
+    rows = result.json()["results"]
+    assert [row["action"] for row in rows] == ["create", "error", "skipped"]
+    assert [row["applied"] for row in rows] == [True, None, False]
+    assert execute(client, cluster_id, data).status_code == 409
+    assert "/api/v1/namespaces/default/configmaps/one" in store.objects
+    assert "/api/v1/namespaces/default/configmaps/three" not in store.objects
+
+
+def test_concurrent_execution_can_claim_review_only_once(client, store, cluster_id, monkeypatch):
+    data, _ = reviewed(client, cluster_id)
+    entered, release = threading.Event(), threading.Event()
+    original = store.request
+
+    def held(method, path, **kwargs):
+        if method == "POST" and not (kwargs.get("params") or {}).get("dryRun"):
+            entered.set()
+            assert release.wait(10)
+        return original(method, path, **kwargs)
+
+    monkeypatch.setattr(store, "request", held)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(execute, client, cluster_id, data)
+        try:
+            assert entered.wait(10)
+            assert execute(client, cluster_id, data).status_code == 409
+        finally:
+            release.set()
+        assert first.result(timeout=15).json()["ok"]
+
+
+def test_direct_actions_require_expected_identity_and_delete_has_write_preconditions(
+    client, store, cluster_id, monkeypatch
+):
+    apply(client, cluster_id, json.dumps(DEPLOYMENT))
+    base = f"{API}/clusters/{cluster_id}/resources/deployments/default/web"
+    assert client.post(base + "/scale", json={"replicas": 3}).status_code == 428
+    obj = client.get(base).json()["object"]
+    expected = {"uid": obj["metadata"]["uid"], "resource_version": obj["metadata"]["resourceVersion"]}
+    assert client.post(base + "/restart", json={"expected_target": {**expected, "uid": "replaced"}}).status_code == 409
+    original = store.request
+
+    def racing(method, path, **kwargs):
+        if method == "DELETE":
+            replacement = copy.deepcopy(store.objects[path])
+            replacement["metadata"].pop("uid")
+            replacement["metadata"].pop("resourceVersion")
+            store.put(replacement)
+        return original(method, path, **kwargs)
+
+    monkeypatch.setattr(store, "request", racing)
+    result = client.delete(
+        base,
+        params={
+            "confirm": "web",
+            "expected_uid": expected["uid"],
+            "expected_resource_version": expected["resource_version"],
+        },
+    )
+    assert result.status_code == 409
+    assert store.objects["/apis/apps/v1/namespaces/default/deployments/web"]["metadata"]["uid"] != expected["uid"]
+
+
+def test_review_isolated_by_real_actor_context_and_permissions(identity, store):
+    headers = {
+        **identity.bearer(),
+        "X-Organization-ID": str(identity.organization_id),
+        "X-Project-ID": str(identity.project_id),
+    }
+    response = identity.client.post(
+        API + "/clusters/import", headers=headers, json={"name": "scoped-review", "kubeconfig": kubeconfig_text()}
+    )
+    cid = response.json()["cluster_id"]
+    data, _ = reviewed(identity.client, cid, headers=headers)
+    with get_session_factory()() as db:
+        bob = User(subject=ISSUER + "|bob", display_name="Bob")
+        foreign = Organization(name="Foreign reviews", slug="foreign-reviews")
+        db.add_all([bob, foreign])
+        db.flush()
+        db.add_all(
+            [
+                OrganizationMembership(user_id=bob.id, organization_id=identity.organization_id, role="operator"),
+                OrganizationMembership(user_id=identity.user_id, organization_id=foreign.id, role="operator"),
+            ]
+        )
+        db.commit()
+        foreign_id = foreign.id
+    assert execute(identity.client, cid, data, {**headers, **identity.bearer(sub="bob")}).status_code == 404
+    assert (
+        execute(identity.client, cid, data, {k: v for k, v in headers.items() if k != "X-Project-ID"}).status_code
+        == 404
+    )
+    assert (
+        execute(
+            identity.client,
+            cid,
+            data,
+            {**{k: v for k, v in headers.items() if k != "X-Project-ID"}, "X-Organization-ID": str(foreign_id)},
+        ).status_code
+        == 404
+    )
+    identity.role("viewer")
+    assert execute(identity.client, cid, data, headers).status_code == 403
+    assert identity.client.post(f"{API}/clusters/{cid}/apply", headers=headers, json=body()).status_code == 403
+
+
+def test_editor_snapshot_and_unknown_fields_ownership_and_status_are_preserved(client, store, cluster_id):
+    obj = copy.deepcopy(DEPLOYMENT)
+    obj["metadata"].update(
+        finalizers=["example.test/protect"],
+        ownerReferences=[{"apiVersion": "batch/v1", "kind": "Job", "name": "owner", "uid": "owner-uid"}],
+    )
+    obj["status"] = {"observedGeneration": 1, "availableReplicas": 2}
+    obj["spec"]["progressDeadlineSeconds"] = 600
+    saved = store.put(obj)
+    desired = copy.deepcopy(DEPLOYMENT)
+    desired["spec"]["replicas"] = 3
+    expected = {"uid": saved["metadata"]["uid"], "resource_version": saved["metadata"]["resourceVersion"]}
+    data, _ = reviewed(client, cluster_id, body(desired, expected_target=expected))
+    result = execute(client, cluster_id, data)
+    assert result.json()["ok"]
+    actual = store.objects[store.path_for(saved)]
+    assert actual["metadata"]["finalizers"] == saved["metadata"]["finalizers"]
+    assert actual["metadata"]["ownerReferences"] == saved["metadata"]["ownerReferences"]
+    assert actual["status"] == saved["status"] and actual["spec"]["progressDeadlineSeconds"] == 600
+    response = client.post(f"{API}/clusters/{cluster_id}/apply", json=body(desired, expected_target=expected))
+    assert response.status_code == 409
+
+
+def test_admission_drift_requires_new_review_before_any_write(client, store, cluster_id, monkeypatch):
+    data, _ = reviewed(client, cluster_id)
+    original = store.request
+
+    def different(method, path, **kwargs):
+        status, raw = original(method, path, **kwargs)
+        if method == "POST" and (kwargs.get("params") or {}).get("dryRun"):
+            value = json.loads(raw)
+            value.setdefault("metadata", {}).setdefault("annotations", {})["example.test/admission"] = "changed"
+            return status, json.dumps(value).encode()
+        return status, raw
+
+    monkeypatch.setattr(store, "request", different)
+    assert execute(client, cluster_id, data).status_code == 409
+    assert not any(path.endswith("/review-config") for path in store.objects)
+
+
+def test_policy_update_preserves_fields_and_cannot_delete_foreign_policy(client, store, cluster_id):
+    apply(client, cluster_id, json.dumps(DEPLOYMENT))
+    url = f"{API}/clusters/{cluster_id}/deployments/default/web/scaling-policy"
+    parameters = {"minimum": 1, "maximum": 4, "metric": "cpu", "target_utilization": 70}
+    assert mutation(client, "PUT", url, json=parameters).status_code == 200
+    path = next(path for path in store.objects if "/horizontalpodautoscalers/" in path)
+    policy = store.objects[path]
+    policy["metadata"].setdefault("annotations", {})["example.test/retained"] = "retained"
+    policy["status"] = {"currentReplicas": 2}
+    policy["spec"]["scaleTargetRef"]["apiVersion"] = "apps/v1"
+    response = mutation(client, "PUT", url, json={**parameters, "maximum": 5})
+    assert response.status_code == 200, response.text
+    updated = store.objects[path]
+    assert updated["metadata"]["annotations"]["example.test/retained"] == "retained"
+    assert updated["status"]["currentReplicas"] == 2
+    updated["metadata"]["labels"]["app.kubernetes.io/managed-by"] = "other-controller"
+    assert mutation(client, "PUT", url, json=parameters).status_code == 409
+    assert mutation(client, "DELETE", url).status_code == 409
+    assert path in store.objects
+
+
+def test_request_budget_stops_new_writes_without_claiming_an_unknown_outcome(client, store, cluster_id, monkeypatch):
+    from app.modules.workloads import reviews
+
+    now = [0.0]
+    monkeypatch.setattr(reviews, "clock", lambda: now[0])
+    data, _ = reviewed(client, cluster_id)
+    original = store.request
+
+    def consume_budget(method, path, **kwargs):
+        status, raw = original(method, path, **kwargs)
+        if method == "POST" and (kwargs.get("params") or {}).get("dryRun"):
+            now[0] = 31.0
+        return status, raw
+
+    monkeypatch.setattr(store, "request", consume_budget)
+    result = execute(client, cluster_id, data)
+    assert result.status_code == 200 and not result.json()["ok"]
+    assert result.json()["results"][0]["applied"] is False
+    assert "budget exhausted" in result.json()["results"][0]["error"]
+    assert not any(method == "POST" and not params.get("dryRun") for method, _, params in store.requests)
+
+
+def test_budget_bounds_each_call_and_does_not_dispatch_after_deadline(monkeypatch):
+    from app.modules.workloads import reviews
+
+    class RecordingAPI:
+        def __init__(self):
+            self.calls = []
+
+        def request(self, method, path, **kwargs):
+            self.calls.append(kwargs)
+            return 200, b"{}"
+
+        def close(self):
+            pass
+
+    ticks = iter([0.0, 29.0, 31.0])
+    monkeypatch.setattr(reviews, "clock", lambda: next(ticks))
+    underlying = RecordingAPI()
+    api = reviews.BudgetAPI(underlying)
+    api.request("GET", "/api/v1")
+    assert underlying.calls[0]["timeout"] == 1.0
+    with pytest.raises(reviews.ReviewDeadlineExceeded):
+        api.request("POST", "/api/v1/namespaces")
+    assert len(underlying.calls) == 1
+
+
+def test_registered_gateway_capability_keeps_the_shared_review_path(client, store, cluster_id):
+    gateway = {
+        "apiVersion": "gateway.networking.k8s.io/v1",
+        "kind": "Gateway",
+        "metadata": {"name": "review-gateway"},
+        "spec": {"gatewayClassName": "example", "listeners": [{"name": "http", "protocol": "HTTP", "port": 80}]},
+    }
+    data, response = reviewed(client, cluster_id, body(gateway))
+    assert response.json()["results"][0]["kind"] == "Gateway"
+    result = execute(client, cluster_id, data)
+    assert result.json()["ok"] and result.json()["results"][0]["applied"]
+
+
+def test_review_expiring_during_validation_cannot_dispatch_a_write(client, store, cluster_id, monkeypatch):
+    from app.modules.workloads import reviews
+
+    data, _ = reviewed(client, cluster_id)
+    instant = [datetime.now(UTC)]
+    monkeypatch.setattr(reviews, "utcnow", lambda: instant[0])
+    original = store.request
+
+    def expiry(method, path, **kwargs):
+        result = original(method, path, **kwargs)
+        if method == "POST" and (kwargs.get("params") or {}).get("dryRun"):
+            instant[0] += timedelta(minutes=6)
+        return result
+
+    monkeypatch.setattr(store, "request", expiry)
+    result = execute(client, cluster_id, data)
+    assert result.status_code == 409 and "expired" in result.json()["error"]["message"]
+    assert not any(method == "POST" and not params.get("dryRun") for method, _, params in store.requests)
+
+
+def test_immutable_errors_report_safe_field_paths_not_rejected_values(client, store, cluster_id, monkeypatch):
+    original = store.request
+
+    def immutable(method, path, **kwargs):
+        if method == "POST":
+            return 422, json.dumps(
+                {
+                    "message": MARKER,
+                    "details": {
+                        "causes": [
+                            {
+                                "field": "spec.selector",
+                                "reason": "FieldValueInvalid",
+                                "message": MARKER + ": field is immutable",
+                            }
+                        ]
+                    },
+                }
+            ).encode()
+        return original(method, path, **kwargs)
+
+    monkeypatch.setattr(store, "request", immutable)
+    response = client.post(f"{API}/clusters/{cluster_id}/apply", json=body())
+    assert response.status_code == 422 and "immutable-field" in response.json()["error"]["message"]
+    assert response.json()["error"]["details"]["fields"] == ["spec.selector"]
+    assert MARKER not in response.text
+
+
+def test_admission_cannot_silently_rename_the_reviewed_target(client, store, cluster_id, monkeypatch):
+    original = store.request
+
+    def renamed(method, path, **kwargs):
+        status, raw = original(method, path, **kwargs)
+        if method == "POST" and (kwargs.get("params") or {}).get("dryRun"):
+            value = json.loads(raw)
+            value["metadata"]["name"] = "unexpected-target"
+            return status, json.dumps(value).encode()
+        return status, raw
+
+    monkeypatch.setattr(store, "request", renamed)
+    result = client.post(f"{API}/clusters/{cluster_id}/apply", json=body())
+    assert result.status_code == 422 and "identity" in result.json()["error"]["message"]
+    assert not any(method == "POST" and not params.get("dryRun") for method, _, params in store.requests)

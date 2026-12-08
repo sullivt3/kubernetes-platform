@@ -5,7 +5,8 @@
 in `53cb885`, the Step 2 implementation baseline.
 **Step 1: complete — acceptance contract and evidence ownership documented.**
 **Step 2: complete — core resource workspace consistency and bounded validation recorded below.**
-**Steps 3–14: unstarted. Phase 2 functional acceptance remains open.**
+**Step 3: complete — server-bound reviews, guarded direct mutations and bounded validation recorded below.**
+**Steps 4–14: unstarted. Phase 2 functional acceptance remains open.**
 
 Thomas authorized establishing this checklist. This step inspected source and
 existing tests; it did not implement application behavior, execute those tests,
@@ -13,7 +14,8 @@ change infrastructure or perform a live drill. Unchecked criteria below require
 recorded evidence before closure, including criteria with existing foundations.
 Step 1 completion means the contract exists, not that the product passes it.
 Thomas subsequently authorized Step 2; its implementation and evidence are
-recorded in [core resource workspaces](phase-2-workspaces.md).
+recorded in [core resource workspaces](phase-2-workspaces.md). Step 3 was then
+authorized and is recorded in [reviewed edits and mutations](phase-2-mutations.md).
 
 ## Requirements and evidence ownership
 
@@ -183,8 +185,8 @@ partial sources never look like a successful empty inventory.
 
 ## Measurable acceptance checklist
 
-Each group contains four criteria: **56 criteria total**. Step 2 verified the four
-P2-01 criteria; **52 criteria remain pending**.
+Each group contains four criteria: **56 criteria total**. Steps 2–3 verified the eight
+P2-01/P2-02 criteria; **48 criteria remain pending**.
 The matrix above assigns implementation ownership; Step 12 supplies automated
 mapping and Step 13 supplies live evidence where the gate below requires it.
 
@@ -197,10 +199,10 @@ mapping and Step 13 supplies live evidence where the gate below requires it.
 
 ### P2-02 YAML and mutations — Step 3
 
-- [ ] **02a:** Invalid syntax/schema/admission and immutable changes produce actionable, value-safe errors; dry run does not persist objects; preview changes invalidate approval.
-- [ ] **02b:** Backend authorization/review guarantees match the documented contract; tampered, expired, cross-actor/context or stale-identity requests fail without target mutation.
-- [ ] **02c:** Conflict/default-force policy, preservation of fields/owners/finalizers and UID/version guards work across YAML/form/explorer paths; explicit override is audited.
-- [ ] **02d:** Multi-document create/update/unchanged/failure outcomes are per-object and truthful about partial execution; limits, redacted diff/export and value-free audits hold.
+- [x] **02a:** Invalid syntax/schema/admission and immutable changes produce actionable, value-safe errors; dry run does not persist objects; preview changes invalidate approval.
+- [x] **02b:** Backend authorization/review guarantees match the documented contract; tampered, expired, cross-actor/context or stale-identity requests fail without target mutation.
+- [x] **02c:** Conflict/default-force policy, preservation of fields/owners/finalizers and UID/version guards work across YAML/form/explorer paths; explicit override is audited.
+- [x] **02d:** Multi-document create/update/unchanged/failure outcomes are per-object and truthful about partial execution; limits, redacted diff/export and value-free audits hold.
 
 ### P2-03 Shared container forms — Step 4
 
@@ -331,10 +333,10 @@ for inspection. A maintained browser acceptance runner must label fake vs real d
 
 ## Closure boundary and next authorized work
 
-Steps 1–2 are complete: the acceptance contract is established and the four
-core-workspace criteria have mapped evidence below. The other 52 product criteria
+Steps 1–3 are complete: the acceptance contract, four core-workspace criteria and
+four shared-mutation criteria have mapped evidence below. The other 48 criteria
 remain unchecked, including features with existing foundations. The next proposed
-step is Step 3, shared review/edit/mutation safeguards; **do not begin it without
+step is Step 4, shared Pod/Deployment/ReplicaSet forms; **do not begin it without
 Thomas's instruction**.
 
 Phase 1 stays closed under its existing contract. Full OpenAPI/operator-specific
@@ -380,3 +382,50 @@ UI candidates/dev servers were stopped. No Fedora workload mutation/drill, acces
 grant, dependency or migration change is included; Step 13 owns live qualification.
 The four Step 2 checks do not satisfy Step 3's server-side mutation preconditions or
 reviews, or close the remaining event/action/stream criteria owned by Step 11.
+
+## Step 3 completion evidence — December 8, 2026
+
+[Mutation contract, compatibility and reproduction](phase-2-mutations.md) records
+the delivered behavior. Public YAML execution now requires a five-minute encrypted
+server review bound to actor/context, exact manifest/namespace/options, connection
+and target identities; it cannot rely on a browser flag. Locked single-use receipts
+prevent concurrent/replayed execution, including after partial/uncertain outcomes.
+Defaults/admission/identity are rechecked; new write dispatch stops on expiry or
+budget exhaustion. Create-only POST refuses raced-object adoption; existing SSA
+updates carry UID/version and default force off. Force needs separate typed consent,
+a fresh review and value-free audit. There is no automatic immutable replacement.
+
+Direct actions retain authenticated audited calls rather than being falsely labelled
+as approved dry runs. They require target preconditions, including observed HPA
+identity/absence and typed policy-delete confirmation. JSON patch tests, metadata
+preconditions and delete options close write-time identity races. Policy PUT retains
+unrepresented fields and refuses foreign policy ownership. Full YAML preserves
+unrepresented fields; owner/finalizer omission is retained, while explicit field
+removal remains a visible declarative operation. Controller status/managedFields
+are not user desired state. Unclassified/inspect-only resource writes stay blocked;
+existing classified Gateway/network/storage capabilities remain available.
+
+Evidence for **02a**: parser/byte/document/depth/cycle/duplicate limits; authoritative
+nonpersisting dry run; safe immutable/admission paths; browser proposal invalidation.
+**02b**: actual OIDC actor/project/org/viewer requests, tamper/expiry/connection/
+category checks, concurrent claim and UID/version/create/update races. **02c**:
+force conflict/consent/audit, metadata/status/unrepresented-field retention, owned
+policy checks, common UI hooks and admission-identity protection. **02d**: typed
+confirmation in API/UI, fresh input per reopening, encrypted payload/cleared receipt,
+no value echoes/default Secret export/storage, partial/unknown/skipped results and
+non-replayable requests. These are transport/fixture protocol cases, not a new live
+Kubernetes mutation drill.
+
+Validation observed: 196 combined backend regression cases, then 73 final workload/
+review cases including 38 review cases (overlapping runs, not additive); Ruff check/
+format; Mypy 222 source files. Linux image typecheck/lint, 81 frontend tests/15 files
+and production build passed. Both maintained mutation and workspace browser runners
+passed administrator/operator/viewer sessions against localhost:3000, with every API
+request intercepted; writes affected only synthetic fixture memory.
+
+Local UI is `kplatform-test-ui:phase2-step3`; API reloaded without configuration or
+migration changes. UI/API/proxy readiness and one process per role verified, worker/
+beat preserved, backup schedules paused. No live Fedora workload mutation/drill,
+new access grant or independent backup replication. Temporary servers and the exact
+stopped UI rollback container are removed after acceptance. The prior image remains
+available. Production release gates and Step 11/13 qualification remain separate.

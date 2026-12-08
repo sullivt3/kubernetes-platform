@@ -17,7 +17,7 @@ function ApplyBody({ clusterId }: { clusterId: string }) {
       <PageHeader
         eyebrow="Kubernetes"
         title={name ? `Apply YAML · ${name}` : "Apply YAML"}
-        description="Paste, import or write manifests (multiple documents allowed). A server-side dry run validates every object and shows the exact diff before anything changes; apply uses server-side apply and is audited."
+        description="Validate manifests on the cluster, review changed fields and confirm before applying. Reviews expire after five minutes; batches can partially succeed."
         actions={
           <Select value={template} onValueChange={setTemplate}>
             <SelectTrigger className="w-48" aria-label="Start from template"><SelectValue /></SelectTrigger>

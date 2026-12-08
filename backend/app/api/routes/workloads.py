@@ -13,13 +13,13 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Query, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import PlainTextResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 from starlette.concurrency import run_in_threadpool
 
 from app.api.auth import get_principal
 from app.api.deps import get_workload_service
 from app.core.config import get_settings
-from app.core.errors import PlatformError
+from app.core.errors import ConfirmationRequiredError, PlatformError, ValidationFailedError
 from app.core.principal import Principal
 from app.core.secrets import get_secret_store
 from app.db.session import get_session_factory
@@ -35,11 +35,21 @@ router = APIRouter(prefix="/clusters/{cluster_id}", tags=["workloads"])
 NS = r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
 
 
-class ScaleBody(BaseModel):
+class ExpectedTarget(BaseModel):
+    uid: str = Field(min_length=1, max_length=128)
+    resource_version: str = Field(min_length=1, max_length=128)
+
+
+class GuardedBody(BaseModel):
+    expected_target: ExpectedTarget | None = None
+
+
+class ScaleBody(GuardedBody):
     replicas: int = Field(ge=0, le=1000)
 
 
-class ScalingPolicyBody(BaseModel):
+class ScalingPolicyBody(GuardedBody):
+    related_target: ExpectedTarget | None = None
     minimum: int = Field(ge=1, le=1000)
     maximum: int = Field(ge=1, le=1000)
     metric: str = Field(pattern=r"^(cpu|memory)$")
@@ -47,18 +57,59 @@ class ScalingPolicyBody(BaseModel):
     scale_down_stabilization_seconds: int = Field(default=300, ge=0, le=3600)
 
 
-class RollbackBody(BaseModel):
+class ScalingPolicyDeleteBody(GuardedBody):
+    confirm: str = Field(default="", max_length=253)
+    related_target: ExpectedTarget | None = None
+
+
+class RollbackBody(GuardedBody):
     revision: int = Field(ge=1)
 
 
-class SuspendBody(BaseModel):
+class SuspendBody(GuardedBody):
     suspend: bool
 
 
 class ApplyBody(BaseModel):
-    manifest: str = Field(max_length=2_000_000)
+    manifest: SecretStr = Field(max_length=2_000_000)
     namespace: str = Field(default="default", pattern=NS)
     dry_run: bool = True
+    review_id: uuid.UUID | None = None
+    confirm: str = Field(default="", max_length=32)
+    force_conflicts: bool = False
+    force_confirmation: str = Field(default="", max_length=32)
+    expected_target: ExpectedTarget | None = None
+
+
+def guard_action(
+    service: WorkloadService,
+    kind: str,
+    namespace: str,
+    name: str,
+    expected: ExpectedTarget | None,
+    *,
+    capability: str | None = None,
+    related: tuple[str, dict[str, Any] | None] | None = None,
+) -> None:
+    from app.modules.workloads.kinds import get_kind
+    from app.modules.workloads.preconditions import require_expected
+
+    selected = get_kind(kind)
+    if capability and not getattr(selected, capability):
+        raise ValidationFailedError(f"This resource does not support {capability}")
+    service.action_guard = (
+        selected.item(namespace, name),
+        require_expected(expected.model_dump() if expected else None),
+        related,
+    )
+
+
+def policy_path(namespace: str, name: str) -> str:
+    import hashlib
+
+    suffix = hashlib.sha256(f"{namespace}/{name}".encode()).hexdigest()[:8]
+    hpa_name = f"kplatform-{name[:50].rstrip('-')}-{suffix}"
+    return f"/apis/autoscaling/v2/namespaces/{namespace}/horizontalpodautoscalers/{hpa_name}"
 
 
 @router.get("/resources/{kind}")
@@ -92,9 +143,17 @@ def delete_resource(
     namespace: str,
     name: str,
     confirm: str | None = Query(default=None, description="Must equal the resource name"),
+    expected_uid: str | None = Query(default=None, max_length=128),
+    expected_resource_version: str | None = Query(default=None, max_length=128),
     principal: Principal = Depends(get_principal),
     service: WorkloadService = Depends(get_workload_service),
 ) -> Response:
+    expected = (
+        ExpectedTarget(uid=expected_uid, resource_version=expected_resource_version)
+        if expected_uid and expected_resource_version
+        else None
+    )
+    guard_action(service, kind, namespace, name, expected, capability="deletable")
     service.delete(principal, cluster_id, kind, namespace, name, confirm=confirm)
     return Response(status_code=204)
 
@@ -109,6 +168,7 @@ def scale(
     principal: Principal = Depends(get_principal),
     service: WorkloadService = Depends(get_workload_service),
 ) -> dict[str, Any]:
+    guard_action(service, kind, namespace, name, body.expected_target, capability="scalable")
     return service.scale(principal, cluster_id, kind, namespace, name, body.replicas)
 
 
@@ -121,6 +181,12 @@ def set_scaling_policy(
     principal: Principal = Depends(get_principal),
     service: WorkloadService = Depends(get_workload_service),
 ) -> dict[str, Any]:
+    from app.modules.workloads.preconditions import require_expected
+
+    related = require_expected(body.related_target.model_dump()) if body.related_target else None
+    guard_action(
+        service, "deployments", namespace, name, body.expected_target, related=(policy_path(namespace, name), related)
+    )
     return service.set_scaling_policy(
         principal,
         cluster_id,
@@ -139,9 +205,18 @@ def delete_scaling_policy(
     cluster_id: uuid.UUID,
     namespace: str,
     name: str,
+    body: ScalingPolicyDeleteBody,
     principal: Principal = Depends(get_principal),
     service: WorkloadService = Depends(get_workload_service),
 ) -> dict[str, Any]:
+    from app.modules.workloads.preconditions import require_expected
+
+    if body.confirm != name:
+        raise ConfirmationRequiredError("Repeat the Deployment name to remove its scaling policy")
+    related = require_expected(body.related_target.model_dump() if body.related_target else None)
+    guard_action(
+        service, "deployments", namespace, name, body.expected_target, related=(policy_path(namespace, name), related)
+    )
     return service.delete_scaling_policy(principal, cluster_id, namespace, name)
 
 
@@ -151,9 +226,11 @@ def restart(
     kind: str,
     namespace: str,
     name: str,
+    body: GuardedBody,
     principal: Principal = Depends(get_principal),
     service: WorkloadService = Depends(get_workload_service),
 ) -> dict[str, Any]:
+    guard_action(service, kind, namespace, name, body.expected_target, capability="restartable")
     return service.restart(principal, cluster_id, kind, namespace, name)
 
 
@@ -166,6 +243,7 @@ def rollback(
     principal: Principal = Depends(get_principal),
     service: WorkloadService = Depends(get_workload_service),
 ) -> dict[str, Any]:
+    guard_action(service, "deployments", namespace, name, body.expected_target)
     return service.rollback(principal, cluster_id, namespace, name, body.revision)
 
 
@@ -174,9 +252,11 @@ def trigger_cronjob(
     cluster_id: uuid.UUID,
     namespace: str,
     name: str,
+    body: GuardedBody,
     principal: Principal = Depends(get_principal),
     service: WorkloadService = Depends(get_workload_service),
 ) -> dict[str, Any]:
+    guard_action(service, "cronjobs", namespace, name, body.expected_target)
     return service.cronjob_trigger(principal, cluster_id, namespace, name)
 
 
@@ -189,6 +269,7 @@ def suspend_cronjob(
     principal: Principal = Depends(get_principal),
     service: WorkloadService = Depends(get_workload_service),
 ) -> dict[str, Any]:
+    guard_action(service, "cronjobs", namespace, name, body.expected_target)
     return service.cronjob_suspend(principal, cluster_id, namespace, name, body.suspend)
 
 
@@ -199,8 +280,19 @@ def apply_manifest(
     principal: Principal = Depends(get_principal),
     service: WorkloadService = Depends(get_workload_service),
 ) -> dict[str, Any]:
-    """Server-side dry run (default) or apply. Results include a per-object diff and any validation errors."""
-    return service.apply(principal, cluster_id, body.manifest, namespace=body.namespace, dry_run=body.dry_run)
+    """Issue an expiring server-bound review, or execute its exact confirmed intent once."""
+    return service.apply(
+        principal,
+        cluster_id,
+        body.manifest.get_secret_value(),
+        namespace=body.namespace,
+        dry_run=body.dry_run,
+        review_id=body.review_id,
+        confirm=body.confirm,
+        force_conflicts=body.force_conflicts,
+        force_confirmation=body.force_confirmation,
+        expected_target=body.expected_target.model_dump() if body.expected_target else None,
+    )
 
 
 @router.post("/secrets/{namespace}/{name}/reveal")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterator
 from typing import Any
 from urllib.parse import quote
@@ -185,11 +186,44 @@ def cluster_id(client: TestClient, store: FakeStore) -> str:
 def apply(
     client: TestClient, cid: str, manifest: str, dry_run: bool = False, namespace: str = "default"
 ) -> dict[str, Any]:
-    response = client.post(
-        f"{API}/clusters/{cid}/apply", json={"manifest": manifest, "dry_run": dry_run, "namespace": namespace}
-    )
+    body = {"manifest": manifest, "dry_run": True, "namespace": namespace}
+    response = client.post(f"{API}/clusters/{cid}/apply", json=body)
     assert response.status_code == 200, response.text
+    if not dry_run:
+        body.update(dry_run=False, review_id=response.json()["review_id"], confirm="APPLY")
+        response = client.post(f"{API}/clusters/{cid}/apply", json=body)
+        assert response.status_code == 200, response.text
     return response.json()
+
+
+def mutation(client, method, path, **kwargs):
+    match = re.search(r"/clusters/([^/]+)/(resources/([^/]+)|deployments|cronjobs)/([^/]+)/([^/?]+)", path)
+    if match:
+        cid, family, kind, namespace, name = match.groups()
+        kind = kind or family
+        detail = client.get(f"{API}/clusters/{cid}/resources/{kind}/{namespace}/{name}")
+        if detail.status_code == 200:
+            meta = detail.json()["object"]["metadata"]
+            expected = {"uid": meta["uid"], "resource_version": meta["resourceVersion"]}
+            if method == "DELETE" and family.startswith("resources/"):
+                kwargs["params"] = {
+                    **kwargs.get("params", {}),
+                    "expected_uid": expected["uid"],
+                    "expected_resource_version": expected["resource_version"],
+                }
+            else:
+                body = kwargs.setdefault("json", {})
+                body["expected_target"] = expected
+                if path.endswith("/scaling-policy"):
+                    if method == "DELETE":
+                        body["confirm"] = name
+                    policy = detail.json().get("scaling_policy")
+                    body["related_target"] = (
+                        {"uid": policy["metadata"]["uid"], "resource_version": policy["metadata"]["resourceVersion"]}
+                        if policy
+                        else None
+                    )
+    return client.request(method, path, **kwargs)
 
 
 def audit_actions(client: TestClient) -> list[str]:
@@ -199,7 +233,9 @@ def audit_actions(client: TestClient) -> list[str]:
 class TestWorkloadApi:
     def test_deployment_scaling_policy(self, client: TestClient, store: FakeStore, cluster_id: str) -> None:
         apply(client, cluster_id, json.dumps(DEPLOYMENT))
-        response = client.put(
+        response = mutation(
+            client,
+            "PUT",
             f"{API}/clusters/{cluster_id}/deployments/default/web/scaling-policy",
             json={
                 "minimum": 2,
@@ -222,7 +258,7 @@ class TestWorkloadApi:
             detail.status_code == 200 and detail.json()["scaling_policy"]["metadata"]["name"] == hpa["metadata"]["name"]
         )
 
-        removed = client.delete(f"{API}/clusters/{cluster_id}/deployments/default/web/scaling-policy")
+        removed = mutation(client, "DELETE", f"{API}/clusters/{cluster_id}/deployments/default/web/scaling-policy")
         assert removed.status_code == 200 and removed.json()["deleted"]
         assert "deployment.scaling-policy.delete" in audit_actions(client)
 
@@ -293,16 +329,20 @@ class TestWorkloadApi:
         assert "uid:" not in detail["yaml"] and "kind: Deployment" in detail["yaml"]
         assert detail["capabilities"] == {"scale": True, "restart": True, "delete": True, "namespaced": True}
 
-        rollback = client.post(f"{API}/clusters/{cluster_id}/deployments/default/web/rollback", json={"revision": 1})
+        rollback = mutation(
+            client, "POST", f"{API}/clusters/{cluster_id}/deployments/default/web/rollback", json={"revision": 1}
+        )
         assert rollback.status_code == 200 and rollback.json()["images"] == ["nginx:1.26"]
         template = store.objects["/apis/apps/v1/namespaces/default/deployments/web"]["spec"]["template"]
         assert template["spec"]["containers"][0]["image"] == "nginx:1.26"
         assert "pod-template-hash" not in template["metadata"]["labels"]
-        current = client.post(f"{API}/clusters/{cluster_id}/deployments/default/web/rollback", json={"revision": 2})
+        current = mutation(
+            client, "POST", f"{API}/clusters/{cluster_id}/deployments/default/web/rollback", json={"revision": 2}
+        )
         assert current.status_code == 409
         assert (
-            client.post(
-                f"{API}/clusters/{cluster_id}/deployments/default/web/rollback", json={"revision": 9}
+            mutation(
+                client, "POST", f"{API}/clusters/{cluster_id}/deployments/default/web/rollback", json={"revision": 9}
             ).status_code
             == 422
         )
@@ -310,27 +350,33 @@ class TestWorkloadApi:
     def test_scale_restart_delete(self, client: TestClient, store: FakeStore, cluster_id: str) -> None:
         apply(client, cluster_id, json.dumps(DEPLOYMENT))
         path = "/apis/apps/v1/namespaces/default/deployments/web"
-        scaled = client.post(
-            f"{API}/clusters/{cluster_id}/resources/deployments/default/web/scale", json={"replicas": 5}
+        scaled = mutation(
+            client, "POST", f"{API}/clusters/{cluster_id}/resources/deployments/default/web/scale", json={"replicas": 5}
         ).json()
         assert scaled == {"replicas": 5, "previous": 2} and store.objects[path]["spec"]["replicas"] == 5
         assert (
-            client.post(
-                f"{API}/clusters/{cluster_id}/resources/deployments/default/web/scale", json={"replicas": -1}
+            mutation(
+                client,
+                "POST",
+                f"{API}/clusters/{cluster_id}/resources/deployments/default/web/scale",
+                json={"replicas": -1},
             ).status_code
             == 422
         )
         assert (
-            client.post(
-                f"{API}/clusters/{cluster_id}/resources/configmaps/default/x/scale", json={"replicas": 1}
+            mutation(
+                client,
+                "POST",
+                f"{API}/clusters/{cluster_id}/resources/configmaps/default/x/scale",
+                json={"replicas": 1},
             ).status_code
             == 422
         )
-        client.post(f"{API}/clusters/{cluster_id}/resources/deployments/default/web/restart")
+        mutation(client, "POST", f"{API}/clusters/{cluster_id}/resources/deployments/default/web/restart")
         assert "kubectl.kubernetes.io/restartedAt" in store.objects[path]["spec"]["template"]["metadata"]["annotations"]
         url = f"{API}/clusters/{cluster_id}/resources/deployments/default/web"
-        assert client.delete(url).status_code == 428
-        assert client.delete(url, params={"confirm": "web"}).status_code == 204
+        assert mutation(client, "DELETE", url).status_code == 428
+        assert mutation(client, "DELETE", url, params={"confirm": "web"}).status_code == 204
         assert path not in store.objects
         actions = audit_actions(client)
         assert {"deployment.scale", "deployment.restart", "deployment.delete"} <= set(actions)
@@ -961,13 +1007,15 @@ class TestWorkloadApi:
                 }
             ),
         )
-        job = client.post(f"{API}/clusters/{cluster_id}/cronjobs/default/nightly/trigger").json()["job"]
+        job = mutation(client, "POST", f"{API}/clusters/{cluster_id}/cronjobs/default/nightly/trigger").json()["job"]
         created = store.objects[f"/apis/batch/v1/namespaces/default/jobs/{job}"]
         assert created["metadata"]["ownerReferences"][0]["kind"] == "CronJob"
         assert created["spec"]["template"]["spec"]["containers"][0]["image"] == "busybox"
         detail = client.get(f"{API}/clusters/{cluster_id}/resources/cronjobs/default/nightly").json()
         assert [j["name"] for j in detail["jobs"]] == [job]
-        client.post(f"{API}/clusters/{cluster_id}/cronjobs/default/nightly/suspend", json={"suspend": True})
+        mutation(
+            client, "POST", f"{API}/clusters/{cluster_id}/cronjobs/default/nightly/suspend", json={"suspend": True}
+        )
         assert store.objects["/apis/batch/v1/namespaces/default/cronjobs/nightly"]["spec"]["suspend"] is True
 
     def test_logs(self, client: TestClient, store: FakeStore, cluster_id: str) -> None:

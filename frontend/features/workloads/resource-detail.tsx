@@ -22,6 +22,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SecurityResourceOverview } from "@/features/security/resource-overview";
 import { LiveError, PodStatusBadge } from "@/features/kubernetes/shared";
 import {
+  objectIdentity,
+  resourceIdentity,
   useCronJobSuspend,
   useCronJobTrigger,
   useDeleteScalingPolicy,
@@ -79,7 +81,7 @@ function PodsTable({ detail, clusterId }: { detail: ResourceDetail; clusterId: s
 
 function History({ clusterId, detail }: { clusterId: string; detail: ResourceDetail }) {
   const canWrite = useCan("clusters.write");
-  const rollback = useRollback(clusterId);
+  const rollback = useRollback(clusterId, resourceIdentity(detail));
   const [target, setTarget] = useState<number | null>(null);
   const namespace = detail.summary.namespace ?? "default";
   const { name } = detail.summary;
@@ -175,7 +177,7 @@ function Overview({ detail }: { detail: ResourceDetail }) {
 }
 
 function ScaleDialog({ open, onOpenChange, clusterId, kind, detail }: { open: boolean; onOpenChange: (o: boolean) => void; clusterId: string; kind: ResourceKind; detail: ResourceDetail }) {
-  const scale = useScale(clusterId, kind);
+  const scale = useScale(clusterId, kind, resourceIdentity(detail));
   const current = Number((detail.summary.replicas ?? detail.summary.desired ?? 1) as number);
   const [value, setValue] = useState(String(current));
   const n = Number(value);
@@ -212,8 +214,9 @@ function ScalingPolicyDialog({ open, onOpenChange, clusterId, detail }: { open: 
   const [target, setTarget] = useState(String(policy?.spec?.metrics?.[0]?.resource?.target?.averageUtilization ?? 70));
   const [metric, setMetric] = useState<"cpu" | "memory">(policy?.spec?.metrics?.[0]?.resource?.name === "memory" ? "memory" : "cpu");
   const [stabilization, setStabilization] = useState(String(policy?.spec?.behavior?.scaleDown?.stabilizationWindowSeconds ?? 300));
-  const set = useSetScalingPolicy(clusterId);
-  const remove = useDeleteScalingPolicy(clusterId);
+  const set = useSetScalingPolicy(clusterId, resourceIdentity(detail), objectIdentity(detail.scaling_policy));
+  const remove = useDeleteScalingPolicy(clusterId, resourceIdentity(detail), objectIdentity(detail.scaling_policy));
+  const [confirmRemoval, setConfirmRemoval] = useState(false);
   const nMin = Number(minimum), nMax = Number(maximum), nTarget = Number(target), nStabilization = Number(stabilization);
   const valid = Number.isInteger(nMin) && Number.isInteger(nMax) && Number.isInteger(nTarget) && Number.isInteger(nStabilization) && nMin >= 1 && nMax >= nMin && nMax <= 1000 && nTarget >= 1 && nTarget <= 100 && nStabilization >= 0 && nStabilization <= 3600;
   const identity = { namespace: detail.summary.namespace ?? "default", name: detail.summary.name };
@@ -229,9 +232,10 @@ function ScalingPolicyDialog({ open, onOpenChange, clusterId, detail }: { open: 
           <label className="col-span-2 space-y-1 text-sm">Scale-down stabilization (seconds)<Input type="number" min={0} max={3600} value={stabilization} onChange={(e) => setStabilization(e.target.value)} /></label>
         </div>
         <DialogFooter className="sm:justify-between">
-          {policy ? <Button variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate(identity, { onSuccess: () => { toast.success("Scaling policy removed"); onOpenChange(false); }, onError: (e) => toast.error("Could not remove policy", { description: e.message }) })}>Remove policy</Button> : <span />}
+          {policy ? <Button variant="destructive" disabled={remove.isPending} onClick={() => setConfirmRemoval(true)}>Remove policy</Button> : <span />}
           <div className="flex gap-2"><Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button disabled={!valid || set.isPending} onClick={() => set.mutate({ ...identity, minimum: nMin, maximum: nMax, metric, target_utilization: nTarget, scale_down_stabilization_seconds: nStabilization }, { onSuccess: () => { toast.success("Scaling policy saved"); onOpenChange(false); }, onError: (e) => toast.error("Could not save policy", { description: e.message }) })}>Save policy</Button></div>
         </DialogFooter>
+        <ConfirmDialog open={confirmRemoval} onOpenChange={setConfirmRemoval} title={`Remove scaling policy for ${identity.name}?`} description={<p>Delete the observed autoscaling policy. The Deployment keeps its current replicas until another actor changes them.</p>} confirmText={identity.name} confirmLabel="Remove policy" pending={remove.isPending} onConfirm={() => remove.mutate(identity, { onSuccess: () => { setConfirmRemoval(false); toast.success("Scaling policy removed"); onOpenChange(false); }, onError: (e) => toast.error("Could not remove policy", { description: e.message }) })} />
       </DialogContent>
     </Dialog>
   );
@@ -254,10 +258,6 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
   const canExec = useCan("terminal.exec");
   const config = KIND_CONFIG[kind];
   const detail = useResource(clusterId, kind, target?.namespace ?? null, target?.name ?? null);
-  const restart = useRestart(clusterId, kind);
-  const remove = useDeleteResource(clusterId, kind);
-  const trigger = useCronJobTrigger(clusterId);
-  const suspend = useCronJobSuspend(clusterId);
   const [scaling, setScaling] = useState(false);
   const [policyDialog, setPolicyDialog] = useState(false);
   const [restarting, setRestarting] = useState(false);
@@ -269,6 +269,11 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
   const replaced = Boolean(detail.data && (typeof actualUid !== "string" || !sameResource(pinnedUid, actualUid)));
   // Cached reads are useful for lists, but must be verified before opening controls.
   const d = detail.isError || replaced || !detail.isFetchedAfterMount ? undefined : detail.data;
+  const expected = resourceIdentity(d);
+  const restart = useRestart(clusterId, kind, expected);
+  const remove = useDeleteResource(clusterId, kind, expected);
+  const trigger = useCronJobTrigger(clusterId, expected);
+  const suspend = useCronJobSuspend(clusterId, expected);
   const isPod = kind === "pods";
   const containers = [...(d?.containers ?? []), ...(d?.init_containers ?? [])];
   const availableTabs = ["overview", "yaml", ...(!config.inspectOnly ? ["events"] : []),
@@ -342,7 +347,7 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
                 {config.inspectOnly ? (
                   <pre className="max-h-[420px] overflow-auto rounded-lg border bg-muted/40 p-3 text-xs" tabIndex={0} aria-label="Resource YAML">{d.yaml}</pre>
                 ) : (
-                  <YamlApplyPanel key={`${target.namespace}/${target.name}`} clusterId={clusterId} initial={d.yaml} defaultNamespace={config.scope === "cluster" ? "default" : target.namespace} allowNamespace={false} allowFiles={false} height="420px" />
+                  <YamlApplyPanel key={`${target.namespace}/${target.name}`} clusterId={clusterId} initial={d.yaml} defaultNamespace={config.scope === "cluster" ? "default" : target.namespace} allowNamespace={false} allowFiles={false} expectedTarget={resourceIdentity(d)} height="420px" />
                 )}
               </TabsContent>
               {!config.inspectOnly && <TabsContent value="events" className="pt-4"><Events detail={d} /></TabsContent>}

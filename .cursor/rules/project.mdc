@@ -1,0 +1,10 @@
+---
+description: Core repository context, current project status, and multi-agent rules for kubernetes-platform
+alwaysApply: true
+---
+
+Before planning or editing code in this repository:
+1. Read `AGENTS.md` for architecture, non-negotiable rules, and local check commands.
+2. Read `documentation/STATUS.md` for project scope, completed work, current active step, remaining tasks, and explicit holds.
+3. Check `git status` and preserve any existing uncommitted work.
+4. When editing `frontend/`, also read `frontend/AGENTS.md` and consult `frontend/node_modules/next/dist/docs/`.

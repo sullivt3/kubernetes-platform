@@ -19,17 +19,7 @@ import { Label } from "@/components/ui/label";
  * Confirmation for destructive or disruptive actions. When `confirmText` is set the
  * user must type it exactly (the backend independently enforces the same token).
  */
-export function ConfirmDialog({
-  open,
-  onOpenChange,
-  title,
-  description,
-  confirmLabel,
-  confirmText,
-  destructive = true,
-  pending = false,
-  onConfirm,
-}: {
+interface ConfirmDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
@@ -39,7 +29,17 @@ export function ConfirmDialog({
   destructive?: boolean;
   pending?: boolean;
   onConfirm: () => void;
-}) {
+}
+
+export function ConfirmDialog(props: ConfirmDialogProps) {
+  // A programmatic success/expiry close must clear typed confirmation too.
+  return props.open ? <ActiveConfirmation {...props} /> : null;
+}
+
+function ActiveConfirmation({
+  open, onOpenChange, title, description, confirmLabel, confirmText,
+  destructive = true, pending = false, onConfirm,
+}: ConfirmDialogProps) {
   const [typed, setTyped] = useState("");
   const matches = !confirmText || typed === confirmText;
 
