@@ -88,9 +88,10 @@ the API tests and Step 9 live campaign establish those separate boundaries.
 
 ## Remaining qualification
 
-Step 9 must run the full real import/connect/worker/browser journey for supported
+Step 9 subsequently completed the [bounded live qualification](phase-1-live-validation.md).
+Its supported scope covers the full real import/connect/worker/browser journey for supported
 certificate and token access using disposable registrations and approved forwarding
-fault isolation, then confirm cleanup and original Fedora health. Step 10 reviews
+fault isolation, with cleanup and original Fedora health confirmed. Step 10 reviews
 all evidence/limits and closes Phase 1 only if required acceptance is satisfied.
 Production dependency findings, provider/HA qualification and deferred independent
 backup replication are unchanged. Backup schedules remain paused.

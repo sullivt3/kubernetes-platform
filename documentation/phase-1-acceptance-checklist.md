@@ -9,10 +9,11 @@
 **Step 6 status: complete — bounded metadata-search backend and scope/coverage validation recorded below.**
 **Step 7 status: complete — global resource search and pinned navigation recorded below.**
 **Step 8 status: complete — targeted automated acceptance and reproducible UI runner recorded below.**
-**Phase 1 completion: not yet established. Steps 9–10 remain unstarted.**
+**Step 9 status: complete — bounded live Fedora import/read/failure/recovery evidence recorded below.**
+**Phase 1 completion: not yet established. Step 10 remains unstarted.**
 
 Step 1 was inspection/documentation only, with no application changes or tests.
-Thomas subsequently authorized Steps 2–8. Their checks and implementation are recorded
+Thomas subsequently authorized Steps 2–9. Their checks and implementation are recorded
 below; older test anchors remain identified separately. Unchecked acceptance items
 require review and recorded verification during the later authorized steps.
 
@@ -494,3 +495,33 @@ Allowlisted UI results/rollout/postflight evidence are ignored under
 migration, host/network, workload, monitoring or backup-policy changes occurred.
 Thomas subsequently authorized committing and pushing the completed Step 8
 implementation, tests and documentation. **Steps 9–10 remain unstarted.**
+
+## Step 9 completion record
+
+Completed December 8, 2026 against `16b24c9`. Thomas authorized live end-to-end
+validation. Detailed evidence and boundaries: [live validation](phase-1-live-validation.md).
+**Step 10 remains unstarted; Phase 1 is not yet declared closed.**
+
+| Gate | Fresh result |
+|---|---|
+| Preflight | Local UI/API, API/worker/beat roles and healthy PostgreSQL/Redis/Keycloak/Mailpit; Fedora two Ready nodes/17 healthy active Pods; no active work/sessions and backups paused. |
+| Supported import | Administrator certificate paste import and operator short-lived read-only token file import succeeded through a verified TLS forwarding endpoint, with independent encrypted credentials. Four successful real worker operations cover two imports and two reconnects; inline mode was disabled. |
+| Three-role UI/API | Health/Nodes/namespaces/Pods/events/topology, utilization, selected Node search/keyboard navigation/reload, namespace→Pod links, node filters, refresh, empty namespace, mobile views and viewer restrictions passed. Viewer import POST was denied; no workload/node actions were executed. |
+| Source limits | Real metrics-server readings were unavailable; requests/capacity fallback and disabled viewer install control were truthful. Existing Prometheus filesystem measurements returned usable data. No addon or monitoring configuration changed. Missing/denied/large-list/slow-peer edge fixtures retain their separate automated evidence. |
+| Failure isolation | Stopping only the temporary loopback forwarding listener produced real 503/unavailable/retained health and unreachable views. Original direct access, management readiness and broader partial search remained usable. This is access-path isolation on one physical cluster, not a second cluster or real Fedora-host outage. |
+| Recovery | Restoring the same listener and real worker reconnects restored current health for both registrations. Original endpoint, TLS identity, node networking and credentials were preserved. |
+| Cleanup/postflight | Both registrations, their two independent encrypted credentials and owned namespace/SA/ClusterRole/binding removed; UIDs/ownership checked. Relay stopped and logins logged out. Original active Pod UID set unchanged; final two Ready nodes/17 healthy Pods, UI/API ready, one process per native role, no active work/sessions, backups paused. |
+
+The initial temporary kubeconfig's null TLS name was corrected to the original
+verified hostname/IP after cleanup; a supplemental Pod selector was corrected
+from button to the existing link. These were harness corrections. No application
+code changed, so earlier automated counts/build checks are retained rather than
+claimed as newly rerun. No dependency/migration/host/network/workload/monitoring/
+backup-policy change or production/HA approval occurred. Independent repository
+replication remains deferred.
+
+Private evidence is ignored under `.tools/phase1-step9-validation/`; raw credentials
+were kept in memory. UI stays `kplatform-test-ui:phase1-step8`, with unchanged
+native configuration and PID handoff `.tools/notifications-validation/local-pids.json`.
+Thomas subsequently authorized committing/pushing Step 9 evidence and completing
+Step 10. The closure decision is recorded separately below once reviewed.

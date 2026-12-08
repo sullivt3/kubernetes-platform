@@ -136,8 +136,9 @@ npm run build
 ## Documentation
 
 * [Phases 1–8 loose ends](documentation/phases-1-8-loose-ends.md): remaining functionality and validation, in the phase-by-phase table.
-* [Phase 1 completion plan](documentation/phase-1-completion-plan.md): Steps 1–8 complete; [acceptance checklist and evidence](documentation/phase-1-acceptance-checklist.md). Steps 9–10 have not started.
+* [Phase 1 completion plan](documentation/phase-1-completion-plan.md): Steps 1–9 complete; [acceptance checklist and evidence](documentation/phase-1-acceptance-checklist.md). Step 10 has not started.
 * [Automated Phase 1 acceptance](documentation/phase-1-automated-acceptance.md): requirement-to-test mapping, isolated API regression command and maintained fixture UI runner; live qualification remains separate.
+* [Phase 1 live validation](documentation/phase-1-live-validation.md): verified certificate/token imports, three-role Fedora UI/API reads, isolated forwarding failure/recovery and cleanup; final closure review remains Step 10.
 * [Dashboard and utilization](documentation/dashboard-utilization.md): registered SSH liveness, workload coverage, activity/operations, measured CPU/memory versus requests/capacity, and selected-cluster filesystem measurements with explicit freshness and source limits.
 * [Resource-search backend](documentation/resource-search.md): authorized metadata search with selected/broader scope, bounded remote reads and explicit partial coverage. [Global search](documentation/global-search.md) now adds grouped results, explicit scope and pinned navigation.
 * [Registering and reconnecting clusters](documentation/cluster-registration.md): supported kubeconfigs, import, credential replacement, connection troubleshooting and safe unregister.

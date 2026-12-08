@@ -22,9 +22,9 @@ recovery handoffs below, plus
 entries are historical and their pending-work instructions are superseded by
 Thomas’s authorization of these features. Migration head is 0023.
 
-**Phase 1 closure update:** Steps 1–8 are complete. See the December 7 Step 8
-handoff below and `documentation/phase-1-acceptance-checklist.md`. Steps 9–10
-remain unstarted; await Thomas's instruction before live end-to-end qualification.
+**Phase 1 closure update (December 8):** Steps 1–9 are complete. See the Step 9
+handoff below and `documentation/phase-1-acceptance-checklist.md`. Step 10 remains
+unstarted; await Thomas's instruction before declaring Phase 1 closed.
 
 ## Product goal
 
@@ -2513,6 +2513,54 @@ production/HA approval. Step 9 must perform full supported-auth import/worker/UI
 qualification with disposable forwarding-fault isolation and cleanup; Step 10
 reviews all closure evidence. Existing production review findings remain open.
 
+## December 8, 2026: Phase 1 Step 9 bounded live qualification complete
+
+Thomas authorized Step 9 after Step 8 was committed/pushed as `16b24c9`. Guide:
+`documentation/phase-1-live-validation.md`; fresh evidence is in the checklist's
+Step 9 record. Thomas subsequently authorized committing/pushing the Step 9
+evidence and completing Step 10. Preserve qualification limits during closure.
+
+Local UI/API/native roles and test PostgreSQL/Redis/Keycloak/Mailpit passed
+preflight; original Fedora had two Ready nodes/17 healthy active Pods. A loopback
+TCP relay passed TLS bytes to the original API with original CA/hostname/IP
+verification enabled. Only two disposable registrations used the relay. Admin
+certificate paste import and operator token file import succeeded through real
+workers. Token came from a 15-minute TokenRequest on an owned Namespace/SA and
+get/list-only ClusterRole/binding, with no Secret access or workload mutation.
+Kubeconfigs/tokens/private keys stayed in memory; file upload used a memory buffer.
+
+All three roles passed live API health/Nodes/namespaces/Pods/events/topology reads,
+utilization, selected Node search/pinned dialogs/reload, namespace→Pods/node filters,
+refresh/empty namespace/events/topology/mobile UI. Viewer import UI/API denied write;
+no node/workload actions were executed. Existing Prometheus node_disk data was
+usable. Metrics-server was unavailable: request/capacity fallback and disabled
+viewer install control passed, not live measured CPU/memory accuracy.
+
+Stopping only the relay produced real unavailable/503 and retained-health views
+while original direct access, platform readiness and partial broader search stayed
+usable. This is independent access paths to the same physical Fedora cluster,
+not a real host/control-plane outage or general latency/RTO certification. Restore
+of the same relay plus two reconnect operations recovered current health. Four
+successful operations had real worker identities; inline mode was disabled.
+
+UID/ownership-guarded cleanup removed both registrations, both independent encrypted
+credentials, Namespace/SA/ClusterRole/binding and relay. Logins logged out; original
+credential ID/ciphertext and endpoint/TLS overrides unchanged. Original active Pod
+UID set preserved; final two Ready nodes/17 healthy active Pods, all owned RBAC
+absent, no active operations/Command Center sessions, backups paused and replication
+deferred. UI/API and one process per role verified. UI remains
+`kplatform-test-ui:phase1-step8`; native config/processes unchanged, PID handoff
+`.tools/notifications-validation/local-pids.json`. No rollout was needed.
+
+Initial harness kubeconfig used a null TLS name; cleanup passed and the corrected
+run used original verified identity. Supplemental Pod selector was corrected to
+its actual link. No application change or new automated test/build rerun was
+needed. Existing Step 8 automated/fixture evidence remains separately identified;
+no dependency/migration/host/network/workload/monitoring/backup changes or new
+production/HA approval. Ignored evidence `.tools/phase1-step9-validation/` includes
+preflight/live/views/postflight metadata and private drivers. Step 10 owns final
+matrix reconciliation and closure; existing production findings remain open.
+
 ## Documentation entry points
 
 **December 6, 2026 priority update:** Thomas explicitly deferred repository
@@ -2530,9 +2578,11 @@ separate work; do not start another drill or feature automatically.
 - `documentation/phases-1-8-loose-ends.md`: phase-by-phase loose-ends table and
   functional-scope boundaries.
 - `documentation/phase-1-completion-plan.md`: ten-step Phase 1 completion plan;
-  Steps 1–8 complete; Steps 9–10 awaiting authorization.
+  Steps 1–9 complete; Step 10 awaiting authorization.
 - `documentation/phase-1-acceptance-checklist.md`: requirement/source/test mapping,
-  supported connection methods, measurable acceptance and Steps 1–8 completion evidence.
+  supported connection methods, measurable acceptance and Steps 1–9 completion evidence.
+- `documentation/phase-1-live-validation.md`: certificate/token imports, three-role
+  Fedora reads, forwarding-endpoint failure/recovery, cleanup and qualification limits.
 - `documentation/phase-1-automated-acceptance.md`: acceptance/test mapping,
   focused backend regression command and maintained fixture UI runner with scope limits.
 - `documentation/resource-search.md`: metadata search API, scope/identity,

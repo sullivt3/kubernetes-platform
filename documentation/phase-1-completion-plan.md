@@ -1,11 +1,11 @@
 # Phase 1 completion plan
 
-Recorded December 7, 2026. **Status: Steps 1–8 complete; Steps 9–10 not started.**
+Recorded December 7, 2026. **Status: Steps 1–9 complete; Step 10 not started.**
 Step 1's inspection/documentation deliverable is the
 [Phase 1 acceptance checklist](phase-1-acceptance-checklist.md), including source/
 test mapping, supported connection methods, gaps and measurable completion criteria.
-Thomas subsequently authorized Steps 2–8, implemented and validated below.
-Await authorization before proceeding to Step 9. Preserve the existing implementation
+Thomas subsequently authorized Steps 2–9, implemented and validated below.
+Await authorization before proceeding to Step 10. Preserve the existing implementation
 and environment.
 
 The plan has **10 focused steps to close Phase 1 completely**. Most of its
@@ -228,6 +228,21 @@ UI requirements. The original nine core items are:
    backend/frontend checks pass.
 
 9. **Run live end-to-end validation**
+
+   **Completed December 8, 2026.** Administrator certificate paste import and
+   operator read-only token file import succeeded as disposable registrations
+   through a verified TLS pass-through endpoint. Four real worker operations
+   covered import and reconnect. Administrator/operator/viewer live reads,
+   overview/utilization/search/navigation, namespace/Pod filters, refresh/reload,
+   events/topology and mobile checks passed. Stopping only the temporary relay
+   produced unavailable/last-known views while direct original access, platform
+   readiness and partial search remained usable; restoring it recovered both
+   registrations. Fixtures, credentials, owned RBAC and relay were removed.
+   Original settings and active Pod identities were preserved; two Ready nodes/
+   17 healthy active Pods and paused backups verified. See
+   [live evidence and limits](phase-1-live-validation.md). Metrics-server was
+   unavailable; measured filesystem data and honest CPU/memory fallback passed.
+   No application change or broader production/HA approval. Step 10 is unstarted.
 
    Validate the complete experience against Fedora using administrator, operator,
    and viewer accounts. Exercise registration, dashboard observations, resource
