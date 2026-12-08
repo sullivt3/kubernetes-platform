@@ -68,7 +68,12 @@ def _queries(namespace: str | None) -> dict[Metric, str]:
         "node_memory": (
             "max by (instance,node) (100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes))"
         ),
-        "node_disk": 'max by (node,device) (100 * container_fs_usage_bytes{id="/"} / container_fs_limit_bytes{id="/"})',
+        "node_disk": (
+            'max by (node,device) (100 * (container_fs_usage_bytes{id="/"} and '
+            '((time() - timestamp(container_fs_usage_bytes{id="/"})) <= 180)) / '
+            '(container_fs_limit_bytes{id="/"} and '
+            '((time() - timestamp(container_fs_limit_bytes{id="/"})) <= 180)))'
+        ),
         "node_disk_io": (
             'sum by (node) (max by (node,device) (rate(container_fs_reads_bytes_total{id="/"}[5m])'
             ' + rate(container_fs_writes_bytes_total{id="/"}[5m])))'
@@ -135,11 +140,15 @@ def _query(
         return MetricPanel(series=[], status="error")
 
 
-def collect(api: ClusterAPI, connection: PrometheusService, window: Window, namespace: str | None) -> MonitoringReport:
+def collect(
+    api: ClusterAPI, connection: PrometheusService, window: Window, namespace: str | None, metric: Metric | None = None
+) -> MonitoringReport:
     duration, step = WINDOWS[window]
     end = int(time.time()) // step * step
     start = end - duration
     queries = _queries(namespace)
+    if metric is not None:
+        queries = {metric: queries[metric]}
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = {
             key: pool.submit(_query, api, connection, query, start=start, end=end, step=step)

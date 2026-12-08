@@ -95,7 +95,10 @@ Machines include `provider_type`, `connection_name`, `external_id`, `power_state
 `requested_spec` and `provider_metadata` (for local machines: the published Kubernetes API endpoint).
 
 Machine responses include `connectivity_status` (`reachable`, `unreachable`, or
-`unknown`), `connectivity_checked_at`, `connectivity_error`, and `last_seen_at`.
+`unknown`), `connectivity_checked_at`, `connectivity_error`, `last_seen_at` and
+`connectivity_stale_after_seconds` (three configured probe intervals). The
+dashboard uses this server policy to age cached SSH observations independently
+of power state.
 The scheduler checks saved SSH endpoints every 30 seconds with the pinned host
 key and credentials, using an unprivileged `true` command. It does not reinstall,
 restart or remove machines. No key is accepted automatically by the monitor;
@@ -202,7 +205,7 @@ pending verification. Ordinary unregister retains a credential still in use.
 | GET | `/clusters/{id}/health` | Live summary: version, readiness checks, nodes, pods, CPU/memory (allocatable, requested, used), alerts. |
 | GET | `/clusters/{id}/monitoring/connection` | The selected cluster’s saved Prometheus Service and optional Grafana base URL, or null. |
 | PUT | `/clusters/{id}/monitoring/connection` | Set or clear `{connection: {namespace, service, port, grafana_url?} \| null}`. Requires cluster write access. |
-| GET | `/clusters/{id}/monitoring` | Historical node and pod CPU/memory plus node disk usage, disk I/O and network receive/transmit. Set `window=1h\|6h\|24h` and optionally `namespace` for pod charts. Returns evaluation timestamps, interval, and per-metric series with explicit panel status. |
+| GET | `/clusters/{id}/monitoring` | Historical node and pod CPU/memory plus node disk usage, disk I/O and network receive/transmit. Set `window=1h\|6h\|24h` and optionally `namespace` for pod charts. Optional `metric` selects one existing server-defined metric (for example `node_disk`); omitted returns all panels. Arbitrary PromQL is rejected. Returns evaluation timestamps, interval, and per-metric series with explicit panel status. |
 | GET | `/clusters/{id}/logs/connection` | The selected cluster’s saved Loki Service or null. |
 | PUT | `/clusters/{id}/logs/connection` | Set or clear `{connection: {namespace, service, port} \| null}`. Requires cluster write access. |
 | GET | `/clusters/{id}/logs/namespaces` | Sorted namespace labels from the selected Loki Service. Accepts the same `window` as log search. |

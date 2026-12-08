@@ -150,12 +150,14 @@ def node_view(node: Obj, pods: list[Obj], usage: Obj | None) -> Obj:
             {"key": t.get("key"), "value": t.get("value"), "effect": t.get("effect")} for t in spec.get("taints") or []
         ],
         "cpu": {
+            "measured_at": usage.get("measured_at") if usage else None,
             "capacity_m": cpu_millicores(capacity.get("cpu")),
             "allocatable_m": cpu_millicores(allocatable.get("cpu")),
             "requested_m": sum(c for c, _ in requested),
             "used_m": usage.get("cpu_m") if usage else None,
         },
         "memory": {
+            "measured_at": usage.get("measured_at") if usage else None,
             "capacity_bytes": memory_bytes(capacity.get("memory")),
             "allocatable_bytes": memory_bytes(allocatable.get("memory")),
             "requested_bytes": sum(m for _, m in requested),
@@ -176,15 +178,9 @@ def node_view(node: Obj, pods: list[Obj], usage: Obj | None) -> Obj:
 
 
 def node_usage(metrics: Obj | None) -> dict[str, Obj]:
-    if not metrics:
-        return {}
-    return {
-        str(_meta(item).get("name")): {
-            "cpu_m": cpu_millicores((item.get("usage") or {}).get("cpu")),
-            "memory_bytes": memory_bytes((item.get("usage") or {}).get("memory")),
-        }
-        for item in metrics.get("items", [])
-    }
+    from app.modules.kubernetes.usage import samples
+
+    return samples(metrics)
 
 
 def pods_by_node(pods: list[Obj]) -> dict[str, list[Obj]]:
@@ -258,6 +254,7 @@ def summarize(
     readyz_ok, checks = ready
     not_ready = [n["name"] for n in node_views if not n["ready"]]
     problem_pods = [f"{p['namespace']}/{p['name']} ({p['status']})" for p in pod_views if p["problem"]]
+    sample_states = [usage.get(n["name"], {}).get("state", "missing") for n in node_views]
     alerts: list[Obj] = []
     if not readyz_ok:
         failing = [c["name"] for c in checks if not c["ok"]]
@@ -299,16 +296,35 @@ def summarize(
             "restarts": sum(p["restarts"] for p in pod_views),
         },
         "cpu": {
+            "measured_at": min((n["cpu"]["measured_at"] for n in node_views if n["cpu"]["measured_at"]), default=None),
+            "capacity_m": total("cpu", "capacity_m"),
             "allocatable_m": total("cpu", "allocatable_m"),
             "requested_m": total("cpu", "requested_m"),
-            "used_m": total("cpu", "used_m") if metrics else None,
+            "used_m": total("cpu", "used_m")
+            if node_views and all(n["cpu"]["used_m"] is not None for n in node_views)
+            else None,
         },
         "memory": {
+            "measured_at": min(
+                (n["memory"]["measured_at"] for n in node_views if n["memory"]["measured_at"]), default=None
+            ),
+            "capacity_bytes": total("memory", "capacity_bytes"),
             "allocatable_bytes": total("memory", "allocatable_bytes"),
             "requested_bytes": total("memory", "requested_bytes"),
-            "used_bytes": total("memory", "used_bytes") if metrics else None,
+            "used_bytes": total("memory", "used_bytes")
+            if node_views and all(n["memory"]["used_bytes"] is not None for n in node_views)
+            else None,
         },
-        "metrics_available": metrics is not None,
+        "metrics_available": bool(node_views)
+        and all(n["cpu"]["used_m"] is not None and n["memory"]["used_bytes"] is not None for n in node_views),
+        "measurement_coverage": {
+            "stale_nodes": sample_states.count("stale"),
+            "missing_nodes": sample_states.count("missing"),
+            "incomplete_nodes": sample_states.count("incomplete"),
+            "expected_nodes": len(node_views),
+            "cpu_nodes": sum(n["cpu"]["used_m"] is not None for n in node_views),
+            "memory_nodes": sum(n["memory"]["used_bytes"] is not None for n in node_views),
+        },
         "alerts": alerts,
     }
 

@@ -13,6 +13,7 @@ from app.api.auth import get_principal
 from app.api.deps import get_connection_service, get_machine_service
 from app.api.routes.operations import OperationDetail
 from app.api.schemas import ApiModel
+from app.core.config import get_settings
 from app.core.principal import Principal
 from app.modules.infrastructure.connections import ProviderConnectionService
 from app.modules.infrastructure.health import observed_connectivity
@@ -61,6 +62,7 @@ class MachineOut(ApiModel):
     last_error: str | None
     inspected_at: datetime | None
     connectivity_status: str
+    connectivity_stale_after_seconds: int = 90
     connectivity_checked_at: datetime | None
     connectivity_error: str | None
     last_seen_at: datetime | None
@@ -87,6 +89,7 @@ def _out(
 ) -> MachineOut:
     out = MachineOut.model_validate(machine)
     out.connectivity_status = observed_connectivity(machine).value
+    out.connectivity_stale_after_seconds = 3 * get_settings().machine_probe_interval_seconds
     out.cluster_name, out.cluster_role = cluster, role
     if connections and machine.provider_connection_id in connections:
         out.connection_name, out.provider_type = connections[machine.provider_connection_id]

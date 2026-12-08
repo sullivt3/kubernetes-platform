@@ -22,9 +22,9 @@ recovery handoffs below, plus
 entries are historical and their pending-work instructions are superseded by
 Thomas’s authorization of these features. Migration head is 0023.
 
-**Phase 1 closure update:** Steps 1–4 are complete. See the December 7 Step 4
-handoff below and `documentation/phase-1-acceptance-checklist.md`. Steps 5–10
-remain unstarted; await Thomas's instruction before dashboard/utilization work.
+**Phase 1 closure update:** Steps 1–5 are complete. See the December 7 Step 5
+handoff below and `documentation/phase-1-acceptance-checklist.md`. Steps 6–10
+remain unstarted; await Thomas's instruction before resource-search work.
 
 ## Product goal
 
@@ -2318,6 +2318,54 @@ existing review findings remain unresolved. Thomas subsequently authorized
 committing and pushing the completed Step 4 implementation, tests, documentation
 and evidence records. **Step 5 not started; await authorization.**
 
+## December 7, 2026: Phase 1 Step 5 dashboard/utilization complete
+
+Thomas authorized Step 5. Added registered-machine SSH health, current workload
+coverage, authorized audit activity, active/recent operations and selected-cluster
+measured filesystem utilization. Provider/distribution figures are catalog counts.
+Guide: `documentation/dashboard-utilization.md`; acceptance 01a–01d and 08a–08d
+recorded in the checklist. Steps 6–10 and resource search remain unstarted.
+
+`kubernetes/usage.py` validates NodeMetrics timestamps/windows/quantities and
+duplicate identities. Real zero stays zero; missing/stale/invalid usage stays
+unavailable. CPU/memory aggregate coverage is independent and requires all
+returned Nodes plus complete Node inventory. Summaries carry capacity/sample
+time/coverage; incomplete Node/Pod inventory marks requests incomplete. Shared
+usage/node views distinguish measured usage, requests, allocatable and capacity;
+browser clocks age measurements and saved SSH observations using the server TTL.
+
+Dashboard storage reuses the selected cluster's existing Prometheus connection,
+requesting only `metric=node_disk`. The optional enum selector preserves existing
+all-panel reads and rejects arbitrary PromQL. Raw filesystem usage/limit samples
+must be no older than 180 seconds at evaluation; missing latest points/aged
+evaluations are last known, stale. Reported node/device filesystem ratios are not
+PVC requests, all disks/mounts or a cluster-wide storage total. No stack installed.
+Audit calls are disabled without audit-read permission. Source failures and
+stale/partial coverage cannot fabricate zeroes or complete health/all-clear.
+
+Validation: 151 backend regressions, 64 overlapping utilization cases and 24 final
+overlapping storage/utilization cases passed; Ruff check/format, Mypy 217 files,
+frontend type/lint/65 tests in twelve files/production build passed. One existing
+TestClient/httpx deprecation warning remains. Read-only Fedora/browser validation
+passed: real configured filesystem query status ok, sections/links, machine and
+workload scopes, admin/operator/viewer access and mobile layouts. Fedora's
+metrics-server was unavailable; requests/capacity fallback passed live, while
+measured CPU/memory accuracy/zero/aggregation are fixture evidence. Controlled
+responses cover empty/loading/failed/forbidden/partial states and storage
+zero/gap/empty/denied; browser clock advancement checks cached aging, not a real
+scheduler outage. Focused harness timing/retry assertions were corrected.
+
+Test logins logged out, no fixture registration/credential created, original
+endpoint/settings/ciphertext unchanged. Fedora 2 Ready nodes/17 healthy active
+Pods, no active operations/sessions, backups paused and replication deferred.
+Idle native services reloaded without config changes; UI/API and one process per
+role verified. PID handoff remains `.tools/notifications-validation/local-pids.json`;
+UI `kplatform-test-ui:phase1-step5`, exact stopped rollout container removed.
+Ignored evidence: `.tools/phase1-step5-validation/`, `.tools/step5-*`.
+No migration/dependency/host/network/workload/monitoring configuration changes or
+production/HA approval. Existing review findings remain open. Thomas subsequently authorized committing/pushing Step 5 and starting Step 6.
+Keep Step 7 UI work separate until authorized.
+
 ## Documentation entry points
 
 **December 6, 2026 priority update:** Thomas explicitly deferred repository
@@ -2335,9 +2383,12 @@ separate work; do not start another drill or feature automatically.
 - `documentation/phases-1-8-loose-ends.md`: phase-by-phase loose-ends table and
   functional-scope boundaries.
 - `documentation/phase-1-completion-plan.md`: ten-step Phase 1 completion plan;
-  Steps 1–4 complete; Steps 5–10 awaiting authorization.
+  Steps 1–5 complete; Steps 6–10 awaiting authorization.
 - `documentation/phase-1-acceptance-checklist.md`: requirement/source/test mapping,
-  supported connection methods, measurable acceptance and Steps 1–4 completion evidence.
+  supported connection methods, measurable acceptance and Steps 1–5 completion evidence.
+- `documentation/dashboard-utilization.md`: dashboard sources/scope, CPU/memory
+  sample validation and completeness, requests/capacity, SSH TTL and filesystem
+  freshness/coverage boundaries.
 - `documentation/cluster-registration.md`: supported import inputs/authentication,
   address/TLS settings, credential replacement/reconnect, duplicates and unregister.
 - `documentation/cluster-health.md`: observation freshness/source contract, partial

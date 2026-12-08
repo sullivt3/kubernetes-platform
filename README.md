@@ -136,7 +136,8 @@ npm run build
 ## Documentation
 
 * [Phases 1–8 loose ends](documentation/phases-1-8-loose-ends.md): remaining functionality and validation, in the phase-by-phase table.
-* [Phase 1 completion plan](documentation/phase-1-completion-plan.md): Steps 1–4 complete; [acceptance checklist and evidence](documentation/phase-1-acceptance-checklist.md). Steps 5–10 have not started.
+* [Phase 1 completion plan](documentation/phase-1-completion-plan.md): Steps 1–5 complete; [acceptance checklist and evidence](documentation/phase-1-acceptance-checklist.md). Steps 6–10 have not started.
+* [Dashboard and utilization](documentation/dashboard-utilization.md): registered SSH liveness, workload coverage, activity/operations, measured CPU/memory versus requests/capacity, and selected-cluster filesystem measurements with explicit freshness and source limits.
 * [Registering and reconnecting clusters](documentation/cluster-registration.md): supported kubeconfigs, import, credential replacement, connection troubleshooting and safe unregister.
 * [Cluster health and freshness](documentation/cluster-health.md): current/stale/unknown/unavailable observations, live versus stored data, partial coverage, isolation and validation evidence.
 * [Cluster inventory and navigation](documentation/cluster-inventory.md): node/namespace/Pod count scopes, incomplete inventories, refresh, deep links, filters and context changes.

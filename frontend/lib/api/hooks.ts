@@ -351,9 +351,10 @@ export function useDeleteCredential() {
 
 // ---- Audit --------------------------------------------------------------------
 
-export function useAuditEvents(filters: { resource_type?: string; limit: number; offset: number }) {
+export function useAuditEvents(filters: { resource_type?: string; limit: number; offset: number }, enabled = true) {
   return useQuery({
     queryKey: queryKeys.audit(filters),
+    enabled,
     queryFn: () => api.get<Page<AuditEvent>>("/audit-events", filters),
     placeholderData: (previous) => previous,
   });

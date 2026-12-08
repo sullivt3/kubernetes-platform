@@ -29,8 +29,9 @@ event selectors include object UID when available, so events from an older objec
 with the same name do not become the current object's history.
 
 Deeper utilization aggregation, missing metric samples and measurement-age
-qualification remain Step 5. This step does not install metrics-server, change
-resource scheduling or create workload forms.
+qualification were subsequently completed in [Step 5](dashboard-utilization.md).
+Neither step installs metrics-server, changes resource scheduling or creates
+workload forms.
 
 ## Navigation and selection
 

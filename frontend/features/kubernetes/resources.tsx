@@ -5,6 +5,8 @@ import Link from "next/link";
 import { AlertTriangle, Plus } from "lucide-react";
 import { useState } from "react";
 
+import { useHealthClock } from "@/features/clusters/health-clock";
+import { measuredUsage } from "@/features/dashboard/presentation";
 import { WorkerPools } from "@/features/clusters/worker-pools";
 import { EmptyState, TableSkeleton } from "@/components/common/page";
 import { StatusPill } from "@/components/common/status";
@@ -74,8 +76,8 @@ function NodeDialog({ clusterId, name, onClose }: { clusterId: string; name: str
             <InventoryNotice coverage={n.coverage} label="node details" refreshing={node.isFetching} onRefresh={() => node.refetch()} />
             <NodeActions clusterId={clusterId} node={n} cluster={cluster.data} />
             <div className="grid gap-4 md:grid-cols-2">
-              <UsageBar label="CPU" kind="cpu" usage={{ allocatable_m: n.cpu.allocatable_m, requested_m: n.cpu.requested_m, used_m: n.cpu.used_m }} />
-              <UsageBar label="Memory" kind="memory" usage={{ allocatable_bytes: n.memory.allocatable_bytes, requested_bytes: n.memory.requested_bytes, used_bytes: n.memory.used_bytes }} />
+              <UsageBar label="CPU" kind="cpu" usage={n.cpu} />
+              <UsageBar label="Memory" kind="memory" usage={n.memory} />
             </div>
             <dl className="grid grid-cols-[9rem_1fr] gap-x-3 gap-y-1">
               {(
@@ -139,6 +141,7 @@ function NodeDialog({ clusterId, name, onClose }: { clusterId: string; name: str
 }
 
 export function NodesTable({ clusterId }: { clusterId: string }) {
+  const now = useHealthClock();
   const nodes = useClusterNodes(clusterId);
   const cluster = useCluster(clusterId);
   const canWrite = useCan("clusters.write");
@@ -192,12 +195,12 @@ export function NodesTable({ clusterId }: { clusterId: string }) {
                 <TableCell className="font-mono text-xs">{n.kubelet_version}</TableCell>
                 <TableCell className="font-mono text-xs">{n.internal_ip ?? "—"}</TableCell>
                 <TableCell className="text-right text-sm" title={`requested ${formatCpu(n.cpu.requested_m)} of ${formatCpu(n.cpu.allocatable_m)}`}>
-                  <Pct value={n.cpu.used_m ?? n.cpu.requested_m} total={n.cpu.allocatable_m} />
-                  <span className="ml-1 text-xs text-muted-foreground">{n.cpu.used_m === null ? "req" : "used"}</span>
+                  <Pct value={measuredUsage(n.cpu, "cpu", now) ?? n.cpu.requested_m} total={n.cpu.allocatable_m} />
+                  <span className="ml-1 text-xs text-muted-foreground">{measuredUsage(n.cpu, "cpu", now) === null ? "req" : "used"}</span>
                 </TableCell>
                 <TableCell className="text-right text-sm" title={`requested ${formatBytes(n.memory.requested_bytes)} of ${formatBytes(n.memory.allocatable_bytes)}`}>
-                  <Pct value={n.memory.used_bytes ?? n.memory.requested_bytes} total={n.memory.allocatable_bytes} />
-                  <span className="ml-1 text-xs text-muted-foreground">{n.memory.used_bytes === null ? "req" : "used"}</span>
+                  <Pct value={measuredUsage(n.memory, "memory", now) ?? n.memory.requested_bytes} total={n.memory.allocatable_bytes} />
+                  <span className="ml-1 text-xs text-muted-foreground">{measuredUsage(n.memory, "memory", now) === null ? "req" : "used"}</span>
                 </TableCell>
                 <TableCell className="text-right tabular-nums text-sm">{n.pods.count}/{n.pods.capacity}</TableCell>
                 <TableCell className="text-right text-sm text-muted-foreground">{formatAge(n.created)}</TableCell>

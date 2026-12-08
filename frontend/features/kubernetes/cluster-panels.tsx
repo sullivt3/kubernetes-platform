@@ -20,6 +20,7 @@ import type { ClusterDetail } from "@/lib/api/types";
 import { HealthObservationNotice } from "@/features/clusters/health-observation";
 import { useHealthClock } from "@/features/clusters/health-clock";
 import { observationState } from "@/features/clusters/health-status";
+import { measuredUsage } from "@/features/dashboard/presentation";
 import {
   useClusterHealth,
   useInstallMetricsServer,
@@ -116,14 +117,14 @@ export function ClusterOverview({ cluster }: { cluster: ClusterDetail }) {
         <Card>
           <CardHeader>
             <CardTitle>Resource utilization</CardTitle>
-            <CardDescription>Across all nodes (allocatable capacity)</CardDescription>
+            <CardDescription>Across returned nodes · capacity, allocatable and requests. Partial inventories give incomplete totals.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-5">
             <UsageBar label="CPU" kind="cpu" usage={h.cpu} />
             <UsageBar label="Memory" kind="memory" usage={h.memory} />
             {!h.metrics_available && (
               <div className="flex items-center justify-between gap-3 rounded-md border border-border p-3 text-sm">
-                <span className="flex items-center gap-2 text-muted-foreground"><Gauge className="size-4" /> Live usage requires metrics-server.</span>
+                <span className="flex items-center gap-2 text-muted-foreground"><Gauge className="size-4" /> Measured usage unavailable; check metrics access, coverage and sample freshness.</span>
                 <Button disabled={!canWrite} size="sm" variant="outline" onClick={() => setMetricsOpen(true)}>Install metrics-server</Button>
               </div>
             )}
@@ -135,7 +136,7 @@ export function ClusterOverview({ cluster }: { cluster: ClusterDetail }) {
             <CardDescription>Derived from live cluster state</CardDescription>
           </CardHeader>
           <CardContent>
-            {h.alerts.length === 0 && current && !h.partial ? (
+            {h.alerts.length === 0 && current && !h.partial && measuredUsage(h.cpu, "cpu", now) !== null && measuredUsage(h.memory, "memory", now) !== null ? (
               <p className="flex items-center gap-2 text-sm text-emerald-300"><CheckCircle2 className="size-4" /> No problems detected.</p>
             ) : h.alerts.length === 0 ? <p className="text-sm text-amber-300">{current ? "Health coverage is incomplete; no all-clear is available." : "No current alert assessment; displayed figures are last known."}</p> : (
               <ul className="space-y-2">

@@ -1,11 +1,11 @@
 # Phase 1 completion plan
 
-Recorded December 7, 2026. **Status: Steps 1–4 complete; Steps 5–10 not started.**
+Recorded December 7, 2026. **Status: Steps 1–5 complete; Steps 6–10 not started.**
 Step 1's inspection/documentation deliverable is the
 [Phase 1 acceptance checklist](phase-1-acceptance-checklist.md), including source/
 test mapping, supported connection methods, gaps and measurable completion criteria.
-Thomas subsequently authorized Steps 2–4, implemented and validated below.
-Await authorization before proceeding to Step 5. Preserve the existing implementation
+Thomas subsequently authorized Steps 2–5, implemented and validated below.
+Await authorization before proceeding to Step 6. Preserve the existing implementation
 and environment.
 
 The plan has **10 focused steps to close Phase 1 completely**. Most of its
@@ -100,7 +100,8 @@ UI requirements. The original nine core items are:
    [Step 4 evidence](phase-1-acceptance-checklist.md#step-4-completion-record).
    Validation: 191 backend regressions plus 13 overlapping final inventory cases,
    Ruff/Mypy, frontend type/lint/61 tests/production build, and bounded Fedora/
-   browser checks. Step 5 remains unstarted; broader search is still pending.
+   browser checks. Step 5 was subsequently authorized and completed below;
+   broader search is still pending.
 
    Verify namespace/node filtering, selection changes, refresh behavior, counts,
    events, and navigation between related views.
@@ -113,6 +114,21 @@ UI requirements. The original nine core items are:
    coverage differs.
 
 5. **Finish the dashboard and utilization presentation**
+
+   **Completed December 7, 2026.** Added registered-machine SSH health, current
+   workload coverage, authorized audit activity, active/recent operations and
+   selected-cluster measured filesystem utilization. CPU/memory views distinguish
+   actual usage, requests, allocatable resources and capacity; missing/stale/
+   invalid/partial measurements never become fabricated zeroes or complete totals.
+   Cached observations age visibly, and optional sources remain independent.
+   See [dashboard behavior](dashboard-utilization.md) and the
+   [Step 5 evidence](phase-1-acceptance-checklist.md#step-5-completion-record).
+   Validation: 151 backend regressions, 64 overlapping utilization cases and 24
+   final overlapping storage/utilization cases; Ruff/Mypy; frontend type/lint/
+   65 tests/production build; read-only Fedora and controlled browser checks.
+   The real configured Prometheus query returned usable filesystem series.
+   Steps 6–10 remain unstarted; no resource-search implementation or production
+   qualification is implied.
 
    Reconcile the dashboard with the original overview requirements:
    cluster/infrastructure health, running workloads, alerts, recent activity,

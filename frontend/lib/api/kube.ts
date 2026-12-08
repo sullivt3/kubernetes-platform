@@ -9,6 +9,10 @@ import { queryKeys } from "./hooks";
 import type { HealthObservation, OperationDetail } from "./types";
 
 export interface ResourceUsage {
+  capacity_m?: number;
+  capacity_bytes?: number;
+  measured_at?: string | null;
+  requests_complete?: boolean;
   allocatable_m?: number;
   requested_m?: number;
   used_m?: number | null;
@@ -24,6 +28,7 @@ export interface ClusterAlert {
 }
 
 export interface ClusterHealth {
+  measurement_coverage?: { expected_nodes: number; cpu_nodes: number; memory_nodes: number; stale_nodes: number; missing_nodes: number; incomplete_nodes: number };
   version: string | null;
   platform?: string | null;
   api_ready: boolean | null;
@@ -67,8 +72,8 @@ export interface KubeNode {
   created: string;
   labels: Record<string, string>;
   taints: { key: string; value: string | null; effect: string }[];
-  cpu: { capacity_m: number; allocatable_m: number; requested_m: number; used_m: number | null };
-  memory: { capacity_bytes: number; allocatable_bytes: number; requested_bytes: number; used_bytes: number | null };
+  cpu: { capacity_m: number; allocatable_m: number; requested_m: number; used_m: number | null } & ResourceUsage;
+  memory: { capacity_bytes: number; allocatable_bytes: number; requested_bytes: number; used_bytes: number | null } & ResourceUsage;
   pods: { count: number; capacity: number };
   conditions: NodeCondition[];
 }

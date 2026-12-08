@@ -152,6 +152,23 @@ def summary(api: ClusterAPI) -> Obj:
     result["readyz_checks"] = ready[1] if ready else []
     result["pods_truncated"] = truncated
     result["nodes_truncated"] = nodes_truncated
+    for resource in ("cpu", "memory"):
+        result[resource]["requests_complete"] = not truncated and not nodes_truncated
+    if nodes_truncated:
+        result["cpu"]["used_m"] = result["memory"]["used_bytes"] = None
+        result["metrics_available"] = False
+    if metrics is not None and not result["metrics_available"]:
+        measured = result["measurement_coverage"]
+        metrics_source = {
+            "state": "partial",
+            "message": (
+                f"Fresh CPU samples {measured['cpu_nodes']}/{measured['expected_nodes']}; "
+                f"memory {measured['memory_nodes']}/{measured['expected_nodes']}; "
+                f"stale nodes {measured['stale_nodes']}; missing {measured['missing_nodes']}; "
+                f"invalid/incomplete {measured['incomplete_nodes']}. "
+                "Aggregation requires complete node inventory and fresh samples."
+            ),
+        }
     result["sources"] = {"readiness": readiness_source, "metrics": metrics_source}
     result["partial"] = (
         nodes_truncated

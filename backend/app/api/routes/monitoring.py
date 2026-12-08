@@ -74,6 +74,7 @@ def read_monitoring(
     cluster_id: uuid.UUID,
     response: Response,
     window: monitoring.Window = "1h",
+    metric: monitoring.Metric | None = None,
     namespace: DNSLabel | None = None,
     principal: Principal = Depends(get_principal),
     service: KubernetesService = Depends(get_kubernetes_service),
@@ -84,7 +85,7 @@ def read_monitoring(
     _, api = service.api(principal, cluster_id)
     connection = monitoring.PrometheusService.model_validate(cluster.prometheus_connection)
     response.headers["Cache-Control"] = "no-store"
-    return monitoring.collect(api, connection, window, namespace)
+    return monitoring.collect(api, connection, window, namespace, metric)
 
 
 @router.get("/alerts")

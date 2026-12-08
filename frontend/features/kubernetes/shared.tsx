@@ -16,7 +16,8 @@ import { ApiError } from "@/lib/api/client";
 import { useClusters } from "@/lib/api/hooks";
 import { isUnreachable, type ResourceUsage } from "@/lib/api/kube";
 import { formatBytes, formatCpu, formatRelative } from "@/lib/format";
-import { cn } from "@/lib/utils";
+import { useHealthClock } from "@/features/clusters/health-clock";
+import { measuredUsage } from "@/features/dashboard/presentation";
 
 /** Shows why live data is unavailable (unreachable / auth) or a generic error. */
 export function LiveError({ error, clusterId, onRetry }: { error: unknown; clusterId: string; onRetry?: () => void }) {
@@ -54,31 +55,22 @@ export function LiveError({ error, clusterId, onRetry }: { error: unknown; clust
 }
 
 export function UsageBar({ label, usage, kind }: { label: string; usage: ResourceUsage; kind: "cpu" | "memory" }) {
-  const total = (kind === "cpu" ? usage.allocatable_m : usage.allocatable_bytes) ?? 0;
-  const requested = (kind === "cpu" ? usage.requested_m : usage.requested_bytes) ?? 0;
-  const used = kind === "cpu" ? usage.used_m : usage.used_bytes;
+  const now = useHealthClock();
+  const total = kind === "cpu" ? usage.allocatable_m : usage.allocatable_bytes;
+  const capacity = kind === "cpu" ? usage.capacity_m : usage.capacity_bytes;
+  const requested = kind === "cpu" ? usage.requested_m : usage.requested_bytes;
+  const used = measuredUsage(usage, kind, now);
+  const sampleStale = Number.isFinite(Date.parse(usage.measured_at ?? "")) && now - Date.parse(usage.measured_at!) > 180000;
   const fmt = kind === "cpu" ? formatCpu : formatBytes;
-  const pct = (v: number) => (total ? Math.min(100, (v / total) * 100) : 0);
-  const shown = used ?? requested;
-  return (
-    <div className="space-y-1.5">
-      <div className="flex items-baseline justify-between text-sm">
-        <span className="font-medium">{label}</span>
-        <span className="tabular-nums text-muted-foreground">
-          {fmt(shown)} / {fmt(total)} <span className="text-xs">({Math.round(pct(shown))}% {used !== null && used !== undefined ? "used" : "requested"})</span>
-        </span>
-      </div>
-      <div className="relative h-2 overflow-hidden rounded-full bg-muted" aria-hidden>
-        <div className="absolute inset-y-0 left-0 bg-sky-500/35" style={{ width: `${pct(requested)}%` }} />
-        {used !== null && used !== undefined && (
-          <div className={cn("absolute inset-y-0 left-0", pct(used) > 85 ? "bg-red-400" : pct(used) > 70 ? "bg-amber-400" : "bg-emerald-400")} style={{ width: `${pct(used)}%` }} />
-        )}
-      </div>
-      <p className="text-[11px] text-muted-foreground">
-        {used !== null && used !== undefined ? `Requested ${fmt(requested)} · measured by metrics-server` : "Live usage needs metrics-server; showing requested resources"}
-      </p>
-    </div>
-  );
+  const valid = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
+  const pct = (n: number) => valid(total) && total > 0 ? n / total * 100 : 0;
+  const shown = used ?? (valid(requested) ? requested : null);
+  return <div className="space-y-1.5">
+    <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm"><span className="font-medium">{label}</span><span className="tabular-nums text-muted-foreground">{shown === null ? "Unavailable" : `${used === null && usage.requests_complete === false ? "≥" : ""}${fmt(shown)} ${used === null ? "requested" : "measured"}`}{shown !== null && valid(total) && total > 0 && ` / ${fmt(total)} allocatable (${Math.round(pct(shown))}%)`}</span></div>
+    {shown !== null && valid(total) && total > 0 && <div className="relative h-2 overflow-hidden rounded-full bg-muted" aria-hidden><div className="absolute inset-y-0 left-0 bg-sky-500/35" style={{ width: `${Math.min(100, pct(valid(requested) ? requested : 0))}%` }} />{used !== null && <div className="absolute inset-y-0 left-0 bg-sky-400" style={{ width: `${Math.min(100, pct(used))}%` }} />}</div>}
+    <p className="text-[11px] text-muted-foreground">Capacity {valid(capacity) ? fmt(capacity) : "unavailable"} · allocatable {valid(total) ? fmt(total) : "unavailable"} · requests {valid(requested) ? `${usage.requests_complete === false ? "≥" : ""}${fmt(requested)}` : "unavailable"}</p>
+    <p className="text-[11px] text-muted-foreground">{used === null ? sampleStale ? "Measured sample is stale; displaying requests when known." : "Measured usage unavailable or incomplete; displaying requests when known." : `Measured by metrics-server · sample ${formatRelative(usage.measured_at!)}`}{usage.requests_complete === false && " Requests cover returned Pods only."}</p>
+  </div>;
 }
 
 export function NodeReadyBadge({ ready, status }: { ready: boolean; status: string }) {

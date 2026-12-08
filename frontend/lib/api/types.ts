@@ -331,6 +331,7 @@ export interface Machine {
   name: string;
   lifecycle_state: MachineState;
   connectivity_status: "unknown" | "reachable" | "unreachable";
+  connectivity_stale_after_seconds?: number;
   connectivity_checked_at: string | null;
   connectivity_error: string | null;
   last_seen_at: string | null;

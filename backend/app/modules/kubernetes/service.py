@@ -380,6 +380,14 @@ class KubernetesService:
             for n in node_list
         ]
         rows.sort(key=lambda n: n["name"])
+        for row in rows:
+            row["cpu"]["requests_complete"] = row["memory"]["requests_complete"] = not pt
+        if metrics is not None and any(n["cpu"]["used_m"] is None or n["memory"]["used_bytes"] is None for n in rows):
+            detail["partial"] = True
+            detail["sources"]["metrics"] = {
+                "state": "partial",
+                "message": "Some node metrics are missing, stale or invalid",
+            }
         return rows, pod_list, detail
 
     def nodes(self, principal: Principal, cluster_id: uuid.UUID, *, include_coverage: bool = False) -> Any:
@@ -395,6 +403,9 @@ class KubernetesService:
         metrics, ms = reads._optional(reads.node_metrics, api)
         usage = views.node_usage(metrics).get(name)
         view = views.node_view(node, pod_list, usage)
+        view["cpu"]["requests_complete"] = view["memory"]["requests_complete"] = not pt
+        if metrics is not None and (view["cpu"]["used_m"] is None or view["memory"]["used_bytes"] is None):
+            ms = {"state": "partial", "message": "Node metrics are missing, stale or invalid"}
         view["pod_list"] = [views.pod_view(p) for p in pod_list]
         selector = f"involvedObject.kind=Node,involvedObject.name={name}"
         if (node.get("metadata") or {}).get("uid"):

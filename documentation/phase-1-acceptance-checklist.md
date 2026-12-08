@@ -5,10 +5,11 @@
 **Step 2 status: complete — registration/connection implementation and bounded validation recorded below.**
 **Step 3 status: complete — health freshness, concurrency, isolation and bounded validation recorded below.**
 **Step 4 status: complete — inventory coverage, navigation and context consistency recorded below.**
-**Phase 1 completion: not yet established. Steps 5–10 remain unstarted.**
+**Step 5 status: complete — dashboard source scope and utilization freshness/coverage recorded below.**
+**Phase 1 completion: not yet established. Steps 6–10 remain unstarted.**
 
 Step 1 was inspection/documentation only, with no application changes or tests.
-Thomas subsequently authorized Steps 2–4. Their checks and implementation are recorded
+Thomas subsequently authorized Steps 2–5. Their checks and implementation are recorded
 below; older test anchors remain identified separately. Unchecked acceptance items
 require review and recorded verification during the later authorized steps.
 
@@ -24,14 +25,14 @@ coverage found by inspection, not a fresh assertion that every acceptance item p
 
 | ID / requirement | Existing UI | Existing backend | Existing coverage / remaining gap | Delivery steps |
 |---|---|---|---|---|
-| P1-01 Dashboard | `frontend/features/dashboard/dashboard.tsx`, `cluster-health.tsx` | `/health/ready`, cluster inventory/observations, operations/catalog APIs | Kubernetes summary tests; navigation tests; prior role/browser checks. Need acceptance coverage for stale/partial/error summaries and the dashboard's infrastructure/storage scope. | 3, 5, 8, 9 |
+| P1-01 Dashboard | `frontend/features/dashboard/dashboard.tsx`, `cluster-health.tsx`, `overview-sections.tsx`, `storage-overview.tsx` | Readiness, registered machines, cluster observations, audit, operations, fixed monitoring metric | Step 5 source/coverage and stale/partial/error checks, role/browser validation and selected-cluster live filesystem query passed. Broader integrated qualification remains Steps 8–9. | 3, 5, 8, 9 |
 | P1-02 Cluster registration | `frontend/features/kubernetes/import-cluster.tsx` | `api/routes/cluster_live.py`; `kubernetes/kubeconfig.py`; `KubernetesService.inspect_kubeconfig/import_cluster` | `test_kubernetes.py`: parser/context/auth/minification, inspect/import/validation tests. Step 2 browser/file/context/error and duplicate-registration checks passed; see the completion record below. | 2, 8, 9 |
 | P1-03 Existing-cluster connectivity | Import/settings/connection recovery components | `kubernetes/client.py`, `service.py`, `workflows.py`; credential update API | Existing TLS/client-cert/auth/unreachable/reconnect tests; connection recovery regressions and live drills. Step 2 token replacement/cache/reconnect validation passed without broadening authentication support; health freshness remains Step 3. | 2, 3, 8, 9 |
-| P1-04 Cluster health | Dashboard cards, cluster overview, `ClusterStateBadge`, `LiveError` | `reads.summary`, `record_observation`, `probe_clusters`; live `/health` | Existing degraded/unreachable/probe/summary tests. Step 3 freshness, retained-failure, optional-source and isolation checks passed; broader dashboard/completeness acceptance remains. | 3, 5, 8, 9 |
-| P1-05 Nodes | `frontend/features/kubernetes/resources.tsx`, cluster node views | `reads.nodes`, `KubernetesService.nodes/node`; node endpoints | Existing live-read, node-view and quantity tests. Step 4 preserves Node/Pod limits, optional-source failures, count scopes and detail/navigation identity; broader utilization remains Step 5. | 4, 8, 9 |
+| P1-04 Cluster health | Dashboard cards, cluster overview, `ClusterStateBadge`, `LiveError` | `reads.summary`, `record_observation`, `probe_clusters`; live `/health` | Step 3 freshness, retained-failure, optional-source and isolation checks passed. Step 5 dashboard/source-completeness checks passed; integrated qualification remains Steps 8–9. | 3, 5, 8, 9 |
+| P1-05 Nodes | `frontend/features/kubernetes/resources.tsx`, cluster node views | `reads.nodes`, `KubernetesService.nodes/node`; node endpoints | Step 4 preserves Node/Pod limits, optional-source failures, count scopes and detail/navigation identity; Step 5 adds measured sample freshness, capacity and request completeness. | 4, 8, 9 |
 | P1-06 Namespaces | `NamespacesTable` and existing namespace filters | `reads.namespaces`, `KubernetesService.namespaces` | Existing live-read tests. Step 4 namespace/Pod coverage, totals, empty/error states, filtering and context checks passed. | 4, 8, 9 |
 | P1-07 Pods | Cluster `PodsTable`; workload resource table/detail | `reads.pods`, `KubernetesService.pods`; existing workload read API | Existing live-read/status/filter tests and workload tests. Step 4 inventory/deep-link/filter checks passed; search integration remains Steps 6–7. | 4, 7, 8, 9 |
-| P1-08 Resource utilization | `UsageBar`, overview/node views; existing monitoring views | `reads.node_metrics`, `views.node_usage/summarize`, quantities; existing monitoring API | Existing request-vs-usage, quantity and metrics-server tests. Need consistent missing/forbidden/stale/partial metric behavior and dashboard storage-source labels. | 3, 5, 8, 9 |
+| P1-08 Resource utilization | `UsageBar`, overview/node views; dashboard storage | `usage.samples`, `reads.node_metrics`, `views.node_usage/summarize`, fixed monitoring metric | Step 5 validates timestamps/windows/quantities, complete aggregates, independent CPU/memory coverage and request completeness; frontend aging and filesystem source boundaries verified. | 3, 5, 8, 9 |
 | P1-09 Cluster detail pages | `frontend/features/clusters/cluster-detail.tsx`, `cluster-panels.tsx`, resource views | Cluster detail, health/nodes/namespaces/pods/events/topology/connection routes | Existing API, permission and navigation coverage plus prior browser checks. Step 4 selected-cluster/deep-link/filter/refresh checks passed; future resource search navigation remains Steps 6–7. | 2, 4, 7, 8, 9 |
 | P1-10 Global resource search — carryover | `frontend/components/layout/global-search.tsx`: pages/recent operations only | No resource-search aggregation API identified | Resource-search functionality is missing. Navigation tests do not cover resource search. The empty-state message incorrectly suggests connection enables it. | 6, 7, 8, 9 |
 
@@ -84,15 +85,15 @@ multiple criteria, but evidence must identify which ones they verify.
 
 ### P1-01 Dashboard
 
-- [ ] **01a:** Dashboard shows platform component health, authorized cluster health,
+- [x] **01a:** Dashboard shows platform component health, authorized cluster health,
   running/problem workload summaries, alerts, recent activity and active operations;
   each section's scope and observation time are clear.
-- [ ] **01b:** Infrastructure health uses registered-machine health observations.
+- [x] **01b:** Infrastructure health uses registered-machine health observations.
   Provider/distribution catalog counts remain labelled as catalog counts and are
   not presented as actual infrastructure health.
-- [ ] **01c:** Healthy, empty, loading, denied, stale and failed/partial data states
+- [x] **01c:** Healthy, empty, loading, denied, stale and failed/partial data states
   have distinct presentations; unavailable values are not fabricated as zero.
-- [ ] **01d:** Cards/alerts/operations navigate to the correct authorized target.
+- [x] **01d:** Cards/alerts/operations navigate to the correct authorized target.
   A failed managed cluster does not prevent use of the platform/dashboard.
 
 ### P1-02 Registration
@@ -162,13 +163,13 @@ multiple criteria, but evidence must identify which ones they verify.
 
 ### P1-08 Utilization
 
-- [ ] **08a:** CPU/memory capacity, allocation/requests and actual usage have explicit
+- [x] **08a:** CPU/memory capacity, allocation/requests and actual usage have explicit
   units and labels; requested values are never described as measured usage.
-- [ ] **08b:** With metrics-server available, displayed usage matches its readings.
+- [x] **08b:** With metrics-server available, displayed usage matches its readings.
   Without it, requests/capacity remain usable and the usage source is unavailable.
-- [ ] **08c:** Forbidden, failed, stale and partially available metric sources are
+- [x] **08c:** Forbidden, failed, stale and partially available metric sources are
   identified without converting them to false zero usage or universally healthy data.
-- [ ] **08d:** Dashboard storage utilization uses existing measured data only when
+- [x] **08d:** Dashboard storage utilization uses existing measured data only when
   available. PVC requests/capacity are labelled separately from actual disk usage.
   No new monitoring stack, storage driver or metrics-server installation is required
   merely to satisfy the unavailable-data case.
@@ -356,5 +357,33 @@ under `.tools/phase1-step4-validation/`; test/build output is under `.tools/step
 Native API/worker/scheduler reloaded while idle without configuration changes;
 UI is `kplatform-test-ui:phase1-step4`. No migration, dependency update, Kubernetes
 workload mutation or host/network change occurred. The stopped rollout container
-was removed after validation. **Step 5 (dashboard and utilization) remains unstarted.**
+was removed after validation. Step 5 was subsequently authorized and completed below.
 Thomas subsequently authorized committing and pushing the completed Step 4 work.
+
+## Step 5 completion record
+
+Completed December 7, 2026, against baseline `ed312e8`. Thomas authorized dashboard
+and utilization completion. **01a–01d and 08a–08d** are verified within the current
+dashboard's documented source scope. See [dashboard and utilization](dashboard-utilization.md).
+Resource search and broader Phase 1 qualification remain Steps 6–10.
+
+| Evidence | Result / scope |
+|---|---|
+| Dashboard scope | Registered-machine SSH health, current running/problem Pod observations with coverage, cluster/source alerts, selected-cluster storage, authorized audit activity and active/recent operations. Provider/distribution counts are labelled catalogs. Scope, read/sample times, refresh and destination links are explicit. |
+| CPU/memory contract | Actual usage, workload requests, allocatable resources and capacity have separate labels/units. Unique NodeMetrics samples require valid timestamps/windows and quantities; explicit zero is retained. CPU/memory completeness is independent, and aggregate measured usage requires every returned Node plus complete Node inventory. Missing/stale/invalid samples stay unavailable; truncated Node/Pod inventories mark request totals incomplete. |
+| Backend verification | **151 passed** across dashboard utilization, Kubernetes, monitoring, machine health, inventory, identity and health freshness. Subsequent **64 overlapping utilization/Kubernetes/monitoring cases** passed after coverage changes; final **24 overlapping utilization/monitoring cases** passed after the source-age query guard. These counts are separate runs, not unique tests to sum. One existing TestClient/httpx deprecation warning remains. |
+| Static/frontend verification | Ruff check/format, Mypy **217 source files**, frontend type checking, ESLint, **65 tests across twelve files**, and Linux production build passed. Presentation tests cover real zero, invalid/stale values, independently aging SSH checks, workload exclusion/lower bounds, filesystem gaps and missing storage values. |
+| Real Fedora/browser | Configured Prometheus `node_disk` query returned **ok** with usable filesystem series; only that fixed metric was requested. Real SSH inventory, workload coverage, dashboard sections, administrator audit link, operator/viewer access explanations with no audit request, pinned Pod links and mobile layouts passed. Fedora metrics-server was unavailable: real views correctly showed requests/capacity and missing measured coverage. Exact measured CPU/memory values, zero and aggregation are established by backend fixtures, not claimed as live metrics-server evidence. No addon was installed. |
+| Controlled edge states | Empty cluster/machine/operation responses, forbidden/partial metrics and no false all-clear were verified. Frozen responses plus an advanced browser clock aged machine/platform/workload/CPU-memory observations without a real scheduler outage. Focused browser checks cover loading, failed inventory with independent sections usable, and storage zero, latest-point gap, empty/denied states and monitoring link. |
+| Cleanup/postflight | Test logins logged out; no fixture cluster or credential created. Original connection settings/endpoint/ciphertext unchanged. Fedora **2 Ready nodes/17 healthy active Pods**, no active operations/sessions, backup schedules paused and replication deferred. UI/API readiness and one native process per role verified; exact stopped rollout container removed after success. |
+
+The focused loading harness was corrected for request timing and retry handling;
+these were validation-script changes. Controlled responses are not actual host,
+tenant or production outages. Existing production review findings remain open.
+
+Native API/worker/scheduler reloaded while idle without configuration changes;
+PID handoff remains `.tools/notifications-validation/local-pids.json`. UI is
+`kplatform-test-ui:phase1-step5`. Ignored private evidence lives under
+`.tools/phase1-step5-validation/` and `.tools/step5-*`. No migration, dependency,
+host/network, workload, monitoring configuration or backup policy change occurred.
+**Steps 6–10 remain unstarted.** Thomas subsequently authorized committing and pushing this work, then starting Step 6.

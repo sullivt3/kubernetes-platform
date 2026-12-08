@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import parse_qs
 
@@ -125,6 +126,8 @@ class FakeKube:
                         {
                             "metadata": {"name": n["metadata"]["name"]},
                             "usage": {"cpu": "500m", "memory": "1Gi"},
+                            "timestamp": datetime.now(UTC).isoformat(),
+                            "window": "15s",
                         }
                         for n in self.nodes
                     ]

@@ -55,7 +55,14 @@ source errors. Existing Pod truncation is also reported as partial coverage.
 
 Step 3 did not finish per-kind inventory rollups or qualify every metrics sample's
 timestamp/completeness. Node/namespace consistency was subsequently completed in
-[Step 4](cluster-inventory.md); broader utilization presentation remains Step 5.
+[Step 4](cluster-inventory.md). [Step 5](dashboard-utilization.md) subsequently
+added strict measurement validation, independent CPU/memory coverage, capacity
+and sample timestamps, request completeness and measured storage presentation.
+Health includes `measurement_coverage` (expected/fresh CPU/fresh memory/stale/
+missing/incomplete node counts); resource summaries expose `measured_at`,
+`capacity_m`/`capacity_bytes` and `requests_complete`. Truncated Node inventory
+prevents complete measured aggregates; incomplete Node/Pod inventory marks
+request totals incomplete. Missing or stale measurements stay unavailable.
 
 ## Concurrency and isolation
 

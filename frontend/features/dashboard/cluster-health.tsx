@@ -17,9 +17,11 @@ import type { ClusterSummary } from "@/lib/api/types";
 import { formatRelative } from "@/lib/format";
 import { useHealthClock } from "@/features/clusters/health-clock";
 import { clusterObservation } from "@/features/clusters/health-status";
+import { measuredUsage } from "./presentation";
 
 function ClusterCard({ cluster }: { cluster: ClusterSummary }) {
   const h = cluster.health;
+  const now = useHealthClock();
   return (
     <Link href={`/kubernetes/clusters/${cluster.id}`} className="group">
       <Card className="h-full transition-colors group-hover:border-foreground/20">
@@ -38,6 +40,9 @@ function ClusterCard({ cluster }: { cluster: ClusterSummary }) {
         <CardContent className="space-y-4">
           <HealthObservationNotice observation={cluster.health_observation} observedAt={cluster.observed_at} hasData={Boolean(h)} error={cluster.health_error} />
           {h?.partial && <p className="text-xs text-amber-300">Partial health coverage; open the cluster for source details.</p>}
+          {h?.measurement_coverage && <p className="text-xs text-muted-foreground">Sample coverage at observation: CPU {h.measurement_coverage.cpu_nodes}/{h.measurement_coverage.expected_nodes} nodes · memory {h.measurement_coverage.memory_nodes}/{h.measurement_coverage.expected_nodes} · stale {h.measurement_coverage.stale_nodes} · missing {h.measurement_coverage.missing_nodes} · invalid/incomplete {h.measurement_coverage.incomplete_nodes}</p>}
+          {h && Object.entries(h.sources ?? {}).filter(([, source]) => source.state !== "available").map(([source, info]) => <p key={source} className="text-xs text-amber-300">{source}: {info.message ?? info.state}</p>)}
+          {h && (measuredUsage(h.cpu, "cpu", now) === null || measuredUsage(h.memory, "memory", now) === null) && <p className="text-xs text-amber-300">Measured utilization is unavailable, incomplete or stale.</p>}
           {!h && cluster.lifecycle_state !== "unreachable" && (
             <p className="text-sm text-muted-foreground">
               {cluster.connected ? "Waiting for the first health observation." : "Not connected yet."}
@@ -74,7 +79,7 @@ export function ClusterHealthSection() {
   const canWrite = useCan("clusters.write");
   const list = clusters.data ?? [];
   const now = useHealthClock();
-  const allCurrent = list.every((c) => clusterObservation(c, now) === "current" && !c.health?.partial) && !clusters.isError;
+  const allCurrent = list.every((c) => clusterObservation(c, now) === "current" && !c.health?.partial && c.health && measuredUsage(c.health.cpu, "cpu", now) !== null && measuredUsage(c.health.memory, "memory", now) !== null) && !clusters.isError;
   const alerts = list.flatMap((c) => [
     ...(c.health?.alerts ?? []).map((a) => ({ ...a, message: `${clusterObservation(c, now) === "current" ? "" : "Last known: "}${a.message}`, cluster: c })),
     ...(clusterObservation(c, now) !== "current" ? [{ severity: "warning" as const, message: c.health_error?.message ?? "Current health is unknown or stale", cluster: c }] : []),
@@ -84,7 +89,7 @@ export function ClusterHealthSection() {
     <>
       <Section
         title="Cluster health & utilization"
-        description="Stored API observations, normally refreshed every minute; stale after 180 seconds. Usage is measured when metrics are available, otherwise figures show requests."
+        description="Stored API observations, normally refreshed every minute; stale after 180 seconds. Figures cover returned nodes and Pods. Usage is measured with complete fresh samples, otherwise figures show requests."
       >
         {clusters.isLoading && <Skeleton className="h-48" />}
         {clusters.isError && <ErrorState error={clusters.error} onRetry={() => clusters.refetch()} />}
