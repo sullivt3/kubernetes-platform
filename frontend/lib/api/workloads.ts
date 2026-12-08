@@ -41,7 +41,7 @@ export type ResourceKind =
   | "secrets";
 
 /** A list row; fields vary by kind (see backend workloads/summaries.py). */
-export type ResourceRow = Record<string, unknown> & { name: string; namespace: string | null; created: string | null };
+export type ResourceRow = Record<string, unknown> & { name: string; namespace: string | null; created: string | null; uid?: string | null; owners?: { kind: string; name: string; uid?: string; apiVersion?: string }[] };
 
 export interface Rollout {
   state: "complete" | "progressing" | "failed" | "paused";
@@ -102,7 +102,7 @@ const keys = {
 export function useResources(clusterId: string, kind: ResourceKind, namespace: string) {
   return useQuery({
     queryKey: keys.list(clusterId, kind, namespace),
-    queryFn: ({ signal }) => apiRequest<{ items: ResourceRow[]; truncated: boolean }>(`${base(clusterId)}/resources/${kind}`, { signal, query: { namespace: namespace || undefined } }),
+    queryFn: ({ signal }) => apiRequest<{ items: ResourceRow[]; truncated: boolean; coverage?: InventoryCoverage }>(`${base(clusterId)}/resources/${kind}`, { signal, query: { namespace: namespace || undefined } }),
     refetchInterval: 10_000,
     retry: false,
   });
@@ -113,6 +113,7 @@ export function useResource(clusterId: string, kind: ResourceKind, namespace: st
     queryKey: keys.item(clusterId, kind, namespace ?? "", name ?? ""),
     queryFn: ({ signal }) => apiRequest<ResourceDetail>(`${base(clusterId)}/resources/${kind}/${encodeURIComponent(namespace ?? "")}/${encodeURIComponent(name ?? "")}`, { signal }),
     enabled: Boolean(namespace && name),
+    refetchOnMount: "always",
     refetchInterval: 5_000,
     retry: false,
   });

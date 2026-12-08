@@ -80,6 +80,7 @@ export interface KubeNode {
 }
 
 export interface KubePod {
+  uid?: string | null;
   name: string;
   namespace: string;
   phase: string;

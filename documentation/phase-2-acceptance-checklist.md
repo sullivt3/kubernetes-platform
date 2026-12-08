@@ -1,15 +1,19 @@
 # Phase 2 acceptance checklist
 
 **Established:** December 8, 2026, against source baseline `2b484ea` and the
-uncommitted [Phase 2 completion plan](phase-2-completion-plan.md).
+[Phase 2 completion plan](phase-2-completion-plan.md); that contract was committed
+in `53cb885`, the Step 2 implementation baseline.
 **Step 1: complete — acceptance contract and evidence ownership documented.**
-**Steps 2–14: unstarted. Phase 2 functional acceptance remains open.**
+**Step 2: complete — core resource workspace consistency and bounded validation recorded below.**
+**Steps 3–14: unstarted. Phase 2 functional acceptance remains open.**
 
 Thomas authorized establishing this checklist. This step inspected source and
 existing tests; it did not implement application behavior, execute those tests,
 change infrastructure or perform a live drill. Unchecked criteria below require
 recorded evidence before closure, including criteria with existing foundations.
 Step 1 completion means the contract exists, not that the product passes it.
+Thomas subsequently authorized Step 2; its implementation and evidence are
+recorded in [core resource workspaces](phase-2-workspaces.md).
 
 ## Requirements and evidence ownership
 
@@ -179,16 +183,17 @@ partial sources never look like a successful empty inventory.
 
 ## Measurable acceptance checklist
 
-Each group contains four criteria: **56 criteria total**, all pending acceptance.
+Each group contains four criteria: **56 criteria total**. Step 2 verified the four
+P2-01 criteria; **52 criteria remain pending**.
 The matrix above assigns implementation ownership; Step 12 supplies automated
 mapping and Step 13 supplies live evidence where the gate below requires it.
 
 ### P2-01 Core resource workspaces — Step 2
 
-- [ ] **01a:** All ten kinds show correct identity, owner, relevant desired/current status and namespace/name filters; returned counts disclose coverage.
-- [ ] **01b:** Loading, empty, forbidden, unavailable, partial and last-known refresh states are distinct; independent readable sources remain usable.
-- [ ] **01c:** Direct links, reload/back/forward, owner/search navigation and context switches retain intended UID/cluster/namespace; obsolete reads cannot overwrite the new context.
-- [ ] **01d:** Missing/recreated objects invalidate old details/actions; keyboard and mobile/desktop paths expose essential controls and role-appropriate actions.
+- [x] **01a:** All ten kinds show correct identity, owner, relevant desired/current status and namespace/name filters; returned counts disclose coverage.
+- [x] **01b:** Loading, empty, forbidden, unavailable, partial and last-known refresh states are distinct; independent readable sources remain usable.
+- [x] **01c:** Direct links, reload/back/forward, owner/search navigation and context switches retain intended UID/cluster/namespace; obsolete reads cannot overwrite the new context.
+- [x] **01d:** Missing/recreated objects invalidate old details/actions; keyboard and mobile/desktop paths expose essential controls and role-appropriate actions.
 
 ### P2-02 YAML and mutations — Step 3
 
@@ -326,10 +331,11 @@ for inspection. A maintained browser acceptance runner must label fake vs real d
 
 ## Closure boundary and next authorized work
 
-Step 1 is complete because the acceptance contract is established. All 56 product
-criteria remain unchecked pending mapped evidence, including already implemented
-features. The next proposed delivery step is Step 2, core resource workspace
-consistency; **this request does not authorize starting it**.
+Steps 1–2 are complete: the acceptance contract is established and the four
+core-workspace criteria have mapped evidence below. The other 52 product criteria
+remain unchecked, including features with existing foundations. The next proposed
+step is Step 3, shared review/edit/mutation safeguards; **do not begin it without
+Thomas's instruction**.
 
 Phase 1 stays closed under its existing contract. Full OpenAPI/operator-specific
 wizards, arbitrary auth plugins, new infrastructure/providers/controllers, writable
@@ -337,3 +343,40 @@ Command Center profiles, storage migration/Velero restore qualification, notific
 physical HA certification and production release gates are separate. Independent
 backup replication remains deferred and validated backup schedules remain paused.
 No commit or push is included in this step.
+
+## Step 2 completion evidence — December 8, 2026
+
+Implemented P2-01a–01d against `53cb885`; see [behavior and test map](phase-2-workspaces.md).
+Lists retain namespace/name filters, resource UID and detail tab in URLs; reload,
+history, owner/related-resource links and cluster changes preserve/reset the right
+identity. Fresh detail verification, first-read pinning for older links and keyed
+dialog state hide obsolete/error targets and controls. Backend summaries include
+UID/version/owners; independent related-source failures and truncation reach the UI.
+Owned Pods follow UID references, including Deployment → ReplicaSet → Pod.
+
+Evidence for **01a**: ten-kind same-name namespace/UID/version/owner API cases,
+ownership regression and all-ten-kind browser reads. **01b**: backend partial/failed
+auxiliary-source case and browser partial, empty, loading, denied, namespace failure
+and explicitly last-known failed-refresh states. **01c**: workspace-state tests and
+browser pinned owner navigation, tabs/history/reload, legacy first-read pinning,
+replacement/missing targets, cancelled obsolete reads and cluster reset. **01d**:
+real backend identity/tenant regressions plus fixture administrator/operator/viewer
+controls, keyboard opening and narrow-viewport dialog access.
+
+Validation passed: 90 combined workload/inventory/identity cases; 35 workload cases
+after helper refinement; 53 inventory/Kubernetes cases after shared Pod UID changes
+(overlapping runs, not additive unique totals); Ruff check/format; Mypy 220 source
+files. Final Linux image checks passed frontend type checking, lint, 77 unit tests
+across 14 files and production build. The final maintained browser runner passed
+all three roles against the released `localhost:3000` image, including rapid typing
+and empty/denied/loading cases. Earlier development-run timing failures and the
+initial dropped-character defect were corrected; only the final clean run establishes
+release acceptance.
+
+Local UI is `kplatform-test-ui:phase2-step2`; idle API reloaded without configuration
+changes. UI/API readiness and one process per role verified; worker/beat unchanged,
+no active operations/Command Center sessions and backup schedules paused. Temporary
+UI candidates/dev servers were stopped. No Fedora workload mutation/drill, access
+grant, dependency or migration change is included; Step 13 owns live qualification.
+The four Step 2 checks do not satisfy Step 3's server-side mutation preconditions or
+reviews, or close the remaining event/action/stream criteria owned by Step 11.

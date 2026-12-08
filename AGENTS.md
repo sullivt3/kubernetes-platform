@@ -26,11 +26,11 @@ Thomas’s authorization of these features. Migration head is 0023.
 within `documentation/phase-1-closure.md`. See the latest Step 10 handoff below.
 This is functional closure, not production/HA approval; await Thomas's next instruction.
 
-**Phase 2 Step 1 update (December 8):** the 14-step completion plan now links
-`documentation/phase-2-acceptance-checklist.md`: 56 pending product criteria,
-per-kind actions/common fields, explorer/schema limits and evidence/live gates.
-Step 1 inspection/documentation is complete; Steps 2–14 are unstarted. Await
-instruction before Step 2; no application changes or runtime test pass is claimed.
+**Phase 2 Step 2 update (December 8):** Steps 1–2 are complete in the 14-step plan.
+`documentation/phase-2-acceptance-checklist.md` has four checked core-workspace
+criteria and 52 pending. Read `documentation/phase-2-workspaces.md` and the latest
+handoff below. Steps 3–14 are unstarted; await instruction before Step 3.
+Local UI/API run the Step 2 changes; no live Fedora workload drill was performed.
 
 ## Product goal
 
@@ -2664,6 +2664,54 @@ live drill. Phase 1/production/replication boundaries unchanged; backups paused.
 Do not begin Step 2 or commit/push without instruction. The prior plan/docs and
 this checklist are uncommitted against `2b484ea`; preserve them.
 
+## December 8, 2026: Phase 2 Step 2 core workspaces complete
+
+Thomas authorized Step 2. Implemented P2-01a–01d; 52 of 56 product criteria remain
+pending. Shared workload tables now retain namespace/filter/target UID/detail tab
+in URLs and handle direct/history/reload links and top-bar cluster reset. Name
+filter uses optimistic state to prevent lost characters while URL navigation is
+pending. Common UID-pinned owner links replace duplicate Owner columns; related
+Pods/Jobs and cluster/Node Pod inventories link to the appropriate workload view.
+Unsupported owner kinds remain references. Existing Phase 1 search routes still
+use the same guarded dialog. No architecture replacement or generic API proxy.
+
+Backend rows add UID/resource version/owners, shared Pod views add UID, list
+responses add coverage. Details independently report events/HPA/history/Pods/Jobs
+failure/truncation and retain the readable main object. Owned Pods follow UID
+owner chains rather than selector matches. Related counts are lower bounds when
+sources are truncated; unavailable HPA coverage withholds policy controls.
+Detail controls require a post-mount verified read; explicit UID must match and
+older links pin the first verified UID for the dialog lifetime. Identity-keyed
+remounts clear edit/reveal/confirmation state on target/context change. Main-read
+errors/replacement hide tabs and controls. This is a browser read guard; server
+mutation UID/version/review guarantees remain Step 3. Advanced forms/explorer and
+remaining controller/log/event/terminal acceptance stay with their planned steps.
+
+Validation: 90 workload/inventory/identity cases passed, 35 workload cases after
+helper refinement, 53 inventory/Kubernetes after Pod UID changes (overlapping runs,
+not additive unique totals); Ruff check/format; Mypy 220 files. Final Linux image
+passed typecheck/lint, 77 frontend tests/14 files and production build. Maintained
+`scripts/check-phase2-workspaces.py` passed all ten kinds under admin/operator/viewer
+synthetic sessions on released localhost:3000: pinned owners, history/tabs/reload,
+missing/replaced and legacy targets, in-flight cancellation, partial/empty/loading/
+denied/namespace-failure/last-known states, rapid typing, cluster reset and keyboard/
+mobile access. All API calls intercepted and mutations rejected. Earlier runner
+polling/page-load timing issues were corrected; rapid typing exposed a real bug
+fixed with optimistic state before the final clean release run.
+
+Local `kplatform-test-ui:phase2-step2` and idle API reloaded, existing config and
+worker/beat preserved. UI/API readiness, one process per role, no active operations/
+Command Center sessions and paused backup schedules verified. No Fedora workload
+mutation or live drill, grants, dependencies or migrations. Native temporary servers
+and candidate stopped; exact stopped rollout container is removed after acceptance.
+PID handoff remains `.tools/notifications-validation/local-pids.json` (API updated).
+Ignored runtime evidence `.tools/phase2-step2-validation/`; validation command logs
+are `/private/tmp/kplatform-phase2-step2-*`. Read the workspace doc for reproduction.
+
+Plan/checklist/README/loose ends updated. Baseline `53cb885`; changes uncommitted/
+unpushed. Do not start Step 3 or commit/push without instruction. Phase 1/production
+and deferred independent backup replication boundaries unchanged; backups paused.
+
 ## Documentation entry points
 
 **December 6, 2026 priority update:** Thomas explicitly deferred repository
@@ -2682,8 +2730,10 @@ separate work; do not start another drill or feature automatically.
   functional-scope boundaries.
 - `documentation/phase-2-completion-plan.md`: proposed fourteen-step Phase 2 closure
   plan, source-inspected baseline, required forms/explorer boundaries and done criteria;
-  Step 1 complete, Steps 2–14 unstarted.
-- `documentation/phase-2-acceptance-checklist.md`: 56 pending criteria, requirement/
+  Steps 1–2 complete, Steps 3–14 unstarted.
+- `documentation/phase-2-workspaces.md`: Step 2 read/navigation/UID/coverage contract,
+  test reproduction, runtime evidence and limits.
+- `documentation/phase-2-acceptance-checklist.md`: 56 criteria (four complete), requirement/
   source/test ownership, action/field/schema contracts and automated/live gates.
 - `documentation/phase-1-closure.md`: final requirement/evidence matrix, supported
   behavior/limits, usage, exclusions and production-readiness separation.

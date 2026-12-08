@@ -31,6 +31,9 @@ def _base(obj: Obj) -> Obj:
     return {
         "name": meta.get("name"),
         "namespace": meta.get("namespace"),
+        "uid": meta.get("uid"),
+        "resource_version": meta.get("resourceVersion"),
+        "owners": meta.get("ownerReferences") or [],
         "created": meta.get("creationTimestamp"),
         "labels": meta.get("labels") or {},
     }
@@ -93,7 +96,7 @@ def summarize(key: str, obj: Obj) -> Obj:
     spec, status = obj.get("spec") or {}, obj.get("status") or {}
     row = _base(obj)
     if key == "pods":
-        return pod_view(obj) | {"labels": row["labels"]}
+        return pod_view(obj) | row
     if key == "deployments":
         row.update(
             ready=f"{status.get('readyReplicas', 0)}/{spec.get('replicas', 1)}",

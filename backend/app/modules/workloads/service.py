@@ -12,7 +12,7 @@ import copy
 import hashlib
 import re
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from typing import Any
 
@@ -84,7 +84,7 @@ class WorkloadService:
         items, truncated = kclient.list_items(api, kind.collection(namespace))
         rows = [summaries.summarize(key, item) for item in items]
         rows.sort(key=lambda r: (r.get("namespace") or "", r.get("name") or ""))
-        return {"items": rows, "truncated": truncated}
+        return inventory.collection(rows, inventory.coverage(objects=inventory.source(truncated)))
 
     def get(self, principal: Principal, cluster_id: uuid.UUID, key: str, namespace: str | None, name: str) -> Obj:
         kind = get_kind(key)
@@ -126,8 +126,24 @@ class WorkloadService:
                 "namespaced": kind.namespaced,
             },
         }
+        sources = result["coverage"]["sources"]
+
+        def related(source: str, read: Callable[[], tuple[list[Obj], bool]]) -> list[Obj]:
+            try:
+                value, truncated = read()
+                sources[source] = inventory.source(truncated)
+                return value
+            except PlatformError as exc:
+                sources[source] = {"state": "unavailable", "message": exc.message}
+                return []
+
         if key == "deployments":
-            hpas, _ = kclient.list_items(api, f"/apis/autoscaling/v2/namespaces/{namespace}/horizontalpodautoscalers")
+            hpas = related(
+                "scaling_policy",
+                lambda: kclient.list_items(
+                    api, f"/apis/autoscaling/v2/namespaces/{namespace}/horizontalpodautoscalers"
+                ),
+            )
             policy = next(
                 (
                     hpa
@@ -139,35 +155,52 @@ class WorkloadService:
             )
             result["scaling_policy"] = summaries.clean_for_view(policy) if policy else None
             result["rollout"] = summaries.deployment_rollout(obj)
-            result["history"] = self._deployment_history(api, obj)
+            result["history"] = related("history", lambda: self._deployment_history_snapshot(api, obj))
         if key in ("deployments", "statefulsets", "daemonsets", "replicasets", "jobs"):
-            result["pods"] = self._owned_pods(api, obj)
+            result["pods"] = related("pods", lambda: self._owned_pods(api, obj))
         if key == "pods":
             spec = obj.get("spec") or {}
             result["containers"] = [c.get("name") for c in spec.get("containers") or []]
             result["init_containers"] = [c.get("name") for c in spec.get("initContainers") or []]
         if key == "cronjobs":
-            jobs, _ = kclient.list_items(api, KINDS["jobs"].collection(namespace))
+            jobs = related("jobs", lambda: kclient.list_items(api, KINDS["jobs"].collection(namespace)))
             uid = (obj.get("metadata") or {}).get("uid")
             result["jobs"] = [
                 summaries.summarize("jobs", j)
                 for j in jobs
                 if any(o.get("uid") == uid for o in (j.get("metadata") or {}).get("ownerReferences") or [])
             ]
+        result["coverage"] = inventory.coverage(**sources)
         return result
 
-    def _owned_pods(self, api: kclient.ClusterAPI, obj: Obj) -> list[Obj]:
-        selector = ((obj.get("spec") or {}).get("selector") or {}).get("matchLabels") or {}
-        if not selector:
-            return []
-        label_selector = ",".join(f"{k}={v}" for k, v in selector.items())
-        namespace = (obj.get("metadata") or {}).get("namespace")
-        pods, _ = kclient.list_items(api, f"/api/v1/namespaces/{namespace}/pods", {"labelSelector": label_selector})
-        return [summaries.summarize("pods", p) for p in pods]
+    def _owned_pods(self, api: kclient.ClusterAPI, obj: Obj) -> tuple[list[Obj], bool]:
+        meta = obj.get("metadata") or {}
+        uid, namespace = meta.get("uid"), meta.get("namespace")
+        if not uid:
+            return [], False
+        owner_uids = {uid}
+        truncated = False
+        if obj.get("kind") == "Deployment":
+            sets, truncated = kclient.list_items(api, KINDS["replicasets"].collection(namespace))
+            owner_uids = {
+                rs["metadata"]["uid"]
+                for rs in sets
+                if (rs.get("metadata") or {}).get("uid")
+                and any(o.get("uid") == uid for o in (rs.get("metadata") or {}).get("ownerReferences") or [])
+            }
+        pods, pods_truncated = kclient.list_items(api, f"/api/v1/namespaces/{namespace}/pods")
+        return [
+            summaries.summarize("pods", pod)
+            for pod in pods
+            if any(o.get("uid") in owner_uids for o in (pod.get("metadata") or {}).get("ownerReferences") or [])
+        ], truncated or pods_truncated
 
     def _deployment_history(self, api: kclient.ClusterAPI, deployment: Obj) -> list[Obj]:
+        return self._deployment_history_snapshot(api, deployment)[0]
+
+    def _deployment_history_snapshot(self, api: kclient.ClusterAPI, deployment: Obj) -> tuple[list[Obj], bool]:
         meta = deployment.get("metadata") or {}
-        sets, _ = kclient.list_items(api, KINDS["replicasets"].collection(meta.get("namespace")))
+        sets, truncated = kclient.list_items(api, KINDS["replicasets"].collection(meta.get("namespace")))
         current = (meta.get("annotations") or {}).get("deployment.kubernetes.io/revision")
         history = []
         for rs in sets:
@@ -188,7 +221,7 @@ class WorkloadService:
                 }
             )
         history.sort(key=lambda h: h["revision"] or 0, reverse=True)
-        return history
+        return history, truncated
 
     def yaml_of(self, principal: Principal, cluster_id: uuid.UUID, key: str, namespace: str | None, name: str) -> str:
         return self.get(principal, cluster_id, key, namespace, name)["yaml"]

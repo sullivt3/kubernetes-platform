@@ -80,6 +80,7 @@ def pod_view(pod: Obj) -> Obj:
     owner: Obj = next(iter(meta.get("ownerReferences") or []), {})
     shown = pod_status(pod)
     return {
+        "uid": meta.get("uid"),
         "name": meta.get("name"),
         "namespace": meta.get("namespace"),
         "phase": status.get("phase"),

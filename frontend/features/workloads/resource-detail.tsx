@@ -4,6 +4,8 @@ import { REPLACED_RESOURCE, sameResource } from "@/lib/api/resource-search";
 
 import { Eye, Pause, Play, RotateCcw, RotateCw, Scaling, Trash2, Zap } from "lucide-react";
 import { useState } from "react";
+import Link from "next/link";
+import { workloadHref, type ResourceTarget } from "./workspace-state";
 import { InventoryNotice } from "@/features/kubernetes/inventory-controls";
 import { toast } from "sonner";
 
@@ -54,7 +56,7 @@ function Events({ detail }: { detail: ResourceDetail }) {
   );
 }
 
-function PodsTable({ detail }: { detail: ResourceDetail }) {
+function PodsTable({ detail, clusterId }: { detail: ResourceDetail; clusterId: string }) {
   const pods = detail.pods ?? [];
   if (!pods.length) return <p className="text-sm text-muted-foreground">No pods.</p>;
   return (
@@ -63,7 +65,7 @@ function PodsTable({ detail }: { detail: ResourceDetail }) {
       <TableBody>
         {pods.map((p) => (
           <TableRow key={p.name}>
-            <TableCell className="font-mono text-xs">{p.name}</TableCell>
+            <TableCell className="font-mono text-xs"><Link className="underline" href={workloadHref(clusterId, "Pod", { namespace: p.namespace, name: p.name, uid: p.uid })!}>{p.name}</Link></TableCell>
             <TableCell><PodStatusBadge status={p.status} problem={p.problem} phase={p.phase} /></TableCell>
             <TableCell>{p.ready}</TableCell>
             <TableCell>{p.restarts}</TableCell>
@@ -150,7 +152,7 @@ function DataView({ clusterId, detail }: { clusterId: string; detail: ResourceDe
 }
 
 function Overview({ detail }: { detail: ResourceDetail }) {
-  const skip = new Set(["name", "namespace", "labels", "rollout", "problem"]);
+  const skip = new Set(["name", "namespace", "labels", "rollout", "problem", "owners"]);
   const entries = Object.entries(detail.summary).filter(([k, v]) => !skip.has(k) && v !== null && v !== undefined && !(typeof v === "object" && !Array.isArray(v)));
   return (
     <div className="space-y-4 text-sm">
@@ -235,17 +237,19 @@ function ScalingPolicyDialog({ open, onOpenChange, clusterId, detail }: { open: 
   );
 }
 
-export function ResourceDetailDialog({
-  clusterId,
-  kind,
-  target,
-  onClose,
-}: {
+interface DetailProps {
   clusterId: string;
   kind: ResourceKind;
-  target: { namespace: string; name: string; uid?: string | null } | null;
+  target: ResourceTarget | null;
   onClose: () => void;
-}) {
+  onTabChange?: (tab: string) => void;
+}
+
+export function ResourceDetailDialog(props: DetailProps) {
+  return <ResourceDetailBody key={`${props.clusterId}:${props.kind}:${props.target?.namespace}:${props.target?.name}:${props.target?.uid ?? ""}`} {...props} />;
+}
+
+function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: DetailProps) {
   const canWrite = useCan("clusters.write");
   const canExec = useCan("terminal.exec");
   const config = KIND_CONFIG[kind];
@@ -258,28 +262,42 @@ export function ResourceDetailDialog({
   const [policyDialog, setPolicyDialog] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [pinnedUid, setPinnedUid] = useState(target?.uid);
+  const [localTab, setLocalTab] = useState(kind === "pods" ? "logs" : "overview");
   const actualUid = (detail.data?.object.metadata as { uid?: unknown } | undefined)?.uid;
-  const replaced = Boolean(detail.data && !sameResource(target?.uid, actualUid));
-  const d = detail.isError || replaced ? undefined : detail.data;
+  if (!pinnedUid && detail.isFetchedAfterMount && !detail.isError && typeof actualUid === "string") setPinnedUid(actualUid);
+  const replaced = Boolean(detail.data && (typeof actualUid !== "string" || !sameResource(pinnedUid, actualUid)));
+  // Cached reads are useful for lists, but must be verified before opening controls.
+  const d = detail.isError || replaced || !detail.isFetchedAfterMount ? undefined : detail.data;
   const isPod = kind === "pods";
   const containers = [...(d?.containers ?? []), ...(d?.init_containers ?? [])];
+  const availableTabs = ["overview", "yaml", ...(!config.inspectOnly ? ["events"] : []),
+    ...(isPod ? ["logs", ...(canExec ? ["terminal"] : [])] : []),
+    ...(d?.pods ? ["pods"] : []), ...(d?.history ? ["history"] : []), ...(d?.jobs ? ["jobs"] : []),
+    ...(["configmaps", "secrets"].includes(kind) ? ["data"] : [])];
+  const requestedTab = target?.tab ?? localTab;
+  const tab = availableTabs.includes(requestedTab) ? requestedTab : "overview";
 
   return (
     <Dialog open={target !== null} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-5xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">{config.singular} <span className="font-mono">{target?.name}</span></DialogTitle>
-          <DialogDescription>{config.scope === "cluster" ? "Cluster-scoped object · live from the cluster" : `Namespace ${target?.namespace} · live from the cluster`}</DialogDescription>
+          <DialogDescription>{config.scope === "cluster" ? "Cluster-scoped object · periodically refreshed API reads" : `Namespace ${target?.namespace} · periodically refreshed API reads`}</DialogDescription>
         </DialogHeader>
-        {detail.isLoading && <Skeleton className="h-80" />}
-        {replaced && !detail.isError && <p role="alert">{REPLACED_RESOURCE}</p>}
+        {!detail.isFetchedAfterMount && !detail.isError && <Skeleton className="h-80" />}
+        {replaced && !detail.isError && <div role="alert"><p>{REPLACED_RESOURCE}</p><Button variant="outline" size="sm" onClick={onClose}>Close obsolete target</Button></div>}
         {detail.isError && <LiveError error={detail.error} clusterId={clusterId} onRetry={() => detail.refetch()} />}
         {d && target && (
           <>
             <InventoryNotice coverage={d.coverage} label="resource details" refreshing={detail.isFetching} onRefresh={() => detail.refetch()} />
+            {!!d.summary.owners?.length && <div className="text-sm">Owners: {d.summary.owners.map((owner) => {
+              const href = workloadHref(clusterId, owner.kind, { namespace: target.namespace, name: owner.name, uid: owner.uid });
+              return <span className="mr-3" key={`${owner.kind}/${owner.uid ?? owner.name}`}>{href ? <Link className="underline" href={href}>{owner.kind}/{owner.name}</Link> : `${owner.kind}/${owner.name} (no dedicated view)`}</span>;
+            })}<p className="text-xs text-muted-foreground">Controller-managed changes may be reconciled by the owner.</p></div>}
             <div className="flex flex-wrap gap-2">
               {canWrite && d.capabilities.scale && <Button size="sm" variant="outline" onClick={() => setScaling(true)}><Scaling /> Scale</Button>}
-              {canWrite && kind === "deployments" && <Button size="sm" variant="outline" onClick={() => setPolicyDialog(true)}><Scaling /> {d.scaling_policy ? "Scaling policy" : "Autoscale"}</Button>}
+              {canWrite && kind === "deployments" && (!d.coverage?.sources.scaling_policy || d.coverage.sources.scaling_policy.state === "complete") && <Button size="sm" variant="outline" onClick={() => setPolicyDialog(true)}><Scaling /> {d.scaling_policy ? "Scaling policy" : "Autoscale"}</Button>}
               {canWrite && d.capabilities.restart && <Button size="sm" variant="outline" onClick={() => setRestarting(true)}><RotateCw /> Restart</Button>}
               {canWrite && kind === "cronjobs" && (
                 <>
@@ -291,7 +309,7 @@ export function ResourceDetailDialog({
               )}
               {canWrite && d.capabilities.delete && <Button size="sm" variant="outline" className="ml-auto" onClick={() => setDeleting(true)}><Trash2 className="text-red-400" /> Delete</Button>}
             </div>
-            <Tabs defaultValue={isPod ? "logs" : "overview"}>
+            <Tabs value={tab} onValueChange={(tab) => { setLocalTab(tab); onTabChange?.(tab); }}>
               <TabsList className="flex-wrap">
                 <TabsTrigger value="overview">Overview</TabsTrigger>
                 {isPod && <TabsTrigger value="logs">Logs</TabsTrigger>}
@@ -309,13 +327,13 @@ export function ResourceDetailDialog({
               </TabsContent>
               {isPod && <TabsContent value="logs" className="pt-4"><PodLogs clusterId={clusterId} namespace={target.namespace} pod={target.name} containers={containers} /></TabsContent>}
               {canExec && isPod && <TabsContent value="terminal" className="pt-4"><PodTerminal clusterId={clusterId} namespace={target.namespace} pod={target.name} containers={d.containers ?? []} /></TabsContent>}
-              {d.pods && <TabsContent value="pods" className="pt-4"><PodsTable detail={d} /></TabsContent>}
-              {d.history && <TabsContent value="history" className="pt-4"><History clusterId={clusterId} detail={d} /></TabsContent>}
+              {d.pods && <TabsContent value="pods" className="pt-4">{d.coverage?.sources.pods?.state === "unavailable" ? <p>Related Pods could not be read; see coverage above.</p> : <PodsTable detail={d} clusterId={clusterId} />}</TabsContent>}
+              {d.history && <TabsContent value="history" className="pt-4">{d.coverage?.sources.history?.state === "unavailable" ? <p>History could not be read; see coverage above.</p> : <History clusterId={clusterId} detail={d} />}</TabsContent>}
               {d.jobs && (
                 <TabsContent value="jobs" className="pt-4">
                   <ul className="space-y-1 text-sm">
-                    {d.jobs.map((j) => <li key={j.name} className="flex gap-2"><span className="font-mono text-xs">{j.name}</span><StatusPill tone={j.status === "Complete" ? "success" : j.status === "Failed" ? "danger" : "info"}>{String(j.status)}</StatusPill><span className="text-muted-foreground">{formatAge(j.created)}</span></li>)}
-                    {!d.jobs.length && <li className="text-muted-foreground">No jobs yet.</li>}
+                    {d.jobs.map((j) => <li key={j.name} className="flex gap-2"><Link className="font-mono text-xs underline" href={workloadHref(clusterId, "Job", { namespace: j.namespace ?? target.namespace, name: j.name, uid: j.uid })!}>{j.name}</Link><StatusPill tone={j.status === "Complete" ? "success" : j.status === "Failed" ? "danger" : "info"}>{String(j.status)}</StatusPill><span className="text-muted-foreground">{formatAge(j.created)}</span></li>)}
+                    {!d.jobs.length && <li className="text-muted-foreground">{d.coverage?.sources.jobs?.state === "unavailable" ? "Jobs could not be read; see coverage above." : "No Jobs returned."}</li>}
                   </ul>
                 </TabsContent>
               )}

@@ -34,6 +34,7 @@ import {
 import { formatAge, formatBytes, formatCpu } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ResourceDetailDialog } from "@/features/workloads/resource-detail";
+import { workloadHref } from "@/features/workloads/workspace-state";
 import { InventoryNotice, useInventoryFilters } from "./inventory-controls";
 import { inventoryHref } from "./inventory-state";
 import { AddNodesDialog, NodeActions } from "./node-actions";
@@ -240,7 +241,7 @@ function PodRows({ clusterId, pods, showNode = true }: { clusterId: string; pods
         {pods.map((p) => (
           <TableRow key={`${p.namespace}/${p.name}`}>
             <TableCell className="max-w-80">
-              <Link className="block truncate font-medium hover:underline" title={p.name} href={inventoryHref(clusterId, "pods", { namespace: p.namespace, pod: p.name })}>{p.name}</Link>
+              <Link className="block truncate font-medium hover:underline" title={p.name} href={workloadHref(clusterId, "Pod", { namespace: p.namespace, name: p.name, uid: p.uid })!}>{p.name}</Link>
               <p className="text-xs text-muted-foreground">{p.namespace}{p.pod_ip ? ` · ${p.pod_ip}` : ""}</p>
             </TableCell>
             <TableCell><PodStatusBadge status={p.status} problem={p.problem} phase={p.phase} /></TableCell>
@@ -422,7 +423,7 @@ export function TopologyView({ clusterId }: { clusterId: string }) {
               </div>
               <div className="flex flex-wrap gap-1">
                 {n.pod_list.map((p) => (
-                  <Link href={inventoryHref(clusterId, "pods", { namespace: p.namespace, pod: p.name })}
+                  <Link href={workloadHref(clusterId, "Pod", { namespace: p.namespace, name: p.name, uid: p.uid })!}
                     aria-label={`Open pod ${p.namespace}/${p.name}`}
                     key={`${p.namespace}/${p.name}`}
                     title={`${p.namespace}/${p.name} — ${p.status}`}
@@ -448,7 +449,7 @@ export function TopologyView({ clusterId }: { clusterId: string }) {
           <p className="text-xs text-muted-foreground">{data.unscheduled.map((p) => `${p.namespace}/${p.name}`).join(", ")}</p>
         </div>
       )}
-      {!!data.unmapped?.length && <div role="status" className="text-sm text-amber-300"><p>{data.unmapped.length} Pod(s) reference nodes absent from the returned inventory:</p>{data.unmapped.map((p) => <Link key={`${p.namespace}/${p.name}`} className="mr-3 underline" href={inventoryHref(clusterId, "pods", { namespace: p.namespace, pod: p.name })}>{p.namespace}/{p.name}</Link>)}</div>}
+      {!!data.unmapped?.length && <div role="status" className="text-sm text-amber-300"><p>{data.unmapped.length} Pod(s) reference nodes absent from the returned inventory:</p>{data.unmapped.map((p) => <Link key={`${p.namespace}/${p.name}`} className="mr-3 underline" href={workloadHref(clusterId, "Pod", { namespace: p.namespace, name: p.name, uid: p.uid })!}>{p.namespace}/{p.name}</Link>)}</div>}
     </div>
   );
 }

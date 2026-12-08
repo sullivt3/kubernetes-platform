@@ -266,7 +266,20 @@ class TestWorkloadApi:
             {
                 "apiVersion": "v1",
                 "kind": "Pod",
-                "metadata": {"name": "web-1", "namespace": "default", "labels": {"app": "web"}},
+                "metadata": {
+                    "name": "web-1",
+                    "namespace": "default",
+                    "labels": {"app": "web"},
+                    "ownerReferences": [
+                        {
+                            "kind": "ReplicaSet",
+                            "name": "web-r2",
+                            "uid": store.objects["/apis/apps/v1/namespaces/default/replicasets/web-r2"]["metadata"][
+                                "uid"
+                            ],
+                        }
+                    ],
+                },
                 "spec": {"containers": [{"name": "nginx", "image": "nginx:1.27"}]},
                 "status": {"phase": "Running"},
             }
@@ -991,3 +1004,98 @@ class TestWorkloadApi:
         ):
             pass
         assert closed.value.code == 4403
+
+    @pytest.mark.parametrize(
+        "key,kind,version",
+        [
+            ("pods", "Pod", "v1"),
+            ("deployments", "Deployment", "apps/v1"),
+            ("replicasets", "ReplicaSet", "apps/v1"),
+            ("statefulsets", "StatefulSet", "apps/v1"),
+            ("daemonsets", "DaemonSet", "apps/v1"),
+            ("jobs", "Job", "batch/v1"),
+            ("cronjobs", "CronJob", "batch/v1"),
+            ("services", "Service", "v1"),
+            ("configmaps", "ConfigMap", "v1"),
+            ("secrets", "Secret", "v1"),
+        ],
+    )
+    def test_core_workspace_identity_and_namespace(self, client, store, cluster_id, key, kind, version):
+        for ns in ("default", "other"):
+            store.put(
+                {
+                    "apiVersion": version,
+                    "kind": kind,
+                    "metadata": {
+                        "name": "same-name",
+                        "namespace": ns,
+                        "resourceVersion": "7",
+                        "ownerReferences": [{"kind": "Job", "name": "owner", "uid": "owner-uid"}],
+                    },
+                }
+            )
+        url = f"{API}/clusters/{cluster_id}/resources/{key}"
+        result = client.get(url, params={"namespace": "other"}).json()
+        assert len(result["items"]) == 1 and result["items"][0]["namespace"] == "other"
+        assert result["coverage"]["observed_at"] and not result["coverage"]["partial"]
+        row = result["items"][0]
+        detail = client.get(url + "/other/same-name").json()
+        assert detail["summary"]["uid"] == row["uid"] == detail["object"]["metadata"]["uid"]
+        assert row["owners"][0]["uid"] == "owner-uid" and row["resource_version"] == "7"
+        del store.objects[store.path_for(detail["object"])]
+        assert client.get(url + "/other/same-name").status_code == 404
+        replacement = store.put(
+            {"apiVersion": version, "kind": kind, "metadata": {"namespace": "other", "name": "same-name"}}
+        )
+        assert replacement["metadata"]["uid"] != row["uid"]
+
+    def test_workspace_related_reads_are_independent_and_partial(self, client, store, cluster_id, monkeypatch):
+        apply(client, cluster_id, json.dumps(DEPLOYMENT))
+        original = kclient.list_items
+
+        def read(api, path, *args, **kwargs):
+            if path.endswith("horizontalpodautoscalers"):
+                raise kclient.KubernetesAPIError("Scaling policy access denied", http_status=403)
+            items, truncated = original(api, path, *args, **kwargs)
+            return items, truncated or path.endswith(("pods", "replicasets", "deployments"))
+
+        monkeypatch.setattr(kclient, "list_items", read)
+        url = f"{API}/clusters/{cluster_id}/resources/deployments"
+        listed = client.get(url).json()
+        assert listed["truncated"] and listed["coverage"]["sources"]["objects"]["state"] == "partial"
+        response = client.get(url + "/default/web")
+        assert response.status_code == 200
+        detail = response.json()
+        assert detail["summary"]["name"] == "web" and detail["rollout"]
+        sources = detail["coverage"]["sources"]
+        assert detail["coverage"]["partial"] and sources["scaling_policy"]["state"] == "unavailable"
+        assert sources["history"]["truncated"] and sources["pods"]["truncated"]
+
+    def test_workspace_owned_pods_ignore_matching_labels_without_owner(self, client, store, cluster_id):
+        apply(client, cluster_id, json.dumps(DEPLOYMENT))
+        dep = store.objects["/apis/apps/v1/namespaces/default/deployments/web"]
+        rs = store.put(
+            {
+                "apiVersion": "apps/v1",
+                "kind": "ReplicaSet",
+                "metadata": {
+                    "name": "owned-rs",
+                    "ownerReferences": [{"kind": "Deployment", "name": "web", "uid": dep["metadata"]["uid"]}],
+                },
+            }
+        )
+        for name, owner in (("owned", rs["metadata"]["uid"]), ("other", "unrelated-rs")):
+            store.put(
+                {
+                    "apiVersion": "v1",
+                    "kind": "Pod",
+                    "metadata": {
+                        "name": name,
+                        "labels": {"app": "web"},
+                        "ownerReferences": [{"kind": "ReplicaSet", "name": "owned-rs", "uid": owner}],
+                    },
+                }
+            )
+        detail = client.get(f"{API}/clusters/{cluster_id}/resources/deployments/default/web").json()
+        assert [p["name"] for p in detail["pods"]] == ["owned"]
+        assert detail["pods"][0]["uid"]

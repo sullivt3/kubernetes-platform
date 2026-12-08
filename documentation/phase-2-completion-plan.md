@@ -1,13 +1,16 @@
 # Phase 2 completion plan
 
 Recorded December 8, 2026, against baseline `2b484ea`.
-**Status: Step 1 complete; Steps 2–14 unstarted.**
+**Status: Steps 1–2 complete; Steps 3–14 unstarted.**
 Thomas authorized establishing the [acceptance checklist](phase-2-acceptance-checklist.md).
-It defines 56 pending acceptance criteria, per-kind actions/common fields, explorer
-and schema limits, evidence ownership and environmental gates. No application
+It defines 56 acceptance criteria (four verified in Step 2; 52 pending), per-kind
+actions/common fields, explorer/schema limits, evidence ownership and environmental
+gates. No application
 implementation or live validation was performed in Step 1. Phase 1 remains closed
 within its [documented contract](phase-1-closure.md). Do not restart the project,
-replace its resource-management architecture or begin Step 2 automatically.
+replace its resource-management architecture or begin Step 3 automatically.
+Step 2 implementation and bounded evidence are recorded in
+[core resource workspaces](phase-2-workspaces.md).
 
 The plan has **14 focused steps to finish Phase 2 completely**. Much of its backend
 and daily-operation UI already exists. The main additions are broader guided
@@ -98,7 +101,12 @@ Primary source anchors:
    **Done when:** every required item has a measurable acceptance test and known
    evidence owner, with optional extensions and production work identified separately.
 
-2. **Make core resource workspaces consistent**
+2. **Make core resource workspaces consistent — complete**
+
+   Completed December 8, 2026: [workspace behavior and evidence](phase-2-workspaces.md).
+   P2-01a–01d verified through backend regressions and fixture browser checks for
+   all ten kinds/three roles; final Linux checks and local UI/API readiness passed.
+   Live Fedora workload qualification remains Step 13.
 
    Reconcile lists and detail dialogs for the ten resource kinds: namespace/name
    filtering, counts, loading/empty/error/forbidden/partial states, explicit refresh,
@@ -361,6 +369,6 @@ working and keep their own safeguards.
 
 No existing production-readiness finding is closed by Phase 2 functionality.
 Independent backup replication stays deferred and the validated monitoring backup
-schedule stays paused. Step 1 authorized inspection/documentation only, not application implementation,
-workload changes, host networking, credentials/grants, package installation, deployment,
-a live drill, commit or push. Await Thomas's instruction before starting Step 2.
+schedule stays paused. Thomas subsequently authorized Step 2 implementation and validation. It changed
+shared read workspaces and reloaded the local test UI/idle API; it did not authorize
+managed workload/host/access changes, a live drill, commit or push. Await Thomas's instruction before starting Step 3.
