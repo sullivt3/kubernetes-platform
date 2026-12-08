@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { localMatch, resourceGroups, resourceHref, sameResource, type SearchHit } from "@/lib/api/resource-search";
+import { SEARCH_KINDS, localMatch, resourceGroups, resourceHref, sameResource, type SearchHit } from "@/lib/api/resource-search";
 const a = "11111111-1111-1111-1111-111111111111";
 const b = "22222222-2222-2222-2222-222222222222";
 const pod: SearchHit = { kind: "pod", name: "web", namespace: "default", cluster_id: a, cluster_name: "first", resource_id: "uid-a", status: "Running", source: "live_api", observed_at: "2026-12-07T18:00:00Z" };
@@ -28,6 +28,13 @@ describe("resource search navigation", () => {
     const result = resourceGroups(Array.from({ length: 25 }, (_, i) => ({ ...pod, name: `pod-${i}` })));
     expect(result.count).toBe(10); expect(result.limited).toBe(true);
     expect(result.groups.find((g) => g.kind === "pod")?.items).toHaveLength(10);
+  });
+  it("enforces the overall display ceiling across multiple resource groups", () => {
+    const hits = SEARCH_KINDS.flatMap((kind) => Array.from({ length: 10 }, (_, i) => ({ ...pod, kind, name: `${kind}-${i}` })));
+    const result = resourceGroups(hits);
+    expect(result.count).toBe(50);
+    expect(result.groups.every((g) => g.items.length <= 10)).toBe(true);
+    expect(result.limited).toBe(true);
   });
   it("keeps immediate local matching case insensitive and independent of metadata fetching", () => {
     expect(localMatch("  NODES ", "Kubernetes", "Nodes")).toBe(true);

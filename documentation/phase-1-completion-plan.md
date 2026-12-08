@@ -1,11 +1,11 @@
 # Phase 1 completion plan
 
-Recorded December 7, 2026. **Status: Steps 1–7 complete; Steps 8–10 not started.**
+Recorded December 7, 2026. **Status: Steps 1–8 complete; Steps 9–10 not started.**
 Step 1's inspection/documentation deliverable is the
 [Phase 1 acceptance checklist](phase-1-acceptance-checklist.md), including source/
 test mapping, supported connection methods, gaps and measurable completion criteria.
-Thomas subsequently authorized Steps 2–7, implemented and validated below.
-Await authorization before proceeding to Step 8. Preserve the existing implementation
+Thomas subsequently authorized Steps 2–8, implemented and validated below.
+Await authorization before proceeding to Step 9. Preserve the existing implementation
 and environment.
 
 The plan has **10 focused steps to close Phase 1 completely**. Most of its
@@ -203,6 +203,19 @@ UI requirements. The original nine core items are:
    either keyboard or mouse.
 
 8. **Add targeted automated acceptance coverage**
+
+   **Completed December 7, 2026.** Mapped all acceptance groups to their existing
+   automated evidence and added real OIDC/API tests across two organizations and
+   two projects, direct-ID isolation before transport, viewer/operator permissions,
+   namespace search refusal/recovery and complete empty results. Added a maintained
+   fixture-based UI runner for three roles, debounce/cancellation/context changes,
+   partial/error/retry states, pinned keyboard navigation and replaced/deleted
+   targets. A new cross-group limit test found and fixed reliance on the backend
+   for the overall 50-result UI cap. See [automated acceptance](phase-1-automated-acceptance.md)
+   and [Step 8 evidence](phase-1-acceptance-checklist.md#step-8-completion-record).
+   Fresh verification: 247 backend cases, Ruff/format/Mypy, 72 frontend tests,
+   type/lint/production build and the maintained UI runner. Step 9's real Fedora
+   import/connection/failure-isolation qualification has not started.
 
    Test the completed Phase 1 flows, concentrating on meaningful boundaries:
 

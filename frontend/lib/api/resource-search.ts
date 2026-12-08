@@ -15,8 +15,14 @@ export function localMatch(query: string, ...values: string[]) {
   return values.join(" ").toLowerCase().includes(query.trim().toLowerCase());
 }
 export function resourceGroups(items: SearchHit[]) {
-  const groups = SEARCH_KINDS.map((kind) => ({ kind, items: items.filter((h) => h.kind === kind).slice(0, 10) }));
-  return { groups, limited: SEARCH_KINDS.some((kind) => items.filter((h) => h.kind === kind).length > 10), count: groups.reduce((n, g) => n + g.items.length, 0) };
+  let remaining = 50;
+  const groups = SEARCH_KINDS.map((kind) => {
+    const matches = items.filter((hit) => hit.kind === kind).slice(0, Math.min(10, remaining));
+    remaining -= matches.length;
+    return { kind, items: matches };
+  });
+  const count = 50 - remaining;
+  return { groups, limited: count < items.length, count };
 }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const dns = /^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/;

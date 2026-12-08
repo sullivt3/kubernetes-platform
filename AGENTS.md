@@ -22,9 +22,9 @@ recovery handoffs below, plus
 entries are historical and their pending-work instructions are superseded by
 Thomas’s authorization of these features. Migration head is 0023.
 
-**Phase 1 closure update:** Steps 1–7 are complete. See the December 7 Step 7
-handoff below and `documentation/phase-1-acceptance-checklist.md`. Steps 8–10
-remain unstarted; await Thomas's instruction before the next acceptance stage.
+**Phase 1 closure update:** Steps 1–8 are complete. See the December 7 Step 8
+handoff below and `documentation/phase-1-acceptance-checklist.md`. Steps 9–10
+remain unstarted; await Thomas's instruction before live end-to-end qualification.
 
 ## Product goal
 
@@ -2462,6 +2462,57 @@ after final success. Ignored evidence: `.tools/phase1-step7-validation/`, `.tool
 No dependencies/migrations/host/network/workload/monitoring/backup changes or
 production/HA approval. **Steps 8–10 unstarted.**
 
+## December 7, 2026: Phase 1 Step 8 automated acceptance complete
+
+Thomas authorized Step 8 after Steps 6–7 were committed/pushed as `487dbf8`.
+Guide: `documentation/phase-1-automated-acceptance.md`; fresh checks and limitations
+are recorded in the checklist's Step 8 entry. Thomas subsequently authorized
+committing and pushing the completed Step 8 work. **Steps 9–10 are unstarted;
+do not start the live qualification campaign automatically.**
+
+Added `backend/tests/test_phase1_acceptance.py`: real OIDC/JWT/API/PostgreSQL
+scope enforcement with fixture upstream transports, positive and negative search/
+inventory/direct IDs across two organizations and two projects, viewer/operator
+authority, namespaced refusal/redaction/recovery and complete empty results.
+Explicit organization selection matters when a user has multiple memberships;
+the initial fixture was corrected rather than changing the existing default.
+
+Added maintained `scripts/check-phase1-ui.py`: existing local OIDC test accounts,
+synthetic browser cluster/resource responses, no infrastructure registrations or
+workload creation. Verifies debounce, input/scope/close cancellation, stale-row
+hiding, fresh reopen, coverage/caps/failure/retry/empty states, keyboard pinned
+navigation, replaced/deleted targets and role controls. Simulated account-context
+refresh verifies selection/cache reload; real authority is tested at the API.
+Blocks browser mutations, never forwards fixture cluster paths, releases held
+routes, logs out and writes only allowlisted results under ignored `.tools/`.
+Run after sourcing `scripts/dev-env.sh`, with local UI/API/Keycloak running. No
+passwords are embedded in the script. Initial hydration/labels/route teardown
+fixtures were corrected; this runner is not the Step 9 Fedora live campaign.
+
+A new frontend test exposed reliance on the backend for the overall 50-hit cap:
+`resourceGroups` now independently caps 50 overall/ten per kind, retaining limit
+warnings. This is the only application behavior change; normal API responses
+already honored the requested limit. Tests: `frontend/tests/resource-search.test.ts`.
+
+Fresh verification: **247 backend tests**, Ruff check/format (290 backend files),
+Mypy 220 source files; frontend type/lint/**72 tests in thirteen files**/production
+build; maintained fixture UI runner passed as administrator/operator/viewer.
+One existing TestClient/httpx deprecation warning remains. Coverage map reuses
+existing registration/TLS/health/quantity/partial-inventory/isolation tests rather
+than duplicating them. Earlier Step 4/5/7 live/browser records remain separately
+identified, not reported as freshly rerun qualification.
+
+Final local UI/API and one process per native role verified; no active operations/
+sessions, backup schedules paused and independent replication deferred. UI
+`kplatform-test-ui:phase1-step8`; exact stopped rollout container removed. Backend
+roles/configuration unchanged; PID handoff stays
+`.tools/notifications-validation/local-pids.json`. Ignored evidence:
+`.tools/phase1-step8-validation/`, `.tools/step8-*`. No Fedora resource validation,
+host/network/workload/monitoring/backup changes, dependency/migration changes or
+production/HA approval. Step 9 must perform full supported-auth import/worker/UI
+qualification with disposable forwarding-fault isolation and cleanup; Step 10
+reviews all closure evidence. Existing production review findings remain open.
+
 ## Documentation entry points
 
 **December 6, 2026 priority update:** Thomas explicitly deferred repository
@@ -2479,9 +2530,11 @@ separate work; do not start another drill or feature automatically.
 - `documentation/phases-1-8-loose-ends.md`: phase-by-phase loose-ends table and
   functional-scope boundaries.
 - `documentation/phase-1-completion-plan.md`: ten-step Phase 1 completion plan;
-  Steps 1–7 complete; Steps 8–10 awaiting authorization.
+  Steps 1–8 complete; Steps 9–10 awaiting authorization.
 - `documentation/phase-1-acceptance-checklist.md`: requirement/source/test mapping,
-  supported connection methods, measurable acceptance and Steps 1–7 completion evidence.
+  supported connection methods, measurable acceptance and Steps 1–8 completion evidence.
+- `documentation/phase-1-automated-acceptance.md`: acceptance/test mapping,
+  focused backend regression command and maintained fixture UI runner with scope limits.
 - `documentation/resource-search.md`: metadata search API, scope/identity,
   bounds/source coverage and completed Step 7 UI integration.
 - `documentation/global-search.md`: dialog scope/controls, keyboard behavior,

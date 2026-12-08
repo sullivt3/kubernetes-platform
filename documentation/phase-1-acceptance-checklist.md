@@ -8,10 +8,11 @@
 **Step 5 status: complete — dashboard source scope and utilization freshness/coverage recorded below.**
 **Step 6 status: complete — bounded metadata-search backend and scope/coverage validation recorded below.**
 **Step 7 status: complete — global resource search and pinned navigation recorded below.**
-**Phase 1 completion: not yet established. Steps 8–10 remain unstarted.**
+**Step 8 status: complete — targeted automated acceptance and reproducible UI runner recorded below.**
+**Phase 1 completion: not yet established. Steps 9–10 remain unstarted.**
 
 Step 1 was inspection/documentation only, with no application changes or tests.
-Thomas subsequently authorized Steps 2–7. Their checks and implementation are recorded
+Thomas subsequently authorized Steps 2–8. Their checks and implementation are recorded
 below; older test anchors remain identified separately. Unchecked acceptance items
 require review and recorded verification during the later authorized steps.
 
@@ -457,3 +458,39 @@ was constrained to fit the existing top bar; the final image repeated frontend
 checks after that adjustment. No dependency/migration/host/network/workload/
 monitoring/backup-policy change occurred. Thomas subsequently authorized committing and pushing the completed Steps 6–7
 implementation, tests and documentation. **Steps 8–10 are unstarted.**
+
+## Step 8 completion record
+
+Completed December 7, 2026, against committed/pushed Steps 6–7 baseline `487dbf8`.
+Thomas authorized targeted automated acceptance coverage. The
+[automated acceptance map](phase-1-automated-acceptance.md) links every criteria
+group to reusable tests and separates prior browser evidence from fresh execution.
+**Phase 1 remains open: Steps 9–10 have not started.**
+
+| Evidence | Result / scope |
+|---|---|
+| Fresh backend regressions | **247 tests passed** across new Phase 1 acceptance, registration, health freshness, inventory, utilization, resource search, Kubernetes TLS/client behavior, machine health, monitoring, identity, API and workload tests. One existing TestClient/httpx deprecation warning remains. This is one fresh sequential run, not a sum of historical runs. |
+| Added API boundaries | Four new cases use real OIDC/JWT/API/database authorization with simulated upstream transports. Two organizations and two projects have positive inventory/search results and negative direct cluster/machine IDs. Withheld IDs cannot reach the Kubernetes transport. Viewer reads survive while writes are denied; operator reads/writes follow existing authority. Same-name namespace search distinguishes permission failure, safe error redaction, recovery and a complete empty result. |
+| Frontend boundary fix | A new test failed because seven ten-result groups could total 70 if a response exceeded the requested limit. The grouping helper now independently caps the UI at 50 overall and ten per group, preserving a limited-results warning. Existing normal backend responses were already capped by the requested limit. |
+| Frontend/static checks | **72 frontend tests in thirteen files**, type checking, ESLint and Linux production build passed. Backend Ruff check and format cover app/tests (**290 files formatted**); Mypy **220 source files** passed. The maintained UI script also passed Ruff/format and Python compilation. |
+| Maintained UI acceptance | `scripts/check-phase1-ui.py` passed for real local administrator/operator/viewer logins with synthetic cluster/resource responses. Covers immediate local matching, selected-scope default/no silent fallback, controlled-clock 300 ms debounce, server metadata matches, request caps, obsolete-row hiding, abort on input/scope/close, fresh reopen, partial/error/retry/empty states, keyboard selection of another pinned cluster, UID replacement/deletion and role-visible controls. A synthetic account-context refresh verifies clearing selection and reloading at root; real cross-tenant authority is proven separately by the API cases. |
+| Reproducibility/cleanup | The new UI runner blocks browser mutations, never forwards fixture cluster paths to Kubernetes, closes held routes and logs out in `finally`. It creates no real registration/namespace/credential. Source passwords remain environment-only. Final UI/API readiness, one native API/worker/beat process per role, no active operations/sessions and paused backups were verified; the exact stopped rollout container was removed. |
+
+The first new multi-tenant fixture needed an explicit organization header after a
+second membership changed the implicit alphabetical default. Initial UI fixtures
+needed the rendered-button hydration wait and the normal Service labels field;
+held-request teardown was corrected to release routing tasks. These were fixture
+corrections. The overall UI result cap was the only application behavior change.
+
+The UI runner uses synthetic data and does not qualify Fedora connectivity,
+credential import, worker orchestration or real multi-cluster outages. No new
+Fedora workload or networking test was run; Step 9 owns that full campaign.
+Production findings and deferred independent replication remain unchanged.
+
+Test UI is `kplatform-test-ui:phase1-step8`; backend processes/configuration were
+unchanged. PID handoff remains `.tools/notifications-validation/local-pids.json`.
+Allowlisted UI results/rollout/postflight evidence are ignored under
+`.tools/phase1-step8-validation/`; logs under `.tools/step8-*`. No dependency,
+migration, host/network, workload, monitoring or backup-policy changes occurred.
+Thomas subsequently authorized committing and pushing the completed Step 8
+implementation, tests and documentation. **Steps 9–10 remain unstarted.**
