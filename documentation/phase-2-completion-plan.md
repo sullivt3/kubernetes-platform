@@ -1,0 +1,366 @@
+# Phase 2 completion plan
+
+Recorded December 8, 2026, against baseline `2b484ea`.
+**Status: Step 1 complete; Steps 2–14 unstarted.**
+Thomas authorized establishing the [acceptance checklist](phase-2-acceptance-checklist.md).
+It defines 56 pending acceptance criteria, per-kind actions/common fields, explorer
+and schema limits, evidence ownership and environmental gates. No application
+implementation or live validation was performed in Step 1. Phase 1 remains closed
+within its [documented contract](phase-1-closure.md). Do not restart the project,
+replace its resource-management architecture or begin Step 2 automatically.
+
+The plan has **14 focused steps to finish Phase 2 completely**. Much of its backend
+and daily-operation UI already exists. The main additions are broader guided
+creation/editing and a generic discovered-resource explorer; the remaining steps
+make the existing flows consistent, safe to use and demonstrably complete.
+This is a delivery sequence, not a time estimate or a promise to finish in one turn.
+
+## Original requirements and closure scope
+
+The original Phase 2 lists thirteen items, preserved here so future work does not
+rely on an attachment outside the repository:
+
+- Pods, Deployments and Services.
+- ReplicaSets, StatefulSets and DaemonSets.
+- Jobs and CronJobs.
+- ConfigMaps and Secrets.
+- YAML editor, logs and events.
+
+The [loose-ends table](phases-1-8-loose-ends.md) adds **broader guided forms and a
+generic API-resource explorer** to the completion work. The explorer is an explicit
+carryover from the original project's full Kubernetes API discovery requirement,
+not a claim that it was one of the thirteen Phase 2 bullets. Existing pod terminals
+and deployment history/rollout/rollback are also in the workload-management surface
+and must retain their existing behavior and permission boundaries.
+
+Completion means the supported ten core resource kinds can be inspected and
+managed through clear, authorized flows; guided forms cover the agreed common
+fields; advanced fields retain a reviewed YAML path; and discovery provides a
+useful explorer with supported schema-driven editing and explicit limits.
+It does not mean a custom wizard for every installed API or schema construct.
+
+## Inspected starting point
+
+This table describes source inspection, not a new runtime test or production claim.
+
+| Area | Implemented starting point | Completion work |
+|---|---|---|
+| Lists/details | Kind registry, generic workload routes, typed frontend resource tables/dialogs, owner/status summaries and events. Phase 1 added coverage and pinned search targets. | Consistent namespace/filter/detail/history state, refresh/cancellation, source limits and owner-aware navigation across all core kinds. Most workload tables still keep their own local selection/filter state. |
+| Guided creation | Deployment form with optional Service, manifest generation/validation, probes/resources/env/volume inputs and shared YAML review. | Extend shared form building to the other core kinds; review the existing Deployment form rather than replacing it. Define fields and edit behavior explicitly. |
+| Actions | Scale, restart, deployment history/rollback, CronJob trigger/suspend and confirmed delete; direct API calls are audited. | Reconcile capability/ownership rules, concurrency/stale-target handling, status/error feedback and review/confirmation across entry points. Do not queue every single-request mutation through Celery. |
+| YAML | Syntax/linting, templates, import/export, discovery-resolved server dry run, diffs and apply. UI ties Apply to a successful dry run of its current text. | Check server/UI review guarantees, namespace/text/context changes, field ownership/conflicts, immutable fields, multi-document partial outcomes and sensitive-value handling. Current apply uses forced server-side field ownership; make that policy explicit rather than silently retaining or changing it. |
+| ConfigMaps/Secrets | Existing views/YAML, Secret masking, explicit audited reveal, and rejection of redaction-marker apply. | Usable guided forms and non-destructive edits; no accidental reveal, placeholder overwrite, value logging or unnoticed key deletion. |
+| Discovery/explorer | `kubernetes/apply.py` resolves a known manifest's API version/kind. Dedicated views use a fixed kind registry. Phase 8 has a separate CRD explorer with structural schema hints and guarded instance operations. | A catalog across served API groups/versions/resources and a generic workspace. Reuse discovery, CRD policies and schema helpers; do not expose a second unrestricted raw API proxy. |
+| Logs/events/terminal | Snapshots and SSE log following, container selection, object events and WebSocket pod exec exist. | Recheck replaced Pods/containers, previous logs, stream cleanup, scopes, errors, origin checks and viewer/exec permissions. This is pod interaction, not expansion of Loki or Command Center profiles. |
+| Tests | Workload, identity, Kubernetes, inventory/search tests; frontend manifest/template/schema/navigation tests; Phase 1 three-role browser evidence. | Acceptance mapping and targeted gaps, then fresh isolated workload mutation/stream/browser validation. Earlier Phase 1 read checks do not establish Phase 2 write behavior. |
+
+Primary source anchors:
+
+- [Workload service](../backend/app/modules/workloads/service.py),
+  [kind registry](../backend/app/modules/workloads/kinds.py) and
+  [routes](../backend/app/api/routes/workloads.py).
+- [Discovery/apply](../backend/app/modules/kubernetes/apply.py),
+  [reserved-runtime guard](../backend/app/modules/kubernetes/reserved.py) and
+  [existing custom-resource service](../backend/app/modules/kubernetes/custom_resources.py).
+- [Resource tables](../frontend/features/workloads/resource-list.tsx),
+  [detail/actions](../frontend/features/workloads/resource-detail.tsx),
+  [Deployment form](../frontend/features/workloads/deployment-form.tsx),
+  [manifest generation](../frontend/features/workloads/deployment-manifest.ts),
+  [YAML review](../frontend/features/workloads/yaml-apply.tsx) and
+  [pod I/O](../frontend/features/workloads/pod-io.tsx), shared
+  [provider schema form](../frontend/components/common/schema-form.tsx) and
+  [CRD explorer](../frontend/features/custom-resources/explorer.tsx).
+- [Architecture](architecture.md#workload-management),
+  [API contract](api.md#workloads-and-resources),
+  [CRD safeguards](custom-resources.md), and
+  [existing workload tests](../backend/tests/test_workloads.py).
+
+## Fourteen-step delivery plan
+
+1. **Establish the Phase 2 acceptance checklist — complete**
+
+   Completed December 8, 2026: [acceptance contract](phase-2-acceptance-checklist.md),
+   with 56 unchecked product criteria. Source/test inspection and documentation
+   checks only; no new runtime/test pass is claimed. The requirements below describe
+   the delivered contract.
+
+   Map each original item and both carryovers to current UI/backend/tests and
+   concrete missing behavior. Create `documentation/phase-2-acceptance-checklist.md`.
+   Define required create/read/edit/delete and controller-specific actions per kind,
+   the guided-field contract, supported explorer/schema behavior and test ownership.
+   Record which data is live, cached, partial, sensitive or controller-owned.
+
+   Freeze capability boundaries before coding: a served API verb is not application
+   authorization; controller ownership is not a blanket prohibition on inspection;
+   and advanced-YAML fallback must not conceal a missing required common form.
+   List baseline checks, disposable test prerequisites and environmental gates.
+
+   **Done when:** every required item has a measurable acceptance test and known
+   evidence owner, with optional extensions and production work identified separately.
+
+2. **Make core resource workspaces consistent**
+
+   Reconcile lists and detail dialogs for the ten resource kinds: namespace/name
+   filtering, counts, loading/empty/error/forbidden/partial states, explicit refresh,
+   owner links, current status and events. Carry pagination/truncation through to
+   consumers and avoid implying that returned objects are an exhaustive inventory.
+
+   Extend Phase 1's URL/identity patterns to the broader workload tables: direct
+   links, reload/history, switching cluster/context and cancellation of obsolete
+   reads. Missing/recreated resources must not retain cached action controls as
+   though the old target still exists. Keep controller-managed ReplicaSets/Pods
+   connected to the owning workload.
+
+   **Done when:** list, detail, search and owner navigation agree on the intended
+   cluster/namespace/object, with correct coverage and safe failed-target behavior.
+
+3. **Finish shared review, edit and mutation safeguards**
+
+   Reuse and tighten the existing YAML plan/apply and action paths. Specify which
+   safeguards the backend enforces and which are browser conveniences; do not
+   describe a disabled Apply button as a server-enforced approval boundary.
+   Invalidate a preview when text, target, namespace, context or relevant live
+   identity/version changes. Where reviews carry execution authority, bind them
+   server-side to actor/context, exact intent, target and expiry.
+
+   Expose admission/validation errors, immutable-field restrictions and SSA field
+   conflicts. Define an explicit field-ownership policy instead of silently forcing
+   another manager's fields. Preserve status, unknown fields, finalizers and owner
+   references in supported edits; avoid lossy form-to-YAML round trips. Use target
+   identity/version preconditions where appropriate, especially deletes/replacements.
+   Explain sequential multi-object partial outcomes; do not promise atomic rollback.
+
+   Keep typed destructive confirmation, backend authorization/reserved-resource
+   guards and value-free audit outcomes across forms, YAML and explorer routes.
+   Plan API compatibility/migrations explicitly if contracts change. Reuse direct
+   audited calls for current short mutations and existing orchestration for genuine
+   long-running work.
+
+   **Done when:** the same supported change has consistent review, conflict,
+   authorization, audit and failure semantics regardless of its UI entry point.
+
+4. **Complete shared container forms: Pods, Deployments and ReplicaSets**
+
+   Extract reusable container/pod-template inputs from the working Deployment form.
+   Required common fields: name/namespace, image, labels/selectors, container ports,
+   env literals and ConfigMap/Secret references, requests/limits, probes, supported
+   volumes/mounts, image-pull references and basic scheduling settings. Support
+   declared multi-container behavior explicitly rather than silently dropping it.
+
+   Preserve Deployment strategy/replica/optional Service behavior. Provide direct
+   Pod and standalone ReplicaSet creation where appropriate, while making
+   owner-managed objects explicit and routing ordinary controller edits to their
+   owner. Changes to immutable selectors or Pod fields must be refused or routed
+   through an explicitly reviewed replacement, never a hidden delete/recreate.
+   Advanced unsupported fields stay available through YAML without destructive
+   simplification on returning to the form.
+
+   **Done when:** all three supported common create/edit paths generate correct
+   targets and manifests, preserve existing fields and share the review contract.
+
+5. **Add StatefulSet and DaemonSet forms and lifecycle clarity**
+
+   Reuse the pod-template inputs. Cover StatefulSet service identity, replicas,
+   update behavior, existing claims/volume-claim templates and stable identity;
+   cover DaemonSet node targeting and update behavior without a replica-count field.
+   Validate selectors and expose the installed storage/scheduling prerequisites.
+
+   Link StatefulSet identity to the headless Service configuration where needed.
+   Warn about persistent data and PVC retention separately from Pod/controller
+   deletion; do not imply that restarting a workload backs up or restores data.
+   Preview unsupported/immutable storage changes rather than attempting automatic
+   migration or claiming universal CSI behavior.
+
+   **Done when:** each controller has a usable common form and truthful update/
+   readiness/storage feedback, with persistent-data behavior explicitly tested.
+
+6. **Add Job and CronJob forms and execution feedback**
+
+   Cover pod templates, restart policy, completions/parallelism, retry/deadline/TTL
+   settings and expected success/failure for Jobs. Add CronJob schedule validation,
+   time-zone support only where served, concurrency/deadline/history settings and
+   suspend/resume. Reuse trigger-now and link created Jobs back to their CronJob.
+
+   Job pod templates are not generally mutable; distinguish edit of future
+   CronJob runs from changing an existing Job. Show queued/running/completed/failed
+   outcomes and delayed controller observation. Job/CronJob manifests must not be
+   confused with platform workflow schedules.
+
+   **Done when:** users can configure, trigger, observe and clean up supported batch
+   workloads without a misleading successful-submit-equals-successful-job result.
+
+7. **Complete the Service form and workload attachment**
+
+   Add standalone Service creation/editing using the same builder as Deployment's
+   optional Service. Cover selectors, named ports, target ports/protocols and
+   ClusterIP/NodePort/LoadBalancer choices, with headless/external-name behavior
+   supported or explicitly constrained by the Step 1 field contract.
+
+   Preserve API-allocated fields, explain immutable/allocated port conflicts and
+   show actual endpoint availability. A submitted Service does not prove DNS,
+   external routing or load-balancer provisioning succeeded. Expose missing external
+   controllers rather than installing infrastructure implicitly.
+
+   **Done when:** standalone and Deployment-associated Services use one consistent
+   review path and accurately report selector/endpoint/address outcomes.
+
+8. **Add ConfigMap and Secret forms with safe editing**
+
+   Cover key/value and supported binary data, name/namespace, labels, immutable
+   objects and clear key add/update/remove intent. Define common Secret-type fields
+   (Opaque, registry credentials and TLS inputs) and validation; other types retain
+   an explicit supported YAML path. No certificate issuance or registry login is
+   implied by accepting a Secret manifest.
+
+   Preserve redaction and explicit audited reveal permissions. Never submit masked
+   placeholders or delete unchanged keys just because their values were withheld.
+   Bind sensitive reviewed content safely and reuse encrypted storage abstractions
+   if a server-held review is needed. Keep entered values transient: no browser
+   storage, public audit details, error echoes, screenshots or default exports.
+   Show safe/redacted previews without replacing the real submitted values with
+   redaction text. Editing a key must clearly distinguish leave unchanged, replace
+   and delete.
+
+   **Done when:** common configuration and Secret changes are usable without
+   accidental reveal, secret loss, placeholder overwrite or hidden key removal.
+
+9. **Implement the generic explorer backend and policy boundary**
+
+   Add a bounded catalog of served groups, versions and resource types with scope,
+   supported verbs and structural schema availability. Reuse `apply.Discovery` and
+   existing CRD resolution rather than assuming the fixed workload registry is a
+   full dynamic explorer. Define preferred/selected versions, cache age/invalidation,
+   response/object/page/deadline limits and partial-discovery reporting in Step 1/9.
+
+   Support authorized list/detail and the agreed create/edit/patch/delete paths
+   through the common mutation contract. Validate group/version/resource/name and
+   namespace against discovered data; do not accept arbitrary proxy URLs, status,
+   scale, exec or other subresources merely because discovery lists them. Handle
+   removed versions/CRDs, permission denial, nonstandard plurals and cluster scope.
+
+   Reuse tenant scopes and cluster RBAC, reserved-runtime exclusions, CRD reveal/
+   review rules and existing inspect-only restrictions (including sensitive security
+   or controller resources). Treat unknown payloads/schema values as potentially
+   sensitive; metadata discovery must not bypass explicit reveal or audit policy.
+   Start unsupported mutations disabled with a reason, not an unrestricted API proxy.
+
+   **Done when:** the catalog and declared dynamic operations are bounded, scoped
+   and policy checked, including resources absent from the dedicated kind registry.
+
+10. **Build the explorer UI and schema-driven editing**
+
+    Provide group/version/kind selection, cluster/namespace scope, bounded tables,
+    detail/owner navigation and visible API/schema/permission coverage. Retain
+    authorized selections missing from a partial catalog without silently switching
+    to another group or version. Reuse Phase 1's identity/history/cancellation rules.
+
+    Reuse applicable CRD schema guidance and shared form components. The current
+    provider schema form is not a complete Kubernetes/OpenAPI form engine. Support
+    declared structural types/required fields/enums/arrays/maps; identify unsupported
+    schema constructs explicitly and retain a reviewed YAML fallback. Do not invent
+    defaults, discard unknown fields or expose sensitive schema examples/defaults.
+    Missing schema must not produce a falsely complete generated form. Keep CRD
+    definition lifecycle/conversion/storage-migration controls in their existing
+    workflows; this explorer must not create a bypass.
+
+    **Done when:** a supported built-in and an already served custom resource can
+    be discovered, inspected and managed through the agreed schema/YAML contract,
+    with read-only/unsupported/denied actions clearly distinguished.
+
+11. **Finish workload actions, logs, events and pod-terminal consistency**
+
+    Exercise scale/restart/history/rollback and CronJob trigger/suspend with the
+    target controller generation and current status; ownership and HPA conflicts
+    must be visible. Review/confirm the appropriate mutations using Step 3 rather
+    than inventing a separate action contract.
+
+    Reconcile current/previous/init/multi-container logs, tail/follow/timestamps and
+    no-log versus unavailable states. Bound output and close streams on target,
+    cluster, context or tab changes/disconnect. Events must remain tied to current
+    object identity and distinguish unreadable from empty data. Verify terminal
+    container selection, connection/resize/exit/reconnect errors, origin checks,
+    session limits and permission enforcement; never expose cluster credentials.
+    Do not promise arbitrary application logs are automatically secret-free.
+
+    **Done when:** supported actions and troubleshooting paths work for their
+    intended object/container, terminate cleanly and respect viewer/exec boundaries.
+
+12. **Add targeted automated acceptance coverage**
+
+    Map every criterion to existing/new parser/builder/service/API/UI tests. Focus
+    on common-form round trips, unknown-field retention, immutable/concurrent edits,
+    ownership, admission/conflict errors, partial multi-object results, sensitive
+    values, discovery limits/version changes, authorization and stream cleanup.
+
+    Use actual API authorization across organizations/projects and server-denied
+    viewer writes/exec/reveal, not only hidden buttons. Test namespace and same-name
+    target changes, obsolete previews/reads and keyboard/mobile usability. Reuse
+    Phase 1 tests and maintain a fixture UI runner for repeatable negative cases;
+    do not treat fixture transport success as a live workload qualification.
+
+    **Done when:** meaningful automated coverage maps to every required acceptance
+    group and relevant backend/frontend/static/build checks pass.
+
+13. **Run isolated live workload validation and cleanup**
+
+    Preflight local management services, both Fedora nodes, existing operations/
+    sessions, storage prerequisites and backup pause state. Use owned disposable
+    namespaces/resources with labels and UID-guarded cleanup; preserve the original
+    platform, monitoring, networking and unrelated workloads. Assess VM headroom
+    and choose bounded fixtures/images before applying anything.
+
+    As administrator/operator/viewer, exercise form→review/dry run→apply, read/edit,
+    scale/restart/rollback where supported, batch execution, Service endpoints,
+    configuration/Secret behavior, logs/events/terminal and explorer paths. Test
+    negative access/conflict cases with fixtures when disrupting the live cluster
+    would be inappropriate. Never use production values or print Secret contents.
+
+    StatefulSet claim behavior requires an isolated suitable storage fixture; do
+    not present emptyDir as PVC persistence evidence. If a required environment
+    fixture cannot be supplied, leave that acceptance item open. This is not a
+    Velero restore or CSI/HA qualification campaign.
+
+    Confirm workload outcomes rather than only HTTP acceptance, remove owned test
+    workloads/PVCs/data as explicitly scoped, stop streams/sessions, and verify
+    original workload/credential/settings health and paused backups afterward.
+
+    **Done when:** the supported live journeys pass and cleanup/postflight restores
+    the environment, with environmental gaps or simulations recorded honestly.
+
+14. **Close Phase 2 in documentation**
+
+    Publish the final requirement/evidence matrix, supported resource/form/schema
+    and mutation contracts, user instructions and explicit limits. Reconcile README,
+    roadmap, loose ends and agent handoff; distinguish dedicated forms, schema forms,
+    YAML-only advanced fields and unsupported operations.
+
+    Mark Phase 2 complete only when no required item remains open. Any agreed scope
+    change must be explicit, not a silent conversion of unfinished required work
+    into an optional extension. Production release gates remain separately owned.
+
+    **Done when:** Phase 2 has a reviewable closure record comparable to Phase 1's,
+    with implemented behavior, evidence and remaining outside-phase work unambiguous.
+
+## Boundaries and checkpoints
+
+Step 1 is complete through the linked acceptance contract; creating the earlier
+planning document alone did not complete that step. Steps 2–3 establish shared read/write behavior before expanding entry
+points. Steps 4–8 deliver forms one family at a time. Steps 9–10 deliver discovery
+and the generic workspace; reuse safe foundations, not a second resource stack.
+Steps 11–14 complete existing troubleshooting/actions, coverage, live validation
+and closure. Record evidence and remaining work after each authorized step.
+
+Required common forms and dynamic supported actions are enumerated in the Step 1
+acceptance contract.
+Arbitrary bespoke operator wizards, full support for every OpenAPI construct,
+plugin installation, new provider/distribution engines, workload auto-remediation,
+new GitOps/Helm capabilities, CRD conversion changes, persistent writable Command
+Center profiles, external notifications and backup/restore certification are not
+added to Phase 2 by this plan. Existing implementations in those areas must keep
+working and keep their own safeguards.
+
+No existing production-readiness finding is closed by Phase 2 functionality.
+Independent backup replication stays deferred and the validated monitoring backup
+schedule stays paused. Step 1 authorized inspection/documentation only, not application implementation,
+workload changes, host networking, credentials/grants, package installation, deployment,
+a live drill, commit or push. Await Thomas's instruction before starting Step 2.

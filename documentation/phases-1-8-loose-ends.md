@@ -8,7 +8,7 @@ This document records the remaining work; it does not authorize implementation.
 | Area | What remains |
 |---|---|
 | **Phase 1: complete within scope** | No functional closure items remain. All ten steps are complete; [final evidence, usage and limits](phase-1-closure.md) distinguish the supported lab qualification from open production/HA/provider/storage release gates. |
-| **Phase 2: workload UI** | Deployment creation has a guided form; most other resources use YAML/templates. Broader forms and a generic API-resource explorer remain unfinished. |
+| **Phase 2: workload UI** | Deployment creation has a guided form; most other resources use YAML/templates. Broader forms and a generic API-resource explorer remain unfinished. The [14-step completion plan](phase-2-completion-plan.md) records the scope; Step 1 established the [acceptance contract](phase-2-acceptance-checklist.md), with 56 criteria pending evidence. Steps 2–14 await authorization. |
 | **Phases 3–5: infrastructure/lifecycle** | Preview integrations need real-environment validation. HA creation, upgrades, node replacement and failure recovery need qualification on the combinations we intend to support. |
 | **Phase 6: storage** | Velero needs a real workload-volume restore test against the intended storage provider. Additional CSI installers are optional extensions. |
 | **Phase 7: administration** | Further audit filtering/reporting, credential-access review and deployment-specific authorization/identity testing remain. TLS, rate limits and related hardening overlap the production-readiness work. |
@@ -25,6 +25,7 @@ blockers remain unresolved.
 
 The [Phase 1 completion plan](phase-1-completion-plan.md) breaks the first phase
 into ten focused steps. All ten steps are complete within the [closure contract](phase-1-closure.md). The linked acceptance checklist distinguishes implementation, test evidence and remaining qualification.
+The [Phase 2 completion plan](phase-2-completion-plan.md) follows the same acceptance → implementation → automated/live validation → closure approach, in fourteen focused steps. Step 1 is complete through documentation/inspection; implementation and qualification remain unstarted.
 The separate [production readiness review](production-readiness-review.md) tracks
 dependency findings and release gates `PR-01`–`PR-10`; phase completion does not
 remove those gates. [Phase 8 remaining work](phase-8-remaining.md) retains the

@@ -26,6 +26,12 @@ Thomas’s authorization of these features. Migration head is 0023.
 within `documentation/phase-1-closure.md`. See the latest Step 10 handoff below.
 This is functional closure, not production/HA approval; await Thomas's next instruction.
 
+**Phase 2 Step 1 update (December 8):** the 14-step completion plan now links
+`documentation/phase-2-acceptance-checklist.md`: 56 pending product criteria,
+per-kind actions/common fields, explorer/schema limits and evidence/live gates.
+Step 1 inspection/documentation is complete; Steps 2–14 are unstarted. Await
+instruction before Step 2; no application changes or runtime test pass is claimed.
+
 ## Product goal
 
 Build a production-capable, extensible infrastructure provisioning and Kubernetes management platform, comparable in scope to a combination of Rancher, Portainer, Kubernetes Dashboard, and infrastructure automation tools.
@@ -2607,6 +2613,57 @@ UI/API/native roles healthy. UI `kplatform-test-ui:phase1-step8`; PID handoff re
 not a continuing availability guarantee. Step 10 checks cover criteria uniqueness,
 source/evidence/file/anchor links, stale-current-status review and diff/secret patterns.
 
+## December 8, 2026: Phase 2 completion plan documented; implementation unstarted
+
+Thomas requested a Phase 2 plan comparable to Phase 1 using the loose ends and
+relevant project information. Added `documentation/phase-2-completion-plan.md`:
+14 focused steps, all unstarted. The plan preserves the original thirteen Phase 2
+items inside the repo and explicitly adds broader guided forms/generic API-resource
+exploration from the approved loose-ends carryover. Original prompt, current
+workload/apply/CRD/provider-schema code and existing tests were inspected; no runtime
+or new test execution is claimed from this planning task.
+
+Steps: acceptance checklist; consistent read/detail workspaces; shared review/edit/
+mutation safeguards; Pod/Deployment/ReplicaSet forms; StatefulSet/DaemonSet forms;
+Job/CronJob forms; Service form; ConfigMap/Secret forms; explorer backend/policies;
+explorer UI/schema editing; actions/logs/events/terminal consistency; automated
+acceptance; isolated live workload validation/cleanup; final closure documentation.
+Common-field/action/schema limits must be frozen in Step 1. Existing Deployment,
+YAML/action/streaming/Secret/CRD implementations are foundations to reuse, not
+features to recreate. Do not bypass reserved/runtime, Secret reveal or CRD policies
+with a generic proxy. Dedicated forms and schema forms do not imply arbitrary
+operator-specific wizards or complete OpenAPI support.
+
+README/loose ends now link the plan and distinguish implemented Phase 2 foundations
+from unfinished closure work. **This request authorizes planning only. Do not begin
+Step 1, implement features, change workloads/access/hosts/packages, run drills, or
+commit/push without Thomas's instruction.** Phase 1 remains closed; production
+gates, preview integrations and deferred replication remain separate. Keep backup
+schedules paused. Plan/docs are uncommitted; baseline is `2b484ea`.
+
+## December 8, 2026: Phase 2 Step 1 acceptance checklist complete
+
+Thomas authorized Step 1. Added `documentation/phase-2-acceptance-checklist.md`:
+14 requirement groups and 56 uniquely identified unchecked criteria. It maps all
+thirteen original items, guided forms/generic explorer carryovers and retained
+controller/terminal behavior to current code/tests and delivery-step evidence owners.
+Defines ten-kind create/read/edit/delete/action matrix, common form fields and
+YAML-only boundaries, controller/immutable/allocated-field handling, sensitive key
+intent, role/tenant/review/SSA-conflict policy and fail-closed explorer eligibility.
+Catalog/schema/object/stream ceilings are acceptance targets, not current measured
+behavior; Step 9/12 must explicitly document any justified changes. Existing tests
+were inspected, not executed. Step 12 owns consolidated automated evidence, Step 13
+isolated live qualification including real bound PVC persistence and UID-safe
+cleanup, Step 14 closure. A missing safe PVC leaves that gate open; emptyDir cannot
+satisfy persistence. No arbitrary proxy/CRD/security-policy bypass is allowed.
+
+Plan, README and loose ends now mark **Step 1 complete, Steps 2–14 unstarted**.
+All 56 product criteria remain unchecked pending evidence. This was documentation
+only: no source/dependency/runtime/host/access changes, test suite execution or
+live drill. Phase 1/production/replication boundaries unchanged; backups paused.
+Do not begin Step 2 or commit/push without instruction. The prior plan/docs and
+this checklist are uncommitted against `2b484ea`; preserve them.
+
 ## Documentation entry points
 
 **December 6, 2026 priority update:** Thomas explicitly deferred repository
@@ -2623,6 +2680,11 @@ separate work; do not start another drill or feature automatically.
 - `README.md`: product status, setup, checks and phase roadmap.
 - `documentation/phases-1-8-loose-ends.md`: phase-by-phase loose-ends table and
   functional-scope boundaries.
+- `documentation/phase-2-completion-plan.md`: proposed fourteen-step Phase 2 closure
+  plan, source-inspected baseline, required forms/explorer boundaries and done criteria;
+  Step 1 complete, Steps 2–14 unstarted.
+- `documentation/phase-2-acceptance-checklist.md`: 56 pending criteria, requirement/
+  source/test ownership, action/field/schema contracts and automated/live gates.
 - `documentation/phase-1-closure.md`: final requirement/evidence matrix, supported
   behavior/limits, usage, exclusions and production-readiness separation.
 - `documentation/phase-1-completion-plan.md`: ten-step Phase 1 completion plan;

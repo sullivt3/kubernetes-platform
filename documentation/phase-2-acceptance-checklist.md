@@ -1,0 +1,339 @@
+# Phase 2 acceptance checklist
+
+**Established:** December 8, 2026, against source baseline `2b484ea` and the
+uncommitted [Phase 2 completion plan](phase-2-completion-plan.md).
+**Step 1: complete — acceptance contract and evidence ownership documented.**
+**Steps 2–14: unstarted. Phase 2 functional acceptance remains open.**
+
+Thomas authorized establishing this checklist. This step inspected source and
+existing tests; it did not implement application behavior, execute those tests,
+change infrastructure or perform a live drill. Unchecked criteria below require
+recorded evidence before closure, including criteria with existing foundations.
+Step 1 completion means the contract exists, not that the product passes it.
+
+## Requirements and evidence ownership
+
+The original thirteen requirements are Pods, Deployments, Services, ReplicaSets,
+StatefulSets, DaemonSets, Jobs, CronJobs, ConfigMaps, Secrets, YAML editor, logs
+and events. Broader guided forms and generic API-resource exploration are explicit
+carryovers from the [loose ends](phases-1-8-loose-ends.md), as explained in the plan.
+Pod terminals and existing controller actions are retained regression boundaries.
+
+“Owner” identifies the delivery step responsible for behavior/evidence, not a
+person assigned automatically. Step 12 consolidates automated acceptance; Step 13
+records bounded live validation; Step 14 reconciles the final evidence matrix.
+
+| Group / source | Current source and test anchors | Gap / evidence owner |
+|---|---|---|
+| P2-01 Core read workspaces / all ten resource kinds | [Registry](../backend/app/modules/workloads/kinds.py), [service](../backend/app/modules/workloads/service.py), [list](../frontend/features/workloads/resource-list.tsx), [detail](../frontend/features/workloads/resource-detail.tsx); workload list/detail tests | Step 2: URL/context/UID, coverage and consistent states; backend and browser evidence |
+| P2-02 YAML and mutation contract / YAML editor + all mutation paths | [Apply](../backend/app/modules/kubernetes/apply.py), [routes](../backend/app/api/routes/workloads.py), [review UI](../frontend/features/workloads/yaml-apply.tsx); plan/apply/action tests | Step 3: server/browser guarantees, ownership policy, concurrency, sensitive diffs and multi-object outcomes |
+| P2-03 Pods, Deployments, ReplicaSets / original + forms carryover | [Deployment form](../frontend/features/workloads/deployment-form.tsx), [builder](../frontend/features/workloads/deployment-manifest.ts), [frontend tests](../frontend/tests/workloads.test.ts) | Step 4: shared multi-container form, direct Pod/standalone ReplicaSet, lossless edits and ownership handling |
+| P2-04 StatefulSets, DaemonSets / original + forms carryover | Registry/service/templates and restart/scale tests | Step 5: guided forms, controller/storage lifecycle; real PVC evidence required |
+| P2-05 Jobs, CronJobs / original + forms carryover | Service and trigger/suspend tests | Step 6: forms, immutable templates, execution feedback and schedule support |
+| P2-06 Services / original + forms carryover | Deployment builder optional Service and resource detail | Step 7: standalone/shared form, allocated fields and actual endpoints |
+| P2-07 ConfigMaps, Secrets / original + forms carryover | Service redaction/reveal, edit cleaning, Secret tests | Step 8: common forms, explicit key intent and sensitive editing/review |
+| P2-08 Explorer backend / generic API carryover | Apply discovery; [CRD service](../backend/app/modules/kubernetes/custom_resources.py), [CRD tests](../backend/tests/test_custom_resources.py) | Step 9: served catalog, bounded access and policy parity; discovery resolution alone is insufficient |
+| P2-09 Explorer UI / generic API and forms carryover | [CRD explorer](../frontend/features/custom-resources/explorer.tsx), [provider schema form](../frontend/components/common/schema-form.tsx), [schema tests](../frontend/tests/schema-form.test.ts) | Step 10: generic catalog workspace, declared structural subset and lossless fallback |
+| P2-10 Controller actions / existing workload surface | Workload service/routes and scale/restart/history/trigger tests | Step 11: reviewed identity, controller observation and HPA/owner feedback |
+| P2-11 Logs / original | [Pod I/O](../frontend/features/workloads/pod-io.tsx), log service/routes and log tests | Step 11: selection, current/previous/init logs, stream bounds and cleanup |
+| P2-12 Events / original | Resource detail, service event inventory, inventory coverage | Steps 2/11: UID, coverage and unreadable/empty distinction |
+| P2-13 Pod terminal / retained surface | Pod I/O/routes/terminal framing and origin tests | Step 11: authorization, lifecycle and target/container safety |
+| P2-14 Acceptance and closure / completion plan | [Phase 1 model](phase-1-acceptance-checklist.md), [production gates](production-readiness-review.md) | Steps 12–14: role/tenant API tests, browser journeys, isolated live evidence and closure |
+
+Existing backend anchors below are in [test_workloads.py](../backend/tests/test_workloads.py):
+`TestPlan.test_create_update_unchanged_and_errors`, `test_namespace_created_by_manifest`,
+`test_unknown_kind`; `TestWorkloadApi.test_apply_dry_run_then_apply`,
+`test_list_get_and_history`, `test_scale_restart_delete`,
+`test_secrets_redacted_and_reveal_audited`, `test_cronjob_trigger_and_suspend`,
+`test_logs`, `test_input_validation`, `test_terminal_rejects_foreign_origin`,
+`test_security_resource_inspection_is_scoped_and_read_only`; and
+`TestSummaries.test_edit_cleaning_and_redaction` / `TestTerminalFraming`.
+These are inspected anchors, not evidence that new requirements already pass.
+Reuse [identity tests](../backend/tests/test_identity.py), CRD policy tests and
+[frontend navigation](../frontend/tests/navigation.test.ts) /
+[inventory state](../frontend/tests/inventory-state.test.ts) tests where relevant.
+
+## Required resource/action contract
+
+All ten kinds require namespace-scoped list/detail, status, events and reviewed
+YAML import/edit/export subject to authorization and sensitive-value policy.
+“Edit” means supported mutable fields only. API acceptance is separate from
+controller convergence. No action silently deletes/recreates an immutable object.
+
+| Kind / API | Guided create and edit requirement | Required additional actions / boundaries |
+|---|---|---|
+| Pod / v1 | Create standalone Pod; edit mutable fields the served API allows; immutable template changes use owner/YAML explanation | Confirmed delete; container logs and terminal. Owned Pods link to controller; direct edits/deletes explain reconciliation. No invented Pod restart/scale API. |
+| Deployment / apps/v1 | Shared pod template, replicas, RollingUpdate/Recreate and optional Service | Scale, restart, rollout status/history and rollback to an existing revision; surface HPA ownership |
+| ReplicaSet / apps/v1 | Standalone create, replicas and pod template | Scale and delete; Deployment-owned instances link to owner and require explicit acknowledgement for direct mutations |
+| StatefulSet / apps/v1 | Shared template, replicas, serviceName, pod management policy, update strategy and existing PVC/claim templates | Scale, restart, delete; service identity/PVC retention and immutable changes explicit |
+| DaemonSet / apps/v1 | Shared template, node targeting, RollingUpdate/OnDelete settings | Restart and delete; no replica scaling |
+| Job / batch/v1 | Shared template, Never/OnFailure restart, completions, parallelism, backoff limit, active deadline and TTL | Observe completion/failure; delete; existing immutable template changes refused, create-new remains explicit |
+| CronJob / batch/v1 | Job template, schedule, supported timeZone, suspend, concurrency policy, starting deadline and success/failure history limits | Trigger-now, suspend/resume, delete; edits affect future runs, not existing Jobs |
+| Service / v1 | ClusterIP (including headless), NodePort, LoadBalancer; selectors, named ports, numeric/named targetPort and protocol | Delete; preserve allocated values on edit. ExternalName is explicit YAML-only advanced behavior; endpoint observation, no infrastructure provisioning |
+| ConfigMap / v1 | data, base64 binaryData, labels/annotations, immutable flag; explicit add/change/remove | Delete; immutable data update refused; unknown fields preserved |
+| Secret / v1 | Opaque, kubernetes.io/dockerconfigjson and kubernetes.io/tls; data/stringData input, labels/annotations and immutable flag | Audited authorized reveal, confirmed delete. Other types YAML-only under policy; no auto-certificate issuance or credential checking |
+
+### Common form fields and edit semantics
+
+Required pod-template inputs are multiple regular containers (add/remove/reorder),
+name/image/pull policy, command/args, named ports/protocols, env literals and
+ConfigMap/Secret key references (including optional), envFrom references,
+CPU/memory requests/limits, HTTP/TCP/exec startup/readiness/liveness probes with
+common timing fields, volume mounts, and emptyDir/existing PVC/ConfigMap/Secret
+volumes. Include imagePullSecrets, serviceAccountName, nodeSelector, tolerations
+and the existing spread-across-nodes setting. Pod restart policy is kind-correct.
+
+Top-level and template labels/annotations and selector matchLabels are editable;
+create validates selector/template consistency. Selector expressions, init and
+ephemeral container editing, security contexts, arbitrary affinity/spread rules,
+projected/CSI/hostPath volumes and uncommon probe/resource fields are advanced
+YAML-only for this closure. Existing such fields survive a supported form edit.
+Standalone Pod init-container logs are still required below. Service defaults and
+allocated values are distinguished from user-owned input. Secret TLS inputs use
+structural validation; accepting them does not certify trust or expiry.
+
+A form must either preserve unrepresented fields while changing only declared
+fields, or refuse the lossy conversion with a usable YAML path. Common required
+fields cannot be relabelled advanced merely to avoid implementing them. Immutable
+fields are locked/explained for edit. Controller-owned status and server-managed
+metadata are not sent as desired state; finalizers/owners/unknown spec fields are
+preserved unless an authorized explicit change requests otherwise.
+
+## Shared authorization, review and data contract
+
+- Application membership/project scope and permissions are checked server-side,
+  followed by the registered Kubernetes credential's RBAC and admission policy.
+  Discovery verbs are capability hints, never grants. A scoped Command Center
+  grant is not workload API authority; namespace selections alone confer none.
+- Existing role contract: admins/operators with project access can read/write;
+  viewers can read but cannot mutate, reveal or exec; members without cluster
+  permission cannot read clusters. Reveal requires `secrets.reveal`; exec requires
+  `terminal.exec`. Preserve existing tenant/reserved/CRD restrictions across paths.
+- Dry run produces no durable target mutation. Browser preview invalidation is
+  distinct from a server-bound review. Reviews granting execution authority bind
+  actor, organization/project, cluster, exact intent, namespace, target UID/version
+  and expiry (at most five minutes); changes require a fresh review. New APIs must
+  not describe a client-supplied “reviewed” flag as proof of approval.
+- SSA default must surface field conflicts without forcing takeover. Any supported
+  force-ownership override requires separate explicit reviewed consent and audit.
+  Step 3 must document compatibility for today's `force=true` path. Delete uses UID
+  preconditions; updates use version/identity or equivalent stale-target guards.
+  Destructive confirmation names the target; bulk outcomes name each object.
+- Snapshots are labelled with observation time and coverage; retained failed-refresh
+  data is last-known, not live. No new exhaustive object cache is implied. Discovery
+  cache contains capability metadata, never authority or revealed object values.
+  Status/allocated fields/controller ownership are distinguished from desired input.
+- Secret entries/reveals are transient and masked by default; no local/session
+  storage, URL, ordinary log/audit/error value payload or default export. Redacted
+  previews cannot replace actual values; unchanged keys survive without revealing
+  them. Unknown custom resource payloads may also be sensitive: reuse CRD policies,
+  do not assume only Secret kind needs protection. Application logs/terminal output
+  are potentially sensitive user content and are not promised secret-free.
+
+## Explorer and schema closure contract
+
+Catalog all served top-level resource descriptors within explicit limits, including
+nonstandard plurals, versions, namespace/cluster scope, verbs and schema availability.
+Show preferred version and explicit selected version. A registered kind lookup is
+not sufficient. Subresources may be identified as unsupported metadata but cannot
+be addressed through a general path/proxy input.
+
+Dynamic mutation eligibility is explicit and fail-closed: the ten core kinds use
+their shared policies; existing CRD instances use their guarded service/policies;
+other built-ins/custom types remain inspect-only until classified by the existing
+policy layer. Sensitive/security and controller-managed inspect-only restrictions
+remain. CRD definitions/conversion/storage migration stay in their dedicated flows.
+Unsupported reads are also denied with a reason when values cannot be exposed safely.
+For eligible resources require create, mutable edit, merge-patch and confirmed
+delete, restricted by discovered verbs and schema/admission. No general JSON Patch,
+status/scale/exec/proxy subresource access or arbitrary URL forwarding is added.
+
+Generated forms support structural object properties/required fields, strings,
+booleans, integers/numbers, enums, nested objects, primitive/object arrays and typed
+additionalProperties maps. Nullable/optional/absent differ. Validate constraints
+represented by the supported schema; server dry run remains authoritative. Do not
+invent defaults. Recursive/unresolved references, unions/combinators, conditional
+schemas, preserve-unknown subtrees, embedded resources, special Kubernetes list/map
+merge semantics and unhandled validation extensions are explicit YAML fallback
+boundaries. Preserve fields already present; do not partially generate a form that
+silently erases an unsupported subtree. Schema examples/defaults may contain values
+and must not bypass sensitive policy. Missing schema remains usable via approved
+YAML where eligible, never a falsely validated generated form.
+
+New explorer acceptance ceilings (requirements, **not measured current behavior**):
+
+| Boundary | Required ceiling / behavior |
+|---|---|
+| Catalog | 1,024 descriptors; 64 remote discovery/schema requests per refresh; four concurrent requests; ten-second total deadline; 8 MiB aggregate remote bytes |
+| Catalog cache | Capability metadata max age 60 seconds; refresh and credential/context change invalidate; stale fallback explicitly labelled, never cached authorization |
+| Object enumeration | 500 objects/page, 2,000 objects per logical list, 8 MiB aggregate bytes and ten-second total deadline; explicit continuation/truncation and partial counts |
+| Detail/schema | 2 MiB per object/schema response and bounded parser nesting (64 levels); oversized/recursive input rejected or clearly unsupported |
+| Mutations | Manifest input retains current 2,000,000-character ceiling with an additional 2 MiB UTF-8 byte ceiling; max 50 documents; reject before execution if exceeded |
+| Review | Five-minute maximum lifetime; no reuse across actor/context/text/target changes; sensitive held content encrypted if persistence is necessary |
+| Streams | Existing snapshot maximum 2 MiB / 10,000 tail lines; follow tail max 5,000 and 15-minute maximum session; UI buffer max 2 MiB; terminal max 15 minutes; reconnect is explicit |
+
+These are upper bounds, not a requirement to fetch the maximum on every call.
+Test limits with fakes and clocks. Document changes to these ceilings explicitly in
+Step 9/12 rather than silently weakening the acceptance contract. Interrupted or
+partial sources never look like a successful empty inventory.
+
+## Measurable acceptance checklist
+
+Each group contains four criteria: **56 criteria total**, all pending acceptance.
+The matrix above assigns implementation ownership; Step 12 supplies automated
+mapping and Step 13 supplies live evidence where the gate below requires it.
+
+### P2-01 Core resource workspaces — Step 2
+
+- [ ] **01a:** All ten kinds show correct identity, owner, relevant desired/current status and namespace/name filters; returned counts disclose coverage.
+- [ ] **01b:** Loading, empty, forbidden, unavailable, partial and last-known refresh states are distinct; independent readable sources remain usable.
+- [ ] **01c:** Direct links, reload/back/forward, owner/search navigation and context switches retain intended UID/cluster/namespace; obsolete reads cannot overwrite the new context.
+- [ ] **01d:** Missing/recreated objects invalidate old details/actions; keyboard and mobile/desktop paths expose essential controls and role-appropriate actions.
+
+### P2-02 YAML and mutations — Step 3
+
+- [ ] **02a:** Invalid syntax/schema/admission and immutable changes produce actionable, value-safe errors; dry run does not persist objects; preview changes invalidate approval.
+- [ ] **02b:** Backend authorization/review guarantees match the documented contract; tampered, expired, cross-actor/context or stale-identity requests fail without target mutation.
+- [ ] **02c:** Conflict/default-force policy, preservation of fields/owners/finalizers and UID/version guards work across YAML/form/explorer paths; explicit override is audited.
+- [ ] **02d:** Multi-document create/update/unchanged/failure outcomes are per-object and truthful about partial execution; limits, redacted diff/export and value-free audits hold.
+
+### P2-03 Shared container forms — Step 4
+
+- [ ] **03a:** Pod/Deployment/standalone ReplicaSet generate valid manifests for every required common field, including two regular containers and reference-based configuration.
+- [ ] **03b:** Create/edit validations enforce kind-specific policies and selectors; existing Deployment strategy, replicas and optional Service still work.
+- [ ] **03c:** Unrepresented/init-container/advanced fields survive edits or conversion is refused explicitly; immutable changes never trigger hidden replacement.
+- [ ] **03d:** Owned Pods/ReplicaSets retain owner navigation and acknowledgement; accepted desired state and observed rollout remain distinguishable.
+
+### P2-04 StatefulSets and DaemonSets — Step 5
+
+- [ ] **04a:** StatefulSet form covers its declared identity/template/replica/update/PVC fields, including headless Service prerequisites and invalid immutable edits.
+- [ ] **04b:** DaemonSet form covers node targeting/update behavior; no misleading replica control; template changes preserve scheduling fields.
+- [ ] **04c:** Readiness and rollout reflect observed controller state; missing storage/service prerequisites and OnDelete behavior have actionable explanations.
+- [ ] **04d:** With a real bound disposable PVC, data survives the supported StatefulSet Pod recreation; controller deletion/retention behavior is recorded without a backup or universal CSI claim.
+
+### P2-05 Batch workloads — Step 6
+
+- [ ] **05a:** Job/CronJob forms generate all required common/batch fields; invalid schedules, policies and unsupported timeZone fail clearly.
+- [ ] **05b:** Trigger-now returns the created Job identity/owner; suspend/resume affects future scheduling and cannot imply an existing Job was stopped.
+- [ ] **05c:** Running, succeeded, failed, retry/deadline and delayed observation states are tested; API success alone is not Job success.
+- [ ] **05d:** Existing Job template immutability, CronJob future-template edits and confirmed cleanup preserve unrelated runs/resources.
+
+### P2-06 Services — Step 7
+
+- [ ] **06a:** Standalone and Deployment-attached creation share the declared Service builder, selectors, named/numeric ports/protocols and supported types/headless behavior.
+- [ ] **06b:** Editing preserves allocated fields; invalid type/port/immutable transitions surface API conflicts without hidden recreation.
+- [ ] **06c:** Endpoints and assigned/pending addresses are observed independently of submission; missing LoadBalancer infrastructure is explained without installation.
+- [ ] **06d:** Live selected-Pod connectivity is checked in the disposable fixture; no-endpoint/mismatched selector and ExternalName YAML-only states are demonstrated with controlled fixtures where appropriate.
+
+### P2-07 Configuration and Secrets — Step 8
+
+- [ ] **07a:** ConfigMap data/binaryData and common Secret types meet field/type/key/size/encoding validation; immutable updates fail clearly.
+- [ ] **07b:** Leave-unchanged, replace and delete are explicit per key; masked/withheld keys survive edits and redaction markers can never be applied as values.
+- [ ] **07c:** Reveal requires permission and value-free audit; sensitive inputs/diffs/reviews/errors/exports respect the shared data contract, including browser persistence checks.
+- [ ] **07d:** Form/YAML round trips preserve unrelated keys/fields; disposable consumers observe intended configuration without recording real credentials.
+
+### P2-08 Explorer backend — Step 9
+
+- [ ] **08a:** Served groups/versions/plurals/scope/verbs/schema coverage are discovered beyond the fixed registry; removed versions and partial/denied discovery are explicit.
+- [ ] **08b:** List/detail and eligible create/edit/merge-patch/delete validate discovered paths, identifiers and scope; no arbitrary URL/subresource proxy exists.
+- [ ] **08c:** Real API tests reject cross-tenant/project, viewer writes, reserved resources, inspect-only mutations and sensitive reveal/CRD policy bypasses.
+- [ ] **08d:** Cache age/invalidation, deadlines, request/object/byte/concurrency limits and truncation meet the ceilings above under slow, oversized and failing sources.
+
+### P2-09 Explorer UI and schemas — Step 10
+
+- [ ] **09a:** Group/version/resource/scope choices retain identity/history, partial catalog selections and correct empty/denied/unsupported states across context switches.
+- [ ] **09b:** Every declared schema construct generates valid controls/manifests, including nested arrays/maps, required/nullable/optional values and constraints without invented defaults.
+- [ ] **09c:** Unsupported/missing/recursive schema uses explicit reviewed YAML fallback; unknown fields and sensitive content remain protected during conversion.
+- [ ] **09d:** A built-in outside the dedicated registry is discovered/inspected, and an eligible served sample CRD instance is created/edited/patched/deleted with existing CRD protections.
+
+### P2-10 Controller actions — Step 11
+
+- [ ] **10a:** Scale/restart/Deployment history/rollback target current identity and supported revisions; actual generation/rollout progress is shown separately from request success.
+- [ ] **10b:** HPA/owner conflicts are visible; no forced takeover or misleading replica control for unsupported kinds.
+- [ ] **10c:** Trigger/suspend and controller mutations follow common authorization, confirmation, review and audit rules from every entry point.
+- [ ] **10d:** Controlled failing rollout, stale target, denied action and retry cases preserve truthful outcomes without duplicate unintended work.
+
+### P2-11 Logs — Step 11
+
+- [ ] **11a:** Current/previous and regular/init-container choices read the intended Pod/container; absent previous logs differ from denied or unavailable logs.
+- [ ] **11b:** Snapshot tail/timestamps and follow behave as declared; unsupported combinations are explicit and do not silently select another container.
+- [ ] **11c:** Output/session limits hold; tab/target/context changes and disconnect close upstream streams and bound browser memory.
+- [ ] **11d:** Viewer reads and denied/reserved/expired-session cases are tested; arbitrary application log contents are never certified secret-free.
+
+### P2-12 Events — Steps 2/11
+
+- [ ] **12a:** Events refer to the current object's UID/namespace, not a different incarnation sharing its name.
+- [ ] **12b:** Time, type, reason, message and repetition/source information reflect returned events; unsupported fields are absent rather than fabricated.
+- [ ] **12c:** Empty, unreadable, failed and truncated event sources are distinct without hiding readable object details.
+- [ ] **12d:** Refresh/context changes clear obsolete event responses; tenant/reserved-resource authorization matches the object path.
+
+### P2-13 Pod terminal — Step 11
+
+- [ ] **13a:** API/WebSocket identity and permission checks reject viewers, inaccessible projects, reserved runtimes and foreign origins before exposing a session.
+- [ ] **13b:** Selected regular container, input/output framing, resize, exit and unavailable shell/container failures work with explicit states.
+- [ ] **13c:** Disconnect, context/target change, expiry and maximum duration close the upstream exec; reconnect requires deliberate action and fresh checks.
+- [ ] **13d:** Audits record identity/outcome without credentials or terminal contents; client transport cannot reveal the cluster kubeconfig/token.
+
+### P2-14 Qualification and closure — Steps 12–14
+
+- [ ] **14a:** Automated acceptance maps all 56 IDs to named tests and gaps; backend API authorization is tested with real principals, not only mocked UI hiding.
+- [ ] **14b:** Reproducible browser journeys cover authorized admin/operator and denied viewer mutations, form/review/explorer flows, context/history and stream cleanup.
+- [ ] **14c:** Isolated live validation records prerequisites, owned fixtures, outcomes, UID-safe cleanup and postflight state; blocked required gates stay open.
+- [ ] **14d:** Closure reconciles plan/README/loose ends/AGENTS, supported fields/actions/schema and evidence; no required item is silently deferred or described as production/HA qualification.
+
+## Baseline checks and later execution gates
+
+**Step 1 checks:** unique sequential criterion IDs; all original requirements mapped;
+resource/action/common-field and explorer/schema policy enumerated; delivery/test
+owners assigned; documentation links and diff formatting checked. These checks do
+not require a running Docker/Fedora environment or expose `.env.test-services`.
+
+**Step 12 automated baseline:** focused backend workload/apply/CRD/identity/inventory
+regressions; frontend manifest/schema/navigation/state tests; changed-code lint,
+type checking and frontend build when application changes warrant them. Add cases
+for the gaps above before claiming pass. Use fake API stores, clocks, bounded
+stream fixtures and real authenticated platform API requests; record exact commands,
+versions, counts and limitations. Do not run the broad mutating OIDC harness merely
+for inspection. A maintained browser acceptance runner must label fake vs real data.
+
+**Step 13 prerequisites and gates:**
+
+1. Confirm API/UI/worker/scheduler and Postgres/Redis/OIDC health; verify the Fedora
+   control-plane and worker addresses, Ready state, CNI/DNS and VM headroom before
+   reserving small CPU/memory-bounded test workloads. Do not infer availability from
+   the earlier Phase 1 drill. Keep original workloads/access settings unchanged.
+2. Record cluster UID/registration, exact image versions/digests, tool/server versions,
+   inventory and existing Pod UIDs. Use an explicitly owned disposable namespace and
+   fixture labels; acknowledge cluster-scoped sample CRD effects before live creation.
+   Do not modify an existing user CRD or rely on name prefixes as ownership proof.
+3. Use non-sensitive synthetic ConfigMap/Secret data and modest pinned images with
+   a known shell/log emitter/web endpoint. A fake SMTP or external notification
+   destination is unnecessary. No real credentials in artifacts/screenshots/audits.
+4. A real bound disposable PVC is required for P2-04d; record provisioner, access mode,
+   reclaim/retention behavior and postflight cleanup. If no safe storage is available,
+   that gate stays blocked; emptyDir is not acceptable persistence evidence. No new
+   CSI installer, storage migration, restore drill or physical host outage is implied.
+5. Exercise create/read/edit/delete across ten kinds; Deployment rollout/rollback,
+   supported scaling/restarts, CronJob manual run, Service reachability, configuration
+   consumer, multi-container logs/events/terminal and generic custom-resource changes.
+   Use bounded waits with actual ready/failed observations, not arbitrary long sleeps.
+   External load-balancer success/timeZone/unsupported schemas may use clearly labelled
+   fixture evidence; no cloud controller installation is required for this lab scope.
+6. Scope faults to disposable fixtures. Capture safe preconditions and actual outcomes;
+   UID-check deletion of every owned fixture, restore altered temporary settings and
+   compare original Pod identities/node health. Report failed cleanup rather than
+   broad deleting namespaces or persistent volumes. Keep backup schedules paused.
+
+## Closure boundary and next authorized work
+
+Step 1 is complete because the acceptance contract is established. All 56 product
+criteria remain unchecked pending mapped evidence, including already implemented
+features. The next proposed delivery step is Step 2, core resource workspace
+consistency; **this request does not authorize starting it**.
+
+Phase 1 stays closed under its existing contract. Full OpenAPI/operator-specific
+wizards, arbitrary auth plugins, new infrastructure/providers/controllers, writable
+Command Center profiles, storage migration/Velero restore qualification, notifications,
+physical HA certification and production release gates are separate. Independent
+backup replication remains deferred and validated backup schedules remain paused.
+No commit or push is included in this step.
