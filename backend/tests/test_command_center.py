@@ -372,6 +372,7 @@ def test_bounded_transport_deadline_closes_slow_response(monkeypatch):
     client._base = "https://test.invalid"
     client._token = None
     client.target = SimpleNamespace(token_provider=None)
+    client._connect_timeout = 5
     client._timeout = SimpleNamespace(connect_timeout=5)
     response = SimpleNamespace(
         status=200,

@@ -40,7 +40,7 @@ See [`README.md`](../README.md) for product overview/setup and [`documentation/a
 - **Phase 2 — Step 4 complete (committed and pushed to branch `claude`, not merged):** shared Pod/Deployment/ReplicaSet forms. Step 3 is `5cf571c`.
   - Checklist: **12 of 56** verified; **44 pending**. Next is Step 5 (StatefulSet/DaemonSet forms); await explicit authorization.
   - Local test UI now runs `kplatform-test-ui:phase2-step4` (includes regenerated in-app Help/PDF for the new forms); API/worker/beat unchanged, backups paused. No live Fedora workload mutation/drill.
-  - Evidence: [Step 4 section of the checklist](phase-2-acceptance-checklist.md#step-4-completion-evidence--december-9-2026). Frontend/Linux checks, three-role fixture browser runs, Ruff and Mypy passed. The full backend suite gave 1,485 passed and 1 failed; the failure predates Step 4 (stale Command Center test fixture, see checklist).
+  - Evidence: [Step 4 section of the checklist](phase-2-acceptance-checklist.md#step-4-completion-evidence--december-9-2026). Frontend/Linux checks, three-role fixture browser runs, Ruff and Mypy passed. The full backend suite gave 1,485 passed and 1 failed. The failure predated Step 4 (a stale Command Center test fixture, see checklist) and has since been fixed.
 
 ---
 

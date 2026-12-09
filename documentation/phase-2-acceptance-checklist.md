@@ -520,8 +520,9 @@ backend suite against `kplatform_test` gave 1,485 passed and 1 failed; Ruff chec
 Ruff format (293 files) and Mypy (222 files) were clean. The one failure,
 `test_command_center.py::test_bounded_transport_deadline_closes_slow_response`,
 predates Step 4: commit `ece426e` added `KubeClient._connect_timeout`, and the test's
-hand-built client never sets it. It fails the same way when run alone, and neither file
-changed in Step 4. Live-drill scripts
+hand-built client never sets it. It failed the same way when run alone, and neither file
+changed in Step 4. A follow-up commit set the attribute in the test fixture; all 54
+Command Center tests then passed. Live-drill scripts
 (`check-command-*`) and the mutating OIDC harness were deliberately not run.
 
 API, worker/beat and backup schedules were untouched. No live Fedora workload mutation/
