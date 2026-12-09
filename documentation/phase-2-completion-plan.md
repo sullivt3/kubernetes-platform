@@ -1,20 +1,21 @@
 # Phase 2 completion plan
 
 Recorded December 8, 2026, against baseline `2b484ea`.
-**Status: Steps 1–6 complete (Step 5's real-PVC criterion waits for Step 13); Steps 7–14 unstarted.**
+**Status: Steps 1–7 complete (live criteria P2-04d and P2-06d wait for Step 13); Steps 8–14 unstarted.**
 Thomas authorized establishing the [acceptance checklist](phase-2-acceptance-checklist.md).
-It defines 56 acceptance criteria (19 verified in Steps 2–6; 37 pending), per-kind
+It defines 56 acceptance criteria (22 verified in Steps 2–7; 34 pending), per-kind
 actions/common fields, explorer/schema limits, evidence ownership and environmental
 gates. No application
 implementation or live validation was performed in Step 1. Phase 1 remains closed
 within its [documented contract](phase-1-closure.md). Do not restart the project,
-replace its resource-management architecture or begin Step 7 automatically.
+replace its resource-management architecture or begin Step 8 automatically.
 Step 2 implementation and bounded evidence are recorded in
 [core resource workspaces](phase-2-workspaces.md); Step 3 is recorded in
-[reviewed mutations](phase-2-mutations.md); Step 4–6 evidence is in the
+[reviewed mutations](phase-2-mutations.md); Step 4–7 evidence is in the
 [acceptance checklist](phase-2-acceptance-checklist.md#step-4-completion-evidence--december-9-2026)
 ([Step 5](phase-2-acceptance-checklist.md#step-5-completion-evidence--december-9-2026),
-[Step 6](phase-2-acceptance-checklist.md#step-6-completion-evidence--december-9-2026)).
+[Step 6](phase-2-acceptance-checklist.md#step-6-completion-evidence--december-9-2026),
+[Step 7](phase-2-acceptance-checklist.md#step-7-completion-evidence--december-9-2026)).
 
 The plan has **14 focused steps to finish Phase 2 completely**. Much of its backend
 and daily-operation UI already exists. The main additions are broader guided
@@ -202,7 +203,14 @@ Primary source anchors:
    **Done when:** each controller has a usable common form and truthful update/
    readiness/storage feedback, with persistent-data behavior explicitly tested.
 
-6. **Add Job and CronJob forms and execution feedback**
+6. **Add Job and CronJob forms and execution feedback — complete**
+
+   Completed December 9, 2026: P2-05a–05d verified through builder/schedule-validation
+   unit tests, backend outcome/trigger/suspend/review regressions and fixture browser
+   journeys for three roles. The shared form now also creates and edits Jobs and
+   CronJobs; detail views report the observed Job outcome (pending, running, succeeded,
+   failed with reason, suspended), Run now links to the created Job and its CronJob
+   owner, and suspend names the runs that keep going. No real Job was run.
 
    Cover pod templates, restart policy, completions/parallelism, retry/deadline/TTL
    settings and expected success/failure for Jobs. Add CronJob schedule validation,
@@ -217,7 +225,22 @@ Primary source anchors:
    **Done when:** users can configure, trigger, observe and clean up supported batch
    workloads without a misleading successful-submit-equals-successful-job result.
 
-7. **Complete the Service form and workload attachment**
+7. **Complete the Service form and workload attachment — complete (live connectivity pending)**
+
+   Completed December 9, 2026: P2-06a–06c verified through Service builder/validation unit
+   tests, backend exposure/review regressions and fixture browser journeys for three roles.
+   A standalone Service form (`service-form.tsx`) and the Deployment/StatefulSet companion
+   Services now share one builder; edits keep the allocated cluster IP and node ports and
+   refuse cluster IP changes rather than recreating. Service detail reports selected Pods,
+   EndpointSlice endpoints and the assigned address, including a LoadBalancer with no
+   controller; workload details list the Services selecting their Pods and offer a
+   prefilled create link. P2-06d needs live selected-Pod connectivity and stays pending
+   until Step 13. An authorized Level 1 live dry run against the Fedora cluster then covered
+   Steps 2–7 with an owned temporary identity: reads, observed state, a lossless round trip
+   of 58 live objects, and server dry runs of every form. It showed that Kubernetes'
+   dry run does not check the node-port range, so the form's warning wording was corrected.
+   Service names now follow the cluster version: a leading digit is allowed from 1.36.
+   Nothing was applied, and cleanup left the cluster at its baseline.
 
    Add standalone Service creation/editing using the same builder as Deployment's
    optional Service. Cover selectors, named ports, target ports/protocols and
@@ -310,8 +333,19 @@ Primary source anchors:
     session limits and permission enforcement; never expose cluster credentials.
     Do not promise arbitrary application logs are automatically secret-free.
 
+    Show users why Kubernetes rejected an apply. The review and apply paths currently
+    report only "Kubernetes rejected the change (validation or admission); values
+    withheld". That is too little when a server dry run passes and the apply then fails.
+    The Step 7 live dry run found one such case: a node port outside the cluster's range,
+    which Kubernetes checks only when it allocates the port. Surface the structured,
+    value-free parts of the rejection: the field path, the reason, and a safe explanation
+    such as "spec.ports[0].nodePort: outside the valid node port range". Keep withholding
+    submitted values and free-text messages that could echo them, especially for Secrets.
+
     **Done when:** supported actions and troubleshooting paths work for their
-    intended object/container, terminate cleanly and respect viewer/exec boundaries.
+    intended object/container, terminate cleanly and respect viewer/exec boundaries,
+    and a rejected apply (including an out-of-range node port that passed its dry run)
+    tells the user which field failed and why, without revealing submitted values.
 
 12. **Add targeted automated acceptance coverage**
 
@@ -391,4 +425,4 @@ No existing production-readiness finding is closed by Phase 2 functionality.
 Independent backup replication stays deferred and the validated monitoring backup
 schedule stays paused. Thomas subsequently authorized Step 2 implementation and validation. It changed
 shared read workspaces and reloaded the local test UI/idle API; it did not authorize
-managed workload/host/access changes, a live drill, commit or push. Step 4 was subsequently authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 5 was authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 6 was authorized and completed without a live drill, then committed to branch `claude` on instruction. Await Thomas's instruction before starting Step 7.
+managed workload/host/access changes, a live drill, commit or push. Step 4 was subsequently authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 5 was authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 6 was authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 7 was authorized and completed, then verified by an authorized Level 1 live dry run (Steps 2–7, nothing applied) and committed to branch `claude` on instruction (P2-06d live connectivity waits for Step 13). Await Thomas's instruction before starting Step 8.

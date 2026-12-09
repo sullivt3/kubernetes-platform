@@ -55,11 +55,11 @@ const mono = "font-mono text-xs";
 const update = <T,>(items: T[], i: number, patch: Partial<T>) => items.map((x, j) => (j === i ? { ...x, ...patch } : x));
 const move = <T,>(items: T[], i: number, by: number) => { const next = [...items]; const [item] = next.splice(i, 1); next.splice(i + by, 0, item); return next; };
 
-function Field({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
+export function Field({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
   return <div className={cn("space-y-1.5", className)}><Label className="text-xs text-muted-foreground">{label}</Label>{children}</div>;
 }
 
-function Choice<T extends string>({ value, onChange, options, label, className, disabled }: { value: T; onChange: (v: T) => void; options: [T, string][]; label: string; className?: string; disabled?: boolean }) {
+export function Choice<T extends string>({ value, onChange, options, label, className, disabled }: { value: T; onChange: (v: T) => void; options: [T, string][]; label: string; className?: string; disabled?: boolean }) {
   return (
     <Select value={value || "__default"} onValueChange={(v) => onChange((v === "__default" ? "" : v) as T)} disabled={disabled}>
       <SelectTrigger className={cn("w-full", className)} aria-label={label}><SelectValue /></SelectTrigger>
@@ -68,7 +68,7 @@ function Choice<T extends string>({ value, onChange, options, label, className, 
   );
 }
 
-function RowList<T>({ items, onChange, render, blank, add, label }: { items: T[]; onChange: (v: T[]) => void; render: (item: T, set: (patch: Partial<T>) => void) => ReactNode; blank: T; add: string; label: string }) {
+export function RowList<T>({ items, onChange, render, blank, add, label }: { items: T[]; onChange: (v: T[]) => void; render: (item: T, set: (patch: Partial<T>) => void) => ReactNode; blank: T; add: string; label: string }) {
   return (
     <div className="space-y-2">
       {items.map((item, i) => (
@@ -82,7 +82,7 @@ function RowList<T>({ items, onChange, render, blank, add, label }: { items: T[]
   );
 }
 
-function KVEditor({ items, onChange, placeholder, add, disabled }: { items: KV[]; onChange: (v: KV[]) => void; placeholder: [string, string]; add: string; disabled?: boolean }) {
+export function KVEditor({ items, onChange, placeholder, add, disabled }: { items: KV[]; onChange: (v: KV[]) => void; placeholder: [string, string]; add: string; disabled?: boolean }) {
   if (disabled) return <p className={cn(mono, "text-muted-foreground")}>{items.filter((i) => i.key).map((i) => `${i.key}=${i.value}`).join(", ") || "—"}</p>;
   return (
     <RowList items={items} onChange={onChange} blank={{ key: "", value: "" }} add={add} label="entry" render={(item, set) => item.locked

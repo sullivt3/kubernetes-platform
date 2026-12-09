@@ -3,6 +3,8 @@ import { parse, parseAllDocuments } from "yaml";
 
 import {
   buildManifest,
+  buildService,
+  buildServiceObject,
   buildWorkloadObject,
   controllerOwner,
   cronScheduleError,
@@ -11,9 +13,18 @@ import {
   emptyProbe,
   immutableChanges,
   kubernetesMinor,
+  newService,
   newWorkload,
+  parseService,
   parseWorkload,
+  serviceFromWorkload,
+  serviceImmutableChanges,
+  servicePrefill,
+  usedNodePorts,
+  serviceNameError,
+  validateService,
   validateWorkload,
+  type ServiceInput,
   type NodeInfo,
   type WorkloadInput,
   type WorkloadKind,
@@ -638,5 +649,129 @@ describe("Job and CronJob forms", () => {
     expect(next.spec.jobTemplate.metadata).toEqual({ labels: { team: "data" } });
     expect(next.spec).toMatchObject({ schedule: "30 4 * * *", suspend: true });
     expect(immutableChanges(base, next)).toEqual([]);
+  });
+});
+
+const LIVE_SERVICE = {
+  apiVersion: "v1", kind: "Service",
+  metadata: { name: "web", namespace: "apps", labels: { app: "web" }, annotations: { "example.com/owner": "team-a" } },
+  spec: {
+    type: "LoadBalancer", clusterIP: "10.0.0.9", clusterIPs: ["10.0.0.9"], ipFamilies: ["IPv4"], ipFamilyPolicy: "SingleStack",
+    selector: { app: "web" }, sessionAffinity: "None", externalTrafficPolicy: "Cluster", internalTrafficPolicy: "Cluster",
+    allocateLoadBalancerNodePorts: true, loadBalancerClass: "example.com/internal", loadBalancerSourceRanges: ["10.0.0.0/8"],
+    ports: [
+      { name: "http", port: 80, targetPort: "http", protocol: "TCP", nodePort: 30080, appProtocol: "http" },
+      { name: "dns", port: 53, targetPort: 5353, protocol: "UDP", nodePort: 30053 },
+    ],
+  },
+};
+
+describe("Service form", () => {
+  const standalone = (patch: Partial<ServiceInput> = {}): ServiceInput => ({ ...newService("apps"), name: "web", selector: [{ key: "app", value: "web" }], ...patch });
+
+  it("shares one builder with Deployment and StatefulSet companion Services", () => {
+    const deployment = { ...sample("Deployment"), service: "NodePort" as const };
+    const companion = serviceFromWorkload(deployment)!;
+    expect(buildService(deployment)).toEqual(buildServiceObject(companion));
+    expect(buildServiceObject(companion)).toMatchObject({ metadata: { name: "web", namespace: "apps" }, spec: { type: "NodePort", selector: { app: "web" }, ports: [{ name: "http", port: 80, targetPort: "http" }] } });
+    const stateful = { ...sample("StatefulSet"), serviceName: "web", service: "Headless" as const };
+    const headless = buildService(stateful)!;
+    expect(headless).toEqual(buildServiceObject(serviceFromWorkload(stateful)!));
+    expect((headless.spec as Record<string, unknown>).type).toBeUndefined();
+    expect(headless.spec).toMatchObject({ clusterIP: "None", selector: { app: "web" } });
+  });
+
+  it("builds each supported type with named/numeric targets and protocols", () => {
+    const ports = [{ name: "http", port: "80", targetPort: "http", protocol: "TCP" as const, nodePort: "" }, { name: "dns", port: "53", targetPort: "5353", protocol: "UDP" as const, nodePort: "30053" }];
+    const cluster = buildServiceObject(standalone({ ports }));
+    expect(cluster.spec).toEqual({ type: "ClusterIP", selector: { app: "web" }, ports: [{ name: "http", port: 80, targetPort: "http" }, { name: "dns", port: 53, targetPort: 5353, protocol: "UDP" }] });
+    const node = buildServiceObject(standalone({ type: "NodePort", ports, externalTrafficPolicy: "Local" })).spec as { ports: { nodePort?: number }[]; externalTrafficPolicy?: string };
+    expect(node.ports.map((p) => p.nodePort)).toEqual([undefined, 30053]);
+    expect(node.externalTrafficPolicy).toBe("Local");
+    const lb = buildServiceObject(standalone({ type: "LoadBalancer", loadBalancerClass: "example.com/internal", sessionAffinity: "ClientIP" })).spec;
+    expect(lb).toMatchObject({ type: "LoadBalancer", loadBalancerClass: "example.com/internal", sessionAffinity: "ClientIP" });
+    const headless = buildServiceObject(standalone({ type: "Headless", ports: [], publishNotReadyAddresses: true })).spec;
+    expect(headless).toEqual({ clusterIP: "None", selector: { app: "web" }, publishNotReadyAddresses: true });
+  });
+
+  it("round-trips a live Service exactly and keeps allocated fields on edit", () => {
+    const parsed = parseService(LIVE_SERVICE);
+    expect(parsed.unsupported).toBeNull();
+    expect(parsed.preserved).toEqual(expect.arrayContaining(["spec.clusterIP 10.0.0.9 (assigned by the cluster)", "spec.ipFamilies (assigned by the cluster)", "spec.loadBalancerSourceRanges", "spec.ports[http].appProtocol"]));
+    expect(buildServiceObject(parsed.input, LIVE_SERVICE)).toEqual(LIVE_SERVICE);
+    // A blank node port keeps the allocated one; edits change only declared fields.
+    const ports = parsed.input.ports.map((p) => (p.name === "http" ? { ...p, nodePort: "", targetPort: "8080" } : p));
+    const next = buildServiceObject({ ...parsed.input, ports }, LIVE_SERVICE) as typeof LIVE_SERVICE;
+    expect(next.spec.ports[0]).toEqual({ ...LIVE_SERVICE.spec.ports[0], targetPort: 8080 });
+    expect(next.spec.clusterIP).toBe("10.0.0.9");
+    expect(serviceImmutableChanges(LIVE_SERVICE, next)).toEqual([]);
+    // LoadBalancer -> ClusterIP drops node ports and type-specific fields but keeps the cluster IP.
+    const cluster = buildServiceObject({ ...parsed.input, type: "ClusterIP" }, LIVE_SERVICE).spec as Record<string, unknown> & { ports: Record<string, unknown>[] };
+    expect(cluster.ports.every((p) => p.nodePort === undefined)).toBe(true);
+    expect(cluster).toMatchObject({ type: "ClusterIP", clusterIP: "10.0.0.9", ipFamilies: ["IPv4"] });
+    for (const key of ["externalTrafficPolicy", "loadBalancerClass", "allocateLoadBalancerNodePorts"]) expect(cluster[key]).toBeUndefined();
+    expect(serviceImmutableChanges(LIVE_SERVICE, { spec: cluster })).toEqual([]);
+  });
+
+  it("refuses cluster IP and load balancer class changes instead of recreating", () => {
+    const parsed = parseService(LIVE_SERVICE).input;
+    const headless = buildServiceObject({ ...parsed, type: "Headless" }, LIVE_SERVICE);
+    expect(serviceImmutableChanges(LIVE_SERVICE, headless)).toEqual(["spec.clusterIP"]);
+    const live = { ...LIVE_SERVICE, spec: { ...LIVE_SERVICE.spec, type: "ClusterIP", clusterIP: "None", clusterIPs: ["None"] } };
+    const virtual = buildServiceObject({ ...parseService(live).input, type: "ClusterIP" }, live);
+    expect(parseService(live).input.type).toBe("Headless");
+    expect(serviceImmutableChanges(live, virtual)).toEqual(["spec.clusterIP"]);
+    const reclassed = buildServiceObject({ ...parsed, loadBalancerClass: "example.com/other" }, LIVE_SERVICE);
+    expect(serviceImmutableChanges(LIVE_SERVICE, reclassed)).toEqual(["spec.loadBalancerClass"]);
+    expect(parseService({ ...LIVE_SERVICE, spec: { type: "ExternalName", externalName: "db.example.com" } }).unsupported).toMatch(/YAML-only/);
+  });
+
+  it("allows a leading digit in Service names only from Kubernetes 1.36", () => {
+    expect(serviceNameError("1web", { kubernetesVersion: "v1.36.0" })).toBeNull();
+    expect(serviceNameError("1web", { kubernetesVersion: "v1.37.2" })).toBeNull();
+    expect(serviceNameError("1web", { kubernetesVersion: "v1.35.4" })).toMatch(/needs Kubernetes 1\.36 or later; this cluster reports v1\.35\.4/);
+    expect(serviceNameError("1web", { kubernetesVersion: "v1.34.1" })).toMatch(/must start with a letter/);
+    expect(serviceNameError("1web")).toMatch(/version is unknown here/);
+    expect(serviceNameError("web", { kubernetesVersion: "v1.30.0" })).toBeNull();
+    expect(serviceNameError("-web", { kubernetesVersion: "v1.37.0" })).toMatch(/lowercase DNS label/);
+    expect(validateService(standalone({ name: "1web" }), false, undefined, { kubernetesVersion: "v1.36.0" })).toEqual([]);
+    // Editing keeps the existing name, so the rule is not re-applied.
+    expect(validateService({ ...parseService(LIVE_SERVICE).input, name: "1web" }, true, LIVE_SERVICE).join("\n")).not.toMatch(/Service name/);
+    // A Deployment's companion Service takes the Deployment name.
+    const deployment = { ...sample("Deployment"), name: "1web", service: "ClusterIP" as const };
+    expect(validateWorkload(deployment, false, { kubernetesVersion: "v1.35.0" }).join("\n")).toMatch(/Companion service name starts with a digit/);
+    expect(validateWorkload(deployment, false, { kubernetesVersion: "v1.36.0" }).join("\n")).not.toMatch(/Companion/);
+    expect(validateWorkload({ ...deployment, service: "none" }, false, { kubernetesVersion: "v1.35.0" }).join("\n")).not.toMatch(/Companion/);
+  });
+
+  it("validates names, selectors, ports and type-specific fields", () => {
+    const errors = (patch: Partial<ServiceInput>) => validateService(standalone(patch)).join("\n");
+    expect(validateService(standalone())).toEqual([]);
+    expect(errors({ name: "1web" })).toMatch(/version is unknown here, so it must start with a letter/);
+    expect(errors({ name: "Web" })).toMatch(/lowercase DNS label/);
+    expect(errors({ selector: [] })).toMatch(/Selector labels are required/);
+    const two = [{ name: "", port: "80", targetPort: "", protocol: "TCP" as const, nodePort: "" }, { name: "b", port: "81", targetPort: "", protocol: "TCP" as const, nodePort: "" }];
+    expect(errors({ ports: two })).toMatch(/needs a name/);
+    expect(errors({ ports: [two[1], { ...two[1], port: "81" }] })).toMatch(/unique[\s\S]*pair/);
+    expect(errors({ ports: [{ ...two[1], port: "70000" }] })).toMatch(/1–65535/);
+    expect(errors({ ports: [{ ...two[1], targetPort: "Bad_Name" }] })).toMatch(/target port/);
+    expect(errors({ type: "NodePort", ports: [{ ...two[1], nodePort: "x" }] })).toMatch(/node port must be a number/);
+    // Switching a live LoadBalancer to ClusterIP is valid: the builder drops its node ports and traffic policy.
+    const live = parseService(LIVE_SERVICE).input;
+    expect(validateService({ ...live, type: "ClusterIP" }, true, LIVE_SERVICE)).toEqual([]);
+    expect(errors({ type: "LoadBalancer", loadBalancerClass: "bad class" })).toMatch(/qualified name/);
+    expect(errors({ ports: [] })).toMatch(/At least one port/);
+    expect(validateService(standalone({ type: "Headless", ports: [] }))).toEqual([]);
+    // Editing a selectorless Service keeps it selectorless rather than demanding a selector.
+    const manual = { ...LIVE_SERVICE, spec: { ...LIVE_SERVICE.spec, selector: undefined } };
+    expect(validateService({ ...parseService(manual).input }, true, manual).join()).not.toMatch(/Selector labels/);
+  });
+
+  it("reads node ports in use and workload prefill links", () => {
+    const used = usedNodePorts([{ name: "a", namespace: "apps", ports: ["80:30080/TCP", "53/UDP"] }, { name: "web", namespace: "apps", ports: ["443:30443/TCP"] }], { name: "web", namespace: "apps" });
+    expect([...used.entries()]).toEqual([[30080, "apps/a"]]);
+    const prefill = servicePrefill(new URLSearchParams({ name: "web", namespace: "apps", selector: "app=web,tier=front", ports: "http:8080:http/TCP;p53:53:53/UDP" }));
+    expect(prefill.selector).toEqual([{ key: "app", value: "web" }, { key: "tier", value: "front" }]);
+    expect(prefill.ports).toEqual([{ name: "http", port: "8080", targetPort: "http", protocol: "TCP", nodePort: "" }, { name: "p53", port: "53", targetPort: "53", protocol: "UDP", nodePort: "" }]);
   });
 });

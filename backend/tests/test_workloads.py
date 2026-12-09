@@ -100,6 +100,87 @@ class TestSummaries:
         complete = summaries.daemonset_rollout(ds(ready))
         assert complete["state"] == "complete" and "no longer match" in complete["message"]
 
+    def test_service_exposure_states(self) -> None:
+        from datetime import UTC, datetime
+
+        now = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
+
+        def svc(spec, status=None, created="2026-12-09T11:50:00Z"):
+            meta = {"name": "web", "namespace": "apps", "creationTimestamp": created}
+            return {"metadata": meta, "spec": spec, "status": status or {}}
+
+        def pod(name, ready, ports=("http",)):
+            conditions = [{"type": "Ready", "status": "True" if ready else "False"}]
+            containers = [{"name": "c", "ports": [{"name": n, "containerPort": 8080} for n in ports]}]
+            return {
+                "metadata": {"name": name},
+                "spec": {"containers": containers},
+                "status": {"conditions": conditions},
+            }
+
+        def eps(*conditions):
+            return [{"endpoints": [{"addresses": [f"10.1.0.{i}"], "conditions": c} for i, c in enumerate(conditions)]}]
+
+        base = {"clusterIP": "10.0.0.5", "selector": {"app": "web"}, "ports": [{"port": 80, "targetPort": "http"}]}
+        ok = summaries.service_exposure(svc(base), [pod("a", True), pod("b", False)], eps({"ready": True}), [], now)
+        assert ok["selection"]["state"] == "ready" and ok["selection"]["message"] == "1 of 2 selected Pod(s) ready"
+        assert ok["endpoints"]["state"] == "ready" and ok["endpoints"]["addresses"] == ["10.1.0.0"]
+        assert ok["address"]["state"] == "assigned" and "web.apps.svc" in ok["address"]["message"]
+        assert ok["selection"]["missing_target_ports"] == []
+
+        none = summaries.service_exposure(svc(base), [], [], [], now)
+        assert none["selection"]["state"] == "none" and "app=web" in none["selection"]["message"]
+        assert (
+            none["endpoints"]["state"] == "none" and "connections to this Service fail" in none["endpoints"]["message"]
+        )
+        wrong_port = summaries.service_exposure(svc(base), [pod("a", True, ("web",))], [], [], now)
+        assert wrong_port["selection"]["missing_target_ports"] == ["http"]
+        not_ready = summaries.service_exposure(svc(base), [pod("a", False)], eps({"ready": False}), [], now)
+        assert not_ready["selection"]["state"] == "not_ready" and not_ready["endpoints"]["state"] == "not_ready"
+        unknown = summaries.service_exposure(svc(base), None, None, None, now)
+        assert unknown["selection"]["state"] == "unknown" and unknown["endpoints"]["state"] == "unknown"
+        manual = summaries.service_exposure(svc({**base, "selector": {}}), None, [], [], now)
+        assert manual["selection"]["state"] == "manual" and "EndpointSlices" in manual["endpoints"]["message"]
+
+        headless = summaries.service_exposure(svc({**base, "clusterIP": "None"}), [], [], [], now)
+        assert headless["headless"] and headless["address"]["state"] == "headless"
+        external = summaries.service_exposure(
+            svc({"type": "ExternalName", "externalName": "db.example.com"}), None, None, None, now
+        )
+        assert external["address"]["state"] == "external_name" and external["endpoints"]["state"] == "not_applicable"
+        node = {**base, "type": "NodePort", "ports": [{"port": 80, "nodePort": 30080}]}
+        assert "30080" in summaries.service_exposure(svc(node), [], [], [], now)["address"]["message"]
+
+        lb = {**node, "type": "LoadBalancer"}
+        assigned = summaries.service_exposure(
+            svc(lb, {"loadBalancer": {"ingress": [{"ip": "203.0.113.7"}]}}), [], [], [], now
+        )
+        assert assigned["address"] == {**assigned["address"], "state": "assigned", "addresses": ["203.0.113.7"]}
+        fresh = summaries.service_exposure(svc(lb, created="2026-12-09T11:59:30Z"), [], [], [], now)
+        assert fresh["address"]["state"] == "pending"
+        missing = summaries.service_exposure(svc(lb), [], [], [], now)
+        assert missing["address"]["state"] == "no_controller" and "MetalLB" in missing["address"]["message"]
+        assert "Node ports 30080 still work" in missing["address"]["message"]
+        progress = [{"reason": "EnsuringLoadBalancer", "message": "Ensuring load balancer"}]
+        assert summaries.service_exposure(svc(lb), [], [], progress, now)["address"]["state"] == "pending"
+        failed = [{"reason": "SyncLoadBalancerFailed", "message": "quota exceeded"}]
+        result = summaries.service_exposure(svc(lb), [], [], failed, now)["address"]
+        assert result["state"] == "failed" and "quota exceeded" in result["message"]
+        # Unreadable events never conclude that no controller exists.
+        assert summaries.service_exposure(svc(lb), [], [], None, now)["address"]["state"] == "pending"
+
+        services = [
+            {"metadata": {"name": "b", "uid": "u2"}, "spec": {"selector": {"app": "web"}, "type": "NodePort"}},
+            {"metadata": {"name": "a", "uid": "u1"}, "spec": {"selector": {"app": "web"}, "clusterIP": "None"}},
+            {"metadata": {"name": "c"}, "spec": {"selector": {"app": "web", "tier": "db"}}},
+            {"metadata": {"name": "d"}, "spec": {}},
+        ]
+        selecting = summaries.services_selecting(services, {"app": "web", "pod-template-hash": "x"})
+        assert [(s["name"], s["type"], s["headless"]) for s in selecting] == [
+            ("a", "ClusterIP", True),
+            ("b", "NodePort", False),
+        ]
+
     def test_job_outcome_states(self) -> None:
         def job(status=None, **spec):
             return {"spec": {"completions": 2, "backoffLimit": 3, **spec}, "status": status or {}}
@@ -1298,6 +1379,55 @@ def _claim(name: str, phase: str) -> dict[str, Any]:
 
 
 class TestStatefulPrerequisites:
+    def test_service_detail_reports_selection_endpoints_and_attachment(self, client, store, cluster_id):
+        store.put(DEPLOYMENT)
+        service = {
+            "apiVersion": "v1",
+            "kind": "Service",
+            "metadata": {"name": "web", "namespace": "default"},
+            "spec": {
+                "type": "LoadBalancer",
+                "clusterIP": "10.0.0.9",
+                "selector": {"app": "web"},
+                "ports": [{"name": "http", "port": 80, "targetPort": "http", "nodePort": 30080}],
+            },
+        }
+        store.put(service)
+        url = f"{API}/clusters/{cluster_id}/resources/services/default/web"
+        exposure = client.get(url).json()["exposure"]
+        assert exposure["selection"]["state"] == "none" and exposure["endpoints"]["state"] == "none"
+        assert exposure["address"]["state"] in {"pending", "no_controller"}
+        assert exposure["address"]["node_ports"] == [30080]
+
+        pod = {
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {"name": "web-1", "namespace": "default", "labels": {"app": "web"}},
+            "spec": {"containers": [{"name": "nginx", "ports": [{"name": "http", "containerPort": 8080}]}]},
+            "status": {"phase": "Running", "conditions": [{"type": "Ready", "status": "True"}]},
+        }
+        store.put(pod)
+        store.put({**pod, "metadata": {"name": "other", "namespace": "default", "labels": {"app": "db"}}})
+        slice_ = {
+            "apiVersion": "discovery.k8s.io/v1",
+            "kind": "EndpointSlice",
+            "metadata": {"name": "web-abc", "namespace": "default", "labels": {"kubernetes.io/service-name": "web"}},
+            "endpoints": [{"addresses": ["10.1.0.4"], "conditions": {"ready": True}}],
+        }
+        store.put(slice_)
+        store.put(
+            {**slice_, "metadata": {**slice_["metadata"], "name": "x", "labels": {"kubernetes.io/service-name": "x"}}}
+        )
+        detail = client.get(url).json()
+        exposure = detail["exposure"]
+        assert [p["name"] for p in exposure["selection"]["pods"]] == ["web-1"]
+        assert exposure["selection"]["state"] == "ready" and exposure["selection"]["missing_target_ports"] == []
+        assert exposure["endpoints"]["addresses"] == ["10.1.0.4"]
+        assert {"pods", "endpoints"} <= set(detail["coverage"]["sources"])
+
+        deployment = client.get(f"{API}/clusters/{cluster_id}/resources/deployments/default/web").json()
+        assert [(s["name"], s["type"]) for s in deployment["services"]] == [("web", "LoadBalancer")]
+
     def test_statefulset_detail_reports_identity_storage_and_retention(self, client, store, cluster_id):
         store.put(STATEFULSET)  # the fake store assigns generation 1, as observed
         url = f"{API}/clusters/{cluster_id}/resources/statefulsets/default/db"

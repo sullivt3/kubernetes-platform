@@ -621,6 +621,44 @@ def test_guided_form_kinds_create_through_the_shared_review(client, store, clust
     }
 
 
+def test_guided_service_creates_and_edits_through_the_shared_review(client, store, cluster_id):
+    """Shape produced by the shared Step 7 Service builder (standalone or Deployment-attached)."""
+    obj = {
+        "apiVersion": "v1",
+        "kind": "Service",
+        "metadata": {"name": "guided", "labels": {"app": "guided"}},
+        "spec": {
+            "type": "NodePort",
+            "selector": {"app": "guided"},
+            "ports": [
+                {"name": "http", "port": 80, "targetPort": "http"},
+                {"name": "dns", "port": 53, "protocol": "UDP"},
+            ],
+        },
+    }
+    data, planned = reviewed(client, cluster_id, body(obj))
+    assert planned.json()["results"][0]["action"] == "create"
+    assert execute(client, cluster_id, data).json()["ok"]
+    path = store.path_for({**obj, "metadata": {**obj["metadata"], "namespace": "default"}})
+    saved = store.objects[path]
+    # Simulate the allocations the API server makes, then edit from the cleaned live object.
+    saved["spec"].update(clusterIP="10.0.0.7", clusterIPs=["10.0.0.7"], ipFamilies=["IPv4"])
+    saved["spec"]["ports"][0]["nodePort"] = 30080
+    desired = copy.deepcopy(saved)
+    for key in ("uid", "resourceVersion", "creationTimestamp", "generation"):
+        desired["metadata"].pop(key, None)
+    desired["spec"]["type"] = "ClusterIP"
+    for port in desired["spec"]["ports"]:
+        port.pop("nodePort", None)
+    expected = {"uid": saved["metadata"]["uid"], "resource_version": saved["metadata"]["resourceVersion"]}
+    data, planned = reviewed(client, cluster_id, body(desired, expected_target=expected))
+    assert planned.json()["results"][0]["action"] == "update"
+    assert execute(client, cluster_id, data).json()["ok"]
+    actual = store.objects[path]
+    assert actual["spec"]["clusterIP"] == "10.0.0.7" and actual["spec"]["ipFamilies"] == ["IPv4"]
+    assert actual["spec"]["type"] == "ClusterIP" and all("nodePort" not in p for p in actual["spec"]["ports"])
+
+
 def test_owned_replicaset_edit_keeps_owner_and_needs_current_identity(client, store, cluster_id):
     obj = _guided("ReplicaSet")
     obj["metadata"]["ownerReferences"] = [

@@ -556,28 +556,21 @@ function buildBatch(f: WorkloadInput, original: Raw): Raw {
 /**
  * Companion Service on create: a Deployment's ClusterIP/NodePort/LoadBalancer Service for its
  * TCP/UDP container ports, or a StatefulSet's governing headless Service (clusterIP: None),
- * which gives each Pod a stable DNS name `<pod>.<service>.<namespace>.svc`.
+ * which gives each Pod a stable DNS name `<pod>.<service>.<namespace>.svc`. Both go through the
+ * same builder as the standalone Service form.
  */
-export function buildService(f: WorkloadInput): Raw | null {
+export function serviceFromWorkload(f: WorkloadInput): ServiceInput | null {
   const ports = f.containers.flatMap((c) => c.ports).filter((p) => p.containerPort && p.protocol !== "SCTP");
-  const servicePorts = ports.map((p) => ({ name: p.name || `p${p.containerPort}`, port: Number(p.containerPort), targetPort: p.name || Number(p.containerPort), ...(p.protocol !== "TCP" ? { protocol: p.protocol } : {}) }));
-  if (f.kind === "StatefulSet" && f.service === "Headless" && f.serviceName.trim()) {
-    return {
-      apiVersion: "v1", kind: "Service",
-      metadata: { name: f.serviceName.trim(), namespace: f.namespace, ...(f.labels.some((l) => l.key) ? { labels: kvMap(f.labels) } : {}) },
-      spec: { clusterIP: "None", selector: kvMap(f.selector), ...(servicePorts.length ? { ports: servicePorts } : {}) },
-    };
-  }
-  if (f.kind !== "Deployment" || f.service === "none" || f.service === "Headless") return null;
-  if (!ports.length) return null;
-  return {
-    apiVersion: "v1", kind: "Service",
-    metadata: { name: f.name, namespace: f.namespace, ...(f.labels.some((l) => l.key) ? { labels: kvMap(f.labels) } : {}) },
-    spec: {
-      type: f.service, selector: kvMap(f.selector),
-      ports: servicePorts,
-    },
-  };
+  const rows: ServicePortRow[] = ports.map((p) => ({ name: p.name || `p${p.containerPort}`, port: p.containerPort, targetPort: p.name || p.containerPort, protocol: p.protocol, nodePort: "" }));
+  const common = { ...newService(f.namespace), selector: f.selector, labels: f.labels, ports: rows };
+  if (f.kind === "StatefulSet" && f.service === "Headless" && f.serviceName.trim()) return { ...common, name: f.serviceName.trim(), type: "Headless" };
+  if (f.kind !== "Deployment" || f.service === "none" || f.service === "Headless" || !ports.length) return null;
+  return { ...common, name: f.name, type: f.service };
+}
+
+export function buildService(f: WorkloadInput): Raw | null {
+  const service = serviceFromWorkload(f);
+  return service ? buildServiceObject(service) : null;
 }
 
 /** YAML documents for review: the workload, plus an optional companion Service on create. */
@@ -661,6 +654,24 @@ export function kubernetesMinor(version: string | null | undefined): number | nu
 }
 
 export interface ValidationContext { kubernetesVersion?: string | null }
+
+/** Kubernetes 1.36 enables RelaxedServiceNameValidation by default: Service names may then start with a digit. */
+export const RELAXED_SERVICE_NAME_MIN_MINOR = 36;
+
+/**
+ * Service name check. A DNS-1035 label (starts with a letter) is valid everywhere; a DNS-1123 label
+ * starting with a digit is allowed only when the cluster reports 1.36 or later. An unknown
+ * version keeps the portable rule.
+ */
+export function serviceNameError(name: string, context: ValidationContext = {}): string | null {
+  if (DNS_1035.test(name)) return null;
+  if (!DNS.test(name)) return "Service name must be a lowercase DNS label: letters, digits and '-' (≤63 characters)";
+  const minor = kubernetesMinor(context.kubernetesVersion);
+  if (minor !== null && minor >= RELAXED_SERVICE_NAME_MIN_MINOR) return null;
+  return minor === null
+    ? `Service name starts with a digit, which needs Kubernetes 1.${RELAXED_SERVICE_NAME_MIN_MINOR} or later; the cluster's version is unknown here, so it must start with a letter`
+    : `Service name starts with a digit, which needs Kubernetes 1.${RELAXED_SERVICE_NAME_MIN_MINOR} or later; this cluster reports ${context.kubernetesVersion}, so it must start with a letter`;
+}
 
 export function validateWorkload(f: WorkloadInput, editing = false, context: ValidationContext = {}): string[] {
   const errors: string[] = [];
@@ -763,6 +774,11 @@ export function validateWorkload(f: WorkloadInput, editing = false, context: Val
     if (t.seconds && (t.effect !== "NoExecute" || !/^\d+$/.test(t.seconds))) errors.push("Toleration seconds need the NoExecute effect and a whole number");
   }
   if (!editing && f.kind === "Deployment" && f.service !== "none" && !buildService(f)) errors.push("A Service needs at least one TCP or UDP container port");
+  // The companion Service is named after the Deployment (or the governing Service name), so it
+  // follows the Service name rule for this cluster's version as well.
+  const companion = editing ? null : serviceFromWorkload(f);
+  const companionError = companion && DNS.test(companion.name) ? serviceNameError(companion.name, context) : null;
+  if (companionError) errors.push(`Companion ${companionError.charAt(0).toLowerCase()}${companionError.slice(1)}`);
   return errors;
 }
 
@@ -854,4 +870,188 @@ export function daemonSetEligibility(nodes: NodeInfo[], nodeSelector: KV[], tole
     (blocking.length ? tainted : eligible).push(node.name);
   }
   return { eligible, labelMismatch, tainted };
+}
+
+// --------------------------------------------------------------------------- Services
+
+export type ServiceType = "ClusterIP" | "Headless" | "NodePort" | "LoadBalancer";
+export interface ServicePortRow { name: string; port: string; targetPort: string; protocol: "TCP" | "UDP" | "SCTP"; nodePort: string; raw?: Raw }
+export interface ServiceInput {
+  name: string; namespace: string; type: ServiceType;
+  selector: KV[]; labels: KV[]; annotations: KV[]; ports: ServicePortRow[];
+  sessionAffinity: "None" | "ClientIP";
+  externalTrafficPolicy: "" | "Cluster" | "Local";
+  internalTrafficPolicy: "" | "Cluster" | "Local";
+  loadBalancerClass: string;
+  publishNotReadyAddresses: boolean;
+}
+
+/** Kubernetes' default NodePort range; a cluster can configure another, so the dry run decides. */
+export const NODE_PORT_RANGE: [number, number] = [30000, 32767];
+const DNS_1035 = /^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$/;
+const SERVICE_MANAGED = ["type", "clusterIP", "clusterIPs", "selector", "ports", "sessionAffinity", "externalTrafficPolicy", "internalTrafficPolicy", "loadBalancerClass", "publishNotReadyAddresses", "healthCheckNodePort", "allocateLoadBalancerNodePorts"];
+const SERVICE_ASSIGNED = ["ipFamilies", "ipFamilyPolicy", "healthCheckNodePort"];
+const PORT_FIELDS = ["name", "port", "targetPort", "protocol", "nodePort"];
+const isExternal = (type: ServiceType) => type === "NodePort" || type === "LoadBalancer";
+
+export function newService(namespace = "default"): ServiceInput {
+  return {
+    name: "", namespace, type: "ClusterIP", selector: [{ key: "app", value: "" }], labels: [], annotations: [],
+    ports: [{ name: "http", port: "80", targetPort: "", protocol: "TCP", nodePort: "" }],
+    sessionAffinity: "None", externalTrafficPolicy: "", internalTrafficPolicy: "", loadBalancerClass: "", publishNotReadyAddresses: false,
+  };
+}
+
+/**
+ * Read a live Service into the form. ExternalName and other unrepresented types are refused
+ * (YAML only); allocated cluster IPs, node ports and other spec fields are listed as kept.
+ */
+export function parseService(object: Raw): { input: ServiceInput; preserved: string[]; unsupported: string | null } {
+  const meta = obj(object.metadata), spec = obj(object.spec);
+  const rawType = str(spec.type) || "ClusterIP";
+  const headless = spec.clusterIP === "None";
+  const unsupported = rawType === "ExternalName"
+    ? "ExternalName Services are YAML-only here: they have no selector, ports or endpoints, only a DNS alias to another name."
+    : ["ClusterIP", "NodePort", "LoadBalancer"].includes(rawType) ? null : `Service type ${rawType} is not represented in this form; edit it in YAML.`;
+  const ports: ServicePortRow[] = arr(spec.ports).map((p) => {
+    const port = obj(p);
+    return { name: str(port.name), port: str(port.port), targetPort: str(port.targetPort), protocol: (str(port.protocol) || "TCP") as ServicePortRow["protocol"], nodePort: str(port.nodePort), raw: port };
+  });
+  const preserved = [
+    ...(!headless && spec.clusterIP ? [`spec.clusterIP ${str(spec.clusterIP)} (assigned by the cluster)`] : []),
+    ...SERVICE_ASSIGNED.filter((k) => spec[k] !== undefined).map((k) => `spec.${k} (assigned by the cluster)`),
+    ...Object.keys(spec).filter((k) => !SERVICE_MANAGED.includes(k) && !SERVICE_ASSIGNED.includes(k)).map((k) => `spec.${k}`),
+    ...ports.flatMap((p) => Object.keys(p.raw ?? {}).filter((k) => !PORT_FIELDS.includes(k)).map((k) => `spec.ports[${p.name || p.port}].${k}`)),
+  ];
+  return {
+    input: {
+      name: str(meta.name), namespace: str(meta.namespace) || "default", type: headless ? "Headless" : (rawType as ServiceType),
+      selector: kvRows(spec.selector), labels: kvRows(meta.labels), annotations: kvRows(meta.annotations), ports,
+      sessionAffinity: (str(spec.sessionAffinity) || "None") as ServiceInput["sessionAffinity"],
+      externalTrafficPolicy: str(spec.externalTrafficPolicy) as ServiceInput["externalTrafficPolicy"],
+      internalTrafficPolicy: str(spec.internalTrafficPolicy) as ServiceInput["internalTrafficPolicy"],
+      loadBalancerClass: str(spec.loadBalancerClass), publishNotReadyAddresses: spec.publishNotReadyAddresses === true,
+    },
+    preserved,
+    unsupported,
+  };
+}
+
+function servicePort(row: ServicePortRow, type: ServiceType): Raw {
+  const base = row.raw;
+  // A blank node port keeps the one the cluster already allocated; ClusterIP/headless drop it.
+  const nodePort = !isExternal(type) ? undefined : row.nodePort.trim() ? Number(row.nodePort) : base?.nodePort;
+  return assign(base, {
+    name: row.name.trim(),
+    port: Number(row.port),
+    targetPort: row.targetPort.trim() === "" ? undefined : intOrName(row.targetPort.trim()),
+    protocol: keepDefault(row.protocol, "TCP", base?.protocol),
+    nodePort,
+  });
+}
+
+/**
+ * Build a Service, merging onto the live object when editing: allocated cluster IPs, IP
+ * families and node ports are kept, fields the new type does not allow are removed, and every
+ * unrepresented field is carried through unchanged.
+ */
+export function buildServiceObject(s: ServiceInput, original?: Raw): Raw {
+  const base = original ? clone(original) : { apiVersion: "v1", kind: "Service" };
+  const meta = obj(base.metadata), spec = obj(base.spec);
+  const headless = s.type === "Headless";
+  const type = headless ? "ClusterIP" : s.type;
+  const wasHeadless = spec.clusterIP === "None";
+  const lb = type === "LoadBalancer";
+  const external = isExternal(s.type);
+  const managed: Raw = {
+    type: original ? type : headless ? undefined : type,
+    ...(headless ? { clusterIP: "None", ...(original && !wasHeadless ? { clusterIPs: undefined } : {}) } : wasHeadless ? { clusterIP: undefined, clusterIPs: undefined } : {}),
+    selector: kvMap(s.selector),
+    ports: s.ports.map((p) => servicePort(p, s.type)),
+    sessionAffinity: keepDefault(s.sessionAffinity, "None", spec.sessionAffinity),
+    externalTrafficPolicy: external ? s.externalTrafficPolicy || undefined : undefined,
+    internalTrafficPolicy: s.internalTrafficPolicy || undefined,
+    loadBalancerClass: lb ? s.loadBalancerClass.trim() || undefined : undefined,
+    publishNotReadyAddresses: keepDefault(s.publishNotReadyAddresses, false, spec.publishNotReadyAddresses),
+    ...(!(lb && s.externalTrafficPolicy === "Local") ? { healthCheckNodePort: undefined } : {}),
+    ...(!lb ? { allocateLoadBalancerNodePorts: undefined } : {}),
+  };
+  return assign(base, {
+    apiVersion: "v1", kind: "Service",
+    metadata: assign(meta, { name: s.name.trim(), namespace: s.namespace, labels: kvMap(s.labels), annotations: kvMap(s.annotations) }),
+    spec: assign(spec, managed),
+  });
+}
+
+/** Node ports already used by other Services, from list rows such as "80:30080/TCP". */
+export function usedNodePorts(rows: { name?: string; namespace?: string | null; ports?: unknown }[], self?: { name: string; namespace: string }): Map<number, string> {
+  const used = new Map<number, string>();
+  for (const row of rows) {
+    if (self && row.name === self.name && row.namespace === self.namespace) continue;
+    for (const text of arr(row.ports)) {
+      const match = /^\d+:(\d+)\//.exec(str(text));
+      if (match) used.set(Number(match[1]), `${row.namespace}/${row.name}`);
+    }
+  }
+  return used;
+}
+
+export function validateService(s: ServiceInput, editing = false, original?: Raw, context: ValidationContext = {}): string[] {
+  const errors: string[] = [];
+  // An existing Service's name cannot change and was already accepted by its cluster.
+  const nameError = editing ? null : serviceNameError(s.name, context);
+  if (nameError) errors.push(nameError);
+  if (!s.namespace) errors.push("Namespace is required");
+  const selectorRequired = !editing || Object.keys(obj(obj(original?.spec).selector)).length > 0;
+  if (selectorRequired && !s.selector.some((r) => r.key)) errors.push("Selector labels are required to choose Pods; selectorless Services with hand-made endpoints are YAML-only");
+  validateKVs("Selector", s.selector, errors, true);
+  validateKVs("Labels", s.labels, errors, true);
+  validateKVs("Annotations", s.annotations, errors, false);
+  if (!s.ports.length && s.type !== "Headless") errors.push("At least one port is required (only a headless Service may have none)");
+  if (s.ports.length > 1 && s.ports.some((p) => !p.name.trim())) errors.push("Every port needs a name when a Service has more than one port");
+  const names = s.ports.map((p) => p.name.trim()).filter(Boolean);
+  if (new Set(names).size !== names.length) errors.push("Port names must be unique");
+  if (names.some((n) => !DNS.test(n))) errors.push("Port names must be lowercase DNS labels");
+  const pairs = s.ports.map((p) => `${p.port}/${p.protocol}`);
+  if (new Set(pairs).size !== pairs.length) errors.push("Each port number and protocol pair can appear only once");
+  for (const p of s.ports) {
+    const label = p.name || p.port || "port";
+    if (!/^\d+$/.test(p.port) || Number(p.port) < 1 || Number(p.port) > 65535) errors.push(`Port ${label}: port must be 1–65535`);
+    if (p.targetPort.trim() && !portRef(p.targetPort.trim())) errors.push(`Port ${label}: target port must be 1–65535 or a container port name`);
+    // Node ports and the external traffic policy are dropped by the builder for other types.
+    if (isExternal(s.type) && p.nodePort.trim() && (!/^\d+$/.test(p.nodePort) || Number(p.nodePort) < 1 || Number(p.nodePort) > 65535)) errors.push(`Port ${label}: node port must be a number`);
+  }
+  const nodePorts = isExternal(s.type) ? s.ports.map((p) => p.nodePort.trim()).filter(Boolean) : [];
+  if (new Set(nodePorts).size !== nodePorts.length) errors.push("Node ports must be unique");
+  if (s.loadBalancerClass.trim() && !labelKeyValid(s.loadBalancerClass.trim())) errors.push("Load balancer class must be a qualified name such as example.com/internal");
+  return errors;
+}
+
+/**
+ * Fields Kubernetes refuses to change on an existing Service: the cluster IP (so switching
+ * between headless and a virtual IP needs a new Service) and a LoadBalancer's class.
+ */
+export function serviceImmutableChanges(base: Raw, next: Raw): string[] {
+  const a = obj(base.spec), b = obj(next.spec);
+  const changed: string[] = [];
+  if (a.clusterIP !== undefined && a.clusterIP !== "" && a.clusterIP !== b.clusterIP) changed.push("spec.clusterIP");
+  if (a.type === "LoadBalancer" && b.type === "LoadBalancer" && a.loadBalancerClass !== undefined && a.loadBalancerClass !== b.loadBalancerClass) changed.push("spec.loadBalancerClass");
+  return changed;
+}
+
+/** Prefill from a workload's "Create a Service" link: `selector=k=v,k2=v2` and `ports=name:port:target/PROTO;…`. */
+export function servicePrefill(params: URLSearchParams): Partial<ServiceInput> {
+  const prefill: Partial<ServiceInput> = {};
+  const name = params.get("name"), namespace = params.get("namespace"), selector = params.get("selector"), ports = params.get("ports");
+  if (name) prefill.name = name;
+  if (namespace) prefill.namespace = namespace;
+  if (selector) prefill.selector = selector.split(",").map((pair) => { const [key, ...rest] = pair.split("="); return { key, value: rest.join("=") }; }).filter((r) => r.key);
+  if (ports) {
+    prefill.ports = ports.split(";").filter(Boolean).map((text) => {
+      const [spec, proto] = text.split("/");
+      const [portName = "", port = "", target = ""] = spec.split(":");
+      return { name: portName, port, targetPort: target, protocol: (["TCP", "UDP", "SCTP"].includes(proto) ? proto : "TCP") as ServicePortRow["protocol"], nodePort: "" };
+    });
+  }
+  return prefill;
 }

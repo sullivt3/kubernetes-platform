@@ -90,7 +90,39 @@ export interface ResourceDetail {
   jobs?: ResourceRow[];
   stateful?: StatefulPrerequisites;
   outcome?: JobOutcome;
+  exposure?: ServiceExposure;
+  services?: SelectingService[];
 }
+
+/** Observed reachability of a Service (selected Pods, endpoints, addresses); nothing is probed. */
+export interface ServiceExposure {
+  type: string;
+  headless: boolean;
+  dns: string;
+  selector: Record<string, string>;
+  ports: { name?: string | null; port: number; target_port: number | string; protocol: string; node_port?: number | null }[];
+  selection: {
+    state: "ready" | "not_ready" | "none" | "manual" | "unknown" | "not_applicable";
+    message: string;
+    count?: number;
+    ready?: number;
+    pods?: { name: string; uid?: string; ready: boolean; phase?: string | null }[];
+    missing_target_ports?: string[];
+  };
+  endpoints: { state: "ready" | "not_ready" | "none" | "unknown" | "not_applicable"; message: string; ready?: number; not_ready?: number; terminating?: number; addresses?: string[] };
+  address: {
+    state: "assigned" | "pending" | "failed" | "no_controller" | "headless" | "external_name";
+    message: string;
+    addresses: string[];
+    cluster_ips?: string[];
+    node_ports?: number[];
+    external_ips?: string[];
+    load_balancer_class?: string | null;
+  };
+}
+
+/** A Service whose selector matches a workload's Pod template labels. */
+export interface SelectingService { name: string; uid?: string; type: string; headless: boolean }
 
 export interface PlanResult {
   kind: string;

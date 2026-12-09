@@ -232,6 +232,26 @@ class Fixtures(WORKSPACES["Fixtures"]):
             self.actions.append("suspend" if self.cron_suspended else "resume")
             route.fulfill(json={"suspend": self.cron_suspended, "active_jobs": ["nightly-28900000"]})
             return
+        if path.endswith("/resources/services/apps/web") and request.method == "GET":
+            route.fulfill(json=live_service())
+            return
+        if path.endswith("/resources/services/apps/alias") and request.method == "GET":
+            route.fulfill(json=external_service())
+            return
+        if path.endswith("/resources/deployments/apps/shop") and request.method == "GET":
+            route.fulfill(json=live_shop())
+            return
+        if path.endswith("/resources/services") and request.method == "GET":
+            rows = [{"name": "edge", "namespace": "apps", "uid": "edge-uid", "created": None, "labels": {}, "type": "NodePort", "ports": ["80:30080/TCP"]}]
+            route.fulfill(json={"items": rows, "coverage": WORKSPACES["coverage"](), "truncated": False})
+            return
+        if path.endswith("/resources/pods") and request.method == "GET":
+            rows = [
+                {"name": "web-1", "namespace": "apps", "uid": "p1", "created": None, "labels": {"app": "web"}, "ready": "1/1", "phase": "Running", "status": "Running"},
+                {"name": "web-2", "namespace": "apps", "uid": "p2", "created": None, "labels": {"app": "web"}, "ready": "0/1", "phase": "Running", "status": "Running"},
+            ]
+            route.fulfill(json={"items": rows, "coverage": WORKSPACES["coverage"](), "truncated": False})
+            return
         if path.endswith("/resources/storageclasses") and request.method == "GET":
             rows = [
                 {"name": "local-path", "namespace": None, "created": None, "default": True, "provisioner": "rancher.io/local-path"},
@@ -441,6 +461,65 @@ def live_cronjob(suspended):
     return detail
 
 
+LIVE_SERVICE = {
+    "apiVersion": "v1",
+    "kind": "Service",
+    "metadata": {"name": "web", "namespace": "apps", "labels": {"app": "web"}},
+    "spec": {
+        "type": "LoadBalancer",
+        "clusterIP": "10.0.0.9",
+        "clusterIPs": ["10.0.0.9"],
+        "ipFamilies": ["IPv4"],
+        "ipFamilyPolicy": "SingleStack",
+        "selector": {"app": "web"},
+        "sessionAffinity": "None",
+        "externalTrafficPolicy": "Cluster",
+        "allocateLoadBalancerNodePorts": True,
+        "loadBalancerClass": "example.com/internal",
+        "ports": [{"name": "http", "port": 80, "targetPort": "http", "protocol": "TCP", "nodePort": 30081}],
+    },
+}
+
+
+def live_service():
+    exposure = {
+        "type": "LoadBalancer", "headless": False, "dns": "web.apps.svc", "selector": {"app": "web"},
+        "ports": [{"name": "http", "port": 80, "target_port": "http", "protocol": "TCP", "node_port": 30081}],
+        "selection": {"state": "not_ready", "message": "2 Pod(s) match but none is ready (starting, or failing readiness checks)", "count": 2, "ready": 0,
+                      "pods": [{"name": "web-1", "uid": "p1", "ready": False, "phase": "Running"}], "missing_target_ports": ["http"]},
+        "endpoints": {"state": "none", "message": "No endpoints: connections to this Service fail", "ready": 0, "not_ready": 0, "terminating": 0, "addresses": []},
+        "address": {"state": "no_controller", "addresses": [], "cluster_ips": ["10.0.0.9"], "node_ports": [30081], "external_ips": [], "load_balancer_class": "example.com/internal",
+                    "message": "No external address after 600 s and no load-balancer controller events. Clusters without a cloud provider integration or a load-balancer implementation (for example MetalLB) leave LoadBalancer Services pending; the platform does not install one. Node ports 30081 still work."},
+    }
+    return _detail("Service", LIVE_SERVICE, "svc-uid", "13", exposure=exposure, capabilities={"scale": False, "restart": False, "delete": True, "namespaced": True})
+
+
+def external_service():
+    live = {"apiVersion": "v1", "kind": "Service", "metadata": {"name": "alias", "namespace": "apps"}, "spec": {"type": "ExternalName", "externalName": "db.example.com"}}
+    message = "DNS for alias.apps.svc returns a CNAME to db.example.com; no endpoints, ports or proxying"
+    exposure = {
+        "type": "ExternalName", "headless": False, "dns": "alias.apps.svc", "selector": {}, "ports": [],
+        "selection": {"state": "not_applicable", "message": "ExternalName Services do not select Pods"},
+        "endpoints": {"state": "not_applicable", "message": message},
+        "address": {"state": "external_name", "addresses": ["db.example.com"], "message": message},
+    }
+    return _detail("Service", live, "alias-uid", "3", exposure=exposure, capabilities={"scale": False, "restart": False, "delete": True, "namespaced": True})
+
+
+def live_shop():
+    live = {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {"name": "shop", "namespace": "apps"},
+        "spec": {
+            "replicas": 1,
+            "selector": {"matchLabels": {"app": "shop"}},
+            "template": {"metadata": {"labels": {"app": "shop"}}, "spec": {"containers": [{"name": "shop", "image": "shop:1.0", "ports": [{"name": "http", "containerPort": 8080}]}]}},
+        },
+    }
+    return _detail("Deployment", live, "shop-uid", "4", services=[], pods=[], capabilities={"scale": True, "restart": True, "delete": True, "namespaced": True})
+
+
 def reviewed_docs(fixture):
     return list(yaml.safe_load_all(fixture.reviews[-1]["manifest"]))
 
@@ -461,6 +540,16 @@ def run_forms(browser, role):
             for kind in ("pods", "replicasets", "deployments", "statefulsets", "daemonsets", "jobs", "cronjobs"):
                 page.goto(f"{BASE}/workloads/{kind}/new", wait_until="domcontentloaded")
                 expect(page.get_by_text("Access restricted", exact=True)).to_be_visible()
+            page.goto(f"{BASE}/networking/services/new", wait_until="domcontentloaded")
+            expect(page.get_by_text("Access restricted", exact=True)).to_be_visible()
+            page.goto(f"{BASE}/networking/services?cluster={A}&resource=web&resourceNamespace=apps&uid=svc-uid", wait_until="domcontentloaded")
+            dialog = page.get_by_role("dialog", name="Service web", exact=True)
+            expect(dialog.get_by_text("for example MetalLB", exact=False)).to_be_visible()
+            expect(dialog.get_by_role("tab", name="Edit form", exact=True)).to_have_count(0)
+            page.goto(f"{BASE}/workloads/deployments?cluster={A}&resource=shop&resourceNamespace=apps&uid=shop-uid", wait_until="domcontentloaded")
+            dialog = page.get_by_role("dialog", name="Deployment shop", exact=True)
+            expect(dialog.get_by_text("No Service in apps selects these Pods", exact=False)).to_be_visible()
+            expect(dialog.get_by_role("link", name="Create a Service for these Pods", exact=True)).to_have_count(0)
             page.goto(owned, wait_until="domcontentloaded")
             dialog = page.get_by_role("dialog", name="ReplicaSet owned-rs", exact=True)
             expect(dialog.get_by_role("link", name="Deployment/web", exact=True)).to_be_visible()
@@ -475,7 +564,7 @@ def run_forms(browser, role):
             expect(dialog.get_by_text("Suspending never stops a Job that is already running", exact=False)).to_be_visible()
             expect(dialog.get_by_role("button", name="Run now", exact=True)).to_have_count(0)
             assert not fixture.reviews and not fixture.executions and not fixture.actions
-            print("PASS viewer forms: create pages/edit form/Run now withheld; owner link, StatefulSet and CronJob panels kept; zero writes", flush=True)
+            print("PASS viewer forms: create pages/edit form/Run now withheld; owner link, StatefulSet, CronJob and Service panels kept; zero writes", flush=True)
             return
         # Standalone Pod with two regular containers.
         page.goto(f"{BASE}/workloads/pods/new", wait_until="domcontentloaded")
@@ -538,11 +627,14 @@ def run_forms(browser, role):
         assert edited["spec"]["selector"] == OWNED_RS["spec"]["selector"]
         run_step5_forms(page, fixture, stateful)
         run_step6_forms(page, fixture)
+        run_step7_forms(page, fixture)
         print(
             f"PASS {role} forms: two-container Pod, standalone ReplicaSet, Deployment+Service, owner acknowledgement, "
             "lossless identity-bound owned edit and accepted-vs-observed notice; StatefulSet+headless Service with claims, "
             "DaemonSet without replicas and node preview, StatefulSet identity/storage panel, immutable storage and OnDelete wording; "
-            "Job/CronJob forms, schedule validation, outcomes, linked Run now, truthful suspend and immutable Job template",
+            "Job/CronJob forms, schedule validation, outcomes, linked Run now, truthful suspend and immutable Job template; "
+            "standalone Service form, node port conflict, endpoint/address explanations, allocated-field edit, immutable cluster IP, "
+            "ExternalName YAML-only and Deployment-prefilled Service",
             flush=True,
         )
     finally:
@@ -702,6 +794,82 @@ def run_step6_forms(page, fixture):
     dialog.get_by_label("Image", exact=True).fill("migrate:1.1")
     expect(dialog.get_by_text("spec.template cannot be changed on an existing Job; create a new Job", exact=False)).to_be_visible()
     expect(dialog.get_by_role("button", name="Review YAML", exact=True)).to_be_disabled()
+
+
+def run_step7_forms(page, fixture):
+    """Step 7: standalone Service form, shared builder, observed endpoints/addresses and allocated fields."""
+    page.goto(f"{BASE}/networking/services/new", wait_until="domcontentloaded")
+    review = page.get_by_role("button", name="Review YAML", exact=True)
+    page.get_by_label("Name", exact=True).fill("1web")
+    # The fixture cluster reports no version, so the portable rule (leading letter) applies.
+    expect(page.get_by_text("version is unknown here, so it must start with a letter", exact=False)).to_be_visible()
+    expect(review).to_be_disabled()
+    page.get_by_label("Name", exact=True).fill("web")
+    page.get_by_label("value", exact=True).first.fill("web")
+    expect(page.get_by_role("status", name="Selector preview")).to_contain_text("2 Pod(s)")
+    expect(page.get_by_role("status", name="Selector preview")).to_contain_text("(1 ready)")
+    page.get_by_label("Target port", exact=True).fill("http")
+    page.get_by_role("button", name="Add port", exact=True).click()
+    page.get_by_label("Port name", exact=True).nth(1).fill("dns")
+    page.get_by_label("Service port", exact=True).nth(1).fill("53")
+    page.get_by_label("Port protocol", exact=True).nth(1).click()
+    page.get_by_role("option", name="UDP", exact=True).click()
+    page.get_by_label("Service type", exact=True).click()
+    page.get_by_role("option", name="NodePort (a port on every node)", exact=True).click()
+    page.get_by_label("Node port", exact=True).first.fill("30080")
+    expect(page.get_by_text("Node port 30080 is already used by Service apps/edge", exact=False)).to_be_visible()
+    page.get_by_label("Node port", exact=True).first.fill("")
+    review.click()
+    dry(page)
+    [svc] = reviewed_docs(fixture)
+    assert svc["kind"] == "Service" and svc["spec"]["type"] == "NodePort" and svc["spec"]["selector"] == {"app": "web"}, svc
+    assert svc["spec"]["ports"] == [{"name": "http", "port": 80, "targetPort": "http"}, {"name": "dns", "port": 53, "protocol": "UDP"}], svc
+    confirm_apply(page)
+    expect(page.get_by_text("Kubernetes accepted the Service. That does not show that Pods are selected", exact=False)).to_be_visible()
+    # Existing LoadBalancer Service: observed explanations, allocated fields kept, immutable cluster IP.
+    page.goto(f"{BASE}/networking/services?cluster={A}&resource=web&resourceNamespace=apps&uid=svc-uid", wait_until="domcontentloaded")
+    dialog = page.get_by_role("dialog", name="Service web", exact=True)
+    panel = dialog.get_by_role("region", name="Endpoints and addresses")
+    expect(panel.get_by_text("no controller", exact=True)).to_be_visible()
+    expect(panel.get_by_text("for example MetalLB", exact=False)).to_be_visible()
+    expect(panel.get_by_text("No endpoints: connections to this Service fail", exact=False)).to_be_visible()
+    expect(panel.get_by_text("Target port name(s) http are not declared", exact=False)).to_be_visible()
+    expect(panel.get_by_role("link", name="web-1", exact=True)).to_be_visible()
+    dialog.get_by_role("tab", name="Edit form", exact=True).click()
+    expect(dialog.get_by_text("spec.clusterIP 10.0.0.9 (assigned by the cluster)", exact=True)).to_be_visible()
+    expect(dialog.get_by_label("Load balancer class", exact=True)).to_be_disabled()
+    dialog.get_by_label("Service type", exact=True).click()
+    page.get_by_role("option", name="ClusterIP (virtual IP inside the cluster)", exact=True).click()
+    dialog.get_by_role("button", name="Review YAML", exact=True).click()
+    dry(dialog)
+    assert fixture.reviews[-1]["expected_target"] == {"uid": "svc-uid", "resource_version": "13"}
+    [edited] = reviewed_docs(fixture)
+    spec = edited["spec"]
+    assert spec["type"] == "ClusterIP" and spec["clusterIP"] == "10.0.0.9" and spec["ipFamilies"] == ["IPv4"], spec
+    assert "nodePort" not in spec["ports"][0] and "loadBalancerClass" not in spec and "externalTrafficPolicy" not in spec, spec
+    dialog.get_by_role("button", name="Back to the form", exact=True).click()
+    dialog.get_by_label("Service type", exact=True).click()
+    page.get_by_role("option", name="Headless (no virtual IP; DNS returns Pod addresses)", exact=True).click()
+    expect(dialog.get_by_text("spec.clusterIP cannot be changed on an existing Service", exact=False)).to_be_visible()
+    expect(dialog.get_by_role("button", name="Review YAML", exact=True)).to_be_disabled()
+    # ExternalName stays YAML-only.
+    page.goto(f"{BASE}/networking/services?cluster={A}&resource=alias&resourceNamespace=apps&uid=alias-uid", wait_until="domcontentloaded")
+    dialog = page.get_by_role("dialog", name="Service alias", exact=True)
+    expect(dialog.get_by_text("returns a CNAME to db.example.com", exact=False).first).to_be_visible()
+    dialog.get_by_role("tab", name="Edit form", exact=True).click()
+    expect(dialog.get_by_text("ExternalName Services are YAML-only here", exact=False)).to_be_visible()
+    # Deployment without a Service: prefilled create link through the same builder.
+    page.goto(f"{BASE}/workloads/deployments?cluster={A}&resource=shop&resourceNamespace=apps&uid=shop-uid", wait_until="domcontentloaded")
+    dialog = page.get_by_role("dialog", name="Deployment shop", exact=True)
+    expect(dialog.get_by_text("No Service in apps selects these Pods", exact=False)).to_be_visible()
+    dialog.get_by_role("link", name="Create a Service for these Pods", exact=True).click()
+    expect(page.get_by_text("Prefilled from Deployment/shop", exact=False)).to_be_visible()
+    expect(page.get_by_label("Name", exact=True)).to_have_value("shop")
+    page.get_by_role("button", name="Review YAML", exact=True).click()
+    dry(page)
+    [attached] = reviewed_docs(fixture)
+    assert attached["metadata"]["namespace"] == "apps" and attached["spec"]["selector"] == {"app": "shop"}, attached
+    assert attached["spec"]["ports"] == [{"name": "http", "port": 8080, "targetPort": "http"}], attached
 
 
 def edit(page, text):

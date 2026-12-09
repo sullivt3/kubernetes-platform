@@ -9,7 +9,8 @@ in `53cb885`, the Step 2 implementation baseline.
 **Step 4: complete — shared Pod/Deployment/ReplicaSet forms, lossless edits and owner acknowledgement recorded below.**
 **Step 5: complete — StatefulSet/DaemonSet forms and observed rollout recorded below (04d pending Step 13).**
 **Step 6: complete — Job/CronJob forms, run feedback and observed outcomes recorded below.**
-**Steps 7–14: unstarted. Phase 2 functional acceptance remains open.**
+**Step 7: complete — Service form, shared builder, allocated-field edits and observed endpoints/addresses recorded below (06d live connectivity pending Step 13).**
+**Steps 8–14: unstarted. Phase 2 functional acceptance remains open.**
 
 Thomas authorized establishing this checklist. This step inspected source and
 existing tests; it did not implement application behavior, execute those tests,
@@ -39,7 +40,7 @@ records bounded live validation; Step 14 reconciles the final evidence matrix.
 | P2-03 Pods, Deployments, ReplicaSets / original + forms carryover | [Shared form](../frontend/features/workloads/deployment-form.tsx), [builder/parser](../frontend/features/workloads/deployment-manifest.ts), [frontend tests](../frontend/tests/workloads.test.ts) | Step 4 (complete): shared multi-container form, direct Pod/standalone ReplicaSet, lossless edits and ownership handling |
 | P2-04 StatefulSets, DaemonSets / original + forms carryover | [Shared form](../frontend/features/workloads/deployment-form.tsx), [builder/parser](../frontend/features/workloads/deployment-manifest.ts), [rollout/prerequisites](../backend/app/modules/workloads/service.py) | Step 5 (04a–04c complete): StatefulSet/DaemonSet forms, observed rollout and storage/service prerequisites; 04d real PVC evidence pending Step 13 |
 | P2-05 Jobs, CronJobs / original + forms carryover | [Shared form](../frontend/features/workloads/deployment-form.tsx), [builder/schedule validation](../frontend/features/workloads/deployment-manifest.ts), [outcome/trigger/suspend](../backend/app/modules/workloads/service.py) | Step 6 (05a–05d complete): Job/CronJob forms, schedule/timeZone validation, trigger identity, suspend scope, observed outcomes and template immutability |
-| P2-06 Services / original + forms carryover | Deployment builder optional Service and resource detail | Step 7: standalone/shared form, allocated fields and actual endpoints |
+| P2-06 Services / original + forms carryover | [Service form](../frontend/features/workloads/service-form.tsx), [shared builder](../frontend/features/workloads/deployment-manifest.ts), [exposure](../backend/app/modules/workloads/summaries.py) | Step 7 (06a–06c complete): shared Service builder, allocated-field edits, immutable cluster IP refusal and observed endpoints/addresses; 06d live connectivity pending Step 13 |
 | P2-07 ConfigMaps, Secrets / original + forms carryover | Service redaction/reveal, edit cleaning, Secret tests | Step 8: common forms, explicit key intent and sensitive editing/review |
 | P2-08 Explorer backend / generic API carryover | Apply discovery; [CRD service](../backend/app/modules/kubernetes/custom_resources.py), [CRD tests](../backend/tests/test_custom_resources.py) | Step 9: served catalog, bounded access and policy parity; discovery resolution alone is insufficient |
 | P2-09 Explorer UI / generic API and forms carryover | [CRD explorer](../frontend/features/custom-resources/explorer.tsx), [provider schema form](../frontend/components/common/schema-form.tsx), [schema tests](../frontend/tests/schema-form.test.ts) | Step 10: generic catalog workspace, declared structural subset and lossless fallback |
@@ -230,10 +231,10 @@ mapping and Step 13 supplies live evidence where the gate below requires it.
 
 ### P2-06 Services — Step 7
 
-- [ ] **06a:** Standalone and Deployment-attached creation share the declared Service builder, selectors, named/numeric ports/protocols and supported types/headless behavior.
-- [ ] **06b:** Editing preserves allocated fields; invalid type/port/immutable transitions surface API conflicts without hidden recreation.
-- [ ] **06c:** Endpoints and assigned/pending addresses are observed independently of submission; missing LoadBalancer infrastructure is explained without installation.
-- [ ] **06d:** Live selected-Pod connectivity is checked in the disposable fixture; no-endpoint/mismatched selector and ExternalName YAML-only states are demonstrated with controlled fixtures where appropriate.
+- [x] **06a:** Standalone and Deployment-attached creation share the declared Service builder, selectors, named/numeric ports/protocols and supported types/headless behavior.
+- [x] **06b:** Editing preserves allocated fields; invalid type/port/immutable transitions surface API conflicts without hidden recreation.
+- [x] **06c:** Endpoints and assigned/pending addresses are observed independently of submission; missing LoadBalancer infrastructure is explained without installation.
+- [ ] **06d:** Live selected-Pod connectivity is checked in the disposable fixture; no-endpoint/mismatched selector and ExternalName YAML-only states are demonstrated with controlled fixtures where appropriate. *(Pending: live selected-Pod connectivity requires Step 13's live gate. Step 7 demonstrates the no-endpoint, unready, undeclared-target-port and ExternalName YAML-only states with unit and fixture evidence only.)*
 
 ### P2-07 Configuration and Secrets — Step 8
 
@@ -261,7 +262,7 @@ mapping and Step 13 supplies live evidence where the gate below requires it.
 - [ ] **10a:** Scale/restart/Deployment history/rollback target current identity and supported revisions; actual generation/rollout progress is shown separately from request success.
 - [ ] **10b:** HPA/owner conflicts are visible; no forced takeover or misleading replica control for unsupported kinds.
 - [ ] **10c:** Trigger/suspend and controller mutations follow common authorization, confirmation, review and audit rules from every entry point.
-- [ ] **10d:** Controlled failing rollout, stale target, denied action and retry cases preserve truthful outcomes without duplicate unintended work.
+- [ ] **10d:** Controlled failing rollout, stale target, denied action and retry cases preserve truthful outcomes without duplicate unintended work. A Kubernetes rejection at apply, such as an out-of-range node port that passed its dry run (Step 7 live finding), shows the failing field and reason without submitted values.
 
 ### P2-11 Logs — Step 11
 
@@ -336,19 +337,20 @@ for inspection. A maintained browser acceptance runner must label fake vs real d
 
 ## Closure boundary and next authorized work
 
-Steps 1–6 are complete: the acceptance contract, four core-workspace criteria, four
+Steps 1–7 are complete: the acceptance contract, four core-workspace criteria, four
 shared-mutation criteria, four shared-container-form criteria, three StatefulSet/
-DaemonSet criteria and four batch-workload criteria have mapped evidence below. P2-04d
-(real PVC persistence) waits for the Step 13 live gate. The other 37 criteria remain
-unchecked, including features with existing foundations. The next proposed step is
-Step 7, Service forms; **do not begin it without Thomas's instruction**.
+DaemonSet criteria, four batch-workload criteria and three Service criteria have mapped
+evidence below. P2-04d (real PVC persistence) and P2-06d (live Service connectivity) wait
+for the Step 13 live gate. The other 34 criteria remain unchecked, including features
+with existing foundations. The next proposed step is Step 8, ConfigMap and Secret forms;
+**do not begin it without Thomas's instruction**.
 
 Phase 1 stays closed under its existing contract. Full OpenAPI/operator-specific
 wizards, arbitrary auth plugins, new infrastructure/providers/controllers, writable
 Command Center profiles, storage migration/Velero restore qualification, notifications,
 physical HA certification and production release gates are separate. Independent
 backup replication remains deferred and validated backup schedules remain paused.
-Step 6 was committed and pushed to branch `claude` on instruction; it is not merged.
+Step 6 was committed and pushed to branch `claude` on instruction; it is not merged. No commit or push is included in Step 7.
 
 ## Step 2 completion evidence — December 8, 2026
 
@@ -750,3 +752,180 @@ Live-drill scripts and the mutating OIDC harness were deliberately not run.
 
 API, worker/beat and backup schedules were untouched. No live Fedora workload mutation/
 drill, access grant, dependency or migration change is included.
+
+## Step 7 completion evidence — December 9, 2026
+
+Implemented P2-06a–06c on branch `claude`, committed on instruction. A new create route,
+`/networking/services/new` (permission `clusters.write`), and a **New Service** list header
+button open the standalone form; existing Services gain the **Edit form** tab for users who
+can write. P2-06d (live selected-Pod connectivity) is not claimed.
+
+**One builder.** `buildServiceObject` in the shared manifest module builds every Service:
+the standalone form, a Deployment's optional Service and a StatefulSet's governing headless
+Service (`serviceFromWorkload` maps the workload's selector, labels and TCP/UDP container
+ports onto the same input). Fields: name (DNS-1035, or a leading digit on Kubernetes 1.36+), namespace, type (ClusterIP, headless,
+NodePort, LoadBalancer), selector, labels, annotations, ports (name, port, numeric or named
+target port, TCP/UDP/SCTP, node port), session affinity, external and internal traffic
+policy, load-balancer class and publish-not-ready addresses. Validation covers names, a
+required selector on create, port names when there are several, unique names and
+port/protocol pairs, target-port syntax, node-port numbers and the class format. A live
+selector preview counts matching and ready Pods in the namespace, and node ports already
+used by another Service are flagged before the dry run. ExternalName and selectorless
+Services are YAML-only: the edit form says so instead of opening.
+
+**Allocated fields and immutability.** Edits merge onto the cleaned live object: the cluster
+IP(s), IP families and other unrepresented fields are listed as kept, and a blank node port
+keeps the allocated one. Changing between ClusterIP, NodePort and LoadBalancer keeps the
+cluster IP and removes node ports, health-check node port, traffic policy, class and
+node-port allocation that the new type cannot carry. Switching to or from headless changes
+`spec.clusterIP`, and changing a LoadBalancer's class is refused too; both are blocked with
+"create a new Service instead (no hidden replacement)".
+
+**Observed exposure (backend).** Service detail adds `exposure` from `summaries.service_exposure`:
+Pods matched by the selector (listed with readiness; `manual` without a selector),
+named target ports no selected Pod declares, EndpointSlice endpoints (ready, not ready,
+terminating) and the address: cluster IP, node ports, an assigned LoadBalancer address,
+`failed` from controller events, or `no_controller` when there is no address and no
+controller events after 120 s (never concluded when events are unreadable). Pods and
+EndpointSlices are separate coverage sources. Deployment, StatefulSet, DaemonSet and
+ReplicaSet detail add `services`, the Services whose selector matches the Pod template.
+
+**UI wording.** Applying a Service says acceptance does not show selected Pods, ready
+endpoints, DNS or an external address. The **Endpoints and addresses** panel shows each
+state with its explanation and links selected Pods; a LoadBalancer without an implementation
+names cloud integrations and MetalLB, says the platform does not install one and lists the
+working node ports. Workload details list the selecting Services, or offer **Create a
+Service for these Pods**, which opens the form prefilled with the selector and named ports.
+
+Evidence for **06a**: unit tests show the Deployment and StatefulSet companion Services equal
+the standalone builder's output and build each type with named/numeric targets and
+protocols; a backend regression creates a two-port NodePort Service through the shared
+review; the browser creates a standalone Service and a Deployment-prefilled one through the
+same review. **06b**: unit tests round-trip a live LoadBalancer Service exactly, keep the
+allocated node port and cluster IP, drop type-specific fields on LoadBalancer→ClusterIP,
+validate that switch, and refuse headless↔virtual IP and class changes; a backend
+regression edits a Service to ClusterIP keeping its cluster IP and IP families; the browser
+checks the kept-fields note, the locked class, the identity-bound edit review and the
+refused headless switch. **06c**: backend tests cover every selection, endpoint and address
+state, including unreadable reads, fresh vs. controller-less LoadBalancers, failure and
+progress events, and API detail with selector-filtered Pods and EndpointSlices; the browser
+checks the no-controller, no-endpoint and undeclared-target-port explanations. **06d is not
+claimed**: no-endpoint, unready, undeclared-port and ExternalName YAML-only states are shown
+with unit/fixture evidence only; live connectivity belongs to Step 13.
+
+Validation observed:
+- **Backend:** the full suite against `kplatform_test` gave 1,499 passed, 0 failed
+  (1 warning: the existing Starlette deprecation notice), in 38m47s. Ruff check, Ruff
+  format (293 files) and Mypy (222 files) were clean. New: the exposure-state unit test, the
+  Service detail/attachment API test and the guided Service review test.
+- **Frontend:** typecheck, lint and 104 Vitest cases across 15 files, 6 of them new Service
+  cases. The first candidate's browser run found that switching a live LoadBalancer Service
+  to ClusterIP left Review disabled, because validation still checked node ports and traffic
+  policy that the builder drops; those checks were limited to NodePort/LoadBalancer, a unit
+  test was added, and the image was rebuilt. The Linux check image
+  `kplatform-test-ui:phase2-step7` then passed typecheck, lint, the 104 tests and the
+  production build, which includes the new route.
+- **Browser, temporary candidate on `127.0.0.1:3001`:** the maintained mutation/form runner,
+  extended with the Step 7 journeys, and the Step 2 workspace runner passed for
+  administrator/operator/viewer (the viewer sees no create page, edit form or prefilled
+  create link). Every API request was intercepted, and writes touched only synthetic
+  fixture memory. The candidate was then removed.
+
+**UI refresh, Help and regression (same day).** The guide source gained a "Services: create,
+edit and check endpoints" section, and its capability-map and workload text were updated.
+The PDF was re-rendered as a tagged PDF with outline, and `scripts/generate-help-guide.py`
+regenerated `guide.json` and the served PDF (23 topics, 81 sections). After the backend
+suite passed, the local test UI was replaced with `kplatform-test-ui:phase2-step7` (same
+port, memory and restart settings). The previous container was stopped as
+`kplatform-test-ui-rollback-step6`, and its image remains available; the stopped Step 5
+rollback container was removed (its image remains). API readiness through the UI proxy
+reported the database, Redis, workers and the secret store healthy. Against `localhost:3000`:
+- the Phase 1 UI suite's first run passed administrator and operator, but the viewer timed
+  out after 5 s waiting for the replaced-object notice after a reload; an unchanged rerun
+  passed all three roles (real OIDC sign-in with existing test accounts, synthetic resource
+  responses, browser writes blocked);
+- a fixture Help check found the StatefulSet, Jobs/CronJobs and Services sections by search
+  for administrator and viewer;
+- the served PDF matched the repository copy.
+
+The maintained live-drill scripts and the mutating OIDC harness were not run.
+
+**Local API restart (same day).** The local API process had been running since December 8,
+older than the Steps 4–7 backend changes, so the refreshed UI was talking to an outdated
+backend. With the platform idle (no active operations or open Command Center sessions,
+backup schedules paused), the API alone was restarted with its usual command, settings and
+log, under the user's standing approval. Its readiness was healthy. The Phase 1 UI suite and
+the Help check then passed again against the matched backend. Worker and beat were not
+restarted.
+
+**Level 1 live dry run, Steps 2–7 (same day, authorized).** A private driver ran Phase 1-style
+bounded checks against the Fedora `test-cluster` (Kubernetes v1.37.2, 2 Ready nodes,
+17 active Pods). Nothing was applied: every write was a server dry run through the
+platform's review endpoint.
+- **Owned, scoped identity.** The driver created a labelled temporary Namespace and
+  ServiceAccount, plus a read-only ClusterRole and a namespaced Role allowing
+  get/list/create/patch on eight workload kinds, each with its binding. A 15-minute
+  TokenRequest was held in memory and imported as a temporary platform registration.
+  SelfSubjectAccessReviews confirmed that create and patch were allowed in the fixture
+  namespace. They also confirmed that the following were refused: delete there, create in
+  `default`, patch in `kube-system`, and reading Secrets.
+- **Step 2 reads.** Lists and details for Pods (17), Deployments (7), ReplicaSets (24),
+  DaemonSets (3), Services (7) and the empty StatefulSet, Job and CronJob kinds. Every detail
+  matched its list row's UID.
+- **Observed state.** `kube-dns` reported selection, endpoints and address as ready, ready
+  (2 endpoints) and assigned, with complete Pod and EndpointSlice coverage. The ten live
+  Deployments and DaemonSets reported rollout complete, and each Deployment listed the
+  Services that select it. The browser showed the kube-dns endpoints panel and the coredns
+  Services region.
+- **Lossless round trip.** All 58 live workload and Service objects parsed into the forms and
+  rebuilt unchanged, with no immutable-field change and none skipped.
+- **Server dry runs.** The real form builders produced the following, and each passed the
+  form and the server dry run as a create: a two-container Pod, a Deployment with a NodePort
+  Service, a ReplicaSet, a StatefulSet with a headless Service and claim template, a
+  DaemonSet, a Job, a CronJob with a time zone, and ClusterIP (named target), headless and
+  LoadBalancer Services. Kubernetes refused a minute-61 schedule, an unknown time zone and
+  a Job with `restartPolicy: Always`; the form also refuses the first and third. Two Service
+  cases were accepted by the server:
+  - **Node port 80.** The API server uses the default 30000–32767 range (a read-only check
+    of its flags), but Kubernetes checks the range only when it allocates a port, so a dry
+    run accepts it and only apply fails. The form's warning had said the dry run refuses it.
+    It was corrected, along with the Help text, and the image was rebuilt as
+    `kplatform-test-ui:phase2-step7b`.
+  - **`1web`.** Kubernetes accepts Service names that start with a digit from 1.36, where
+    `RelaxedServiceNameValidation` is on by default (alpha and off by default in 1.34–1.35).
+    At the user's request, the form now follows the cluster's reported version. On 1.36 and
+    later it allows a leading digit. On earlier versions, or when the version is unknown, it
+    requires a leading letter. The same rule covers a Deployment's or StatefulSet's companion
+    Service, and edits do not re-check an existing name.
+- **Roles.** Operators could dry-run; viewers received 403.
+- **Cleanup.** No object persisted in the fixture namespace. The driver removed the
+  registration and deleted the owned objects with UID preconditions. The original
+  connection was unchanged, 2 nodes were Ready, and the active Pod UID set equalled the
+  baseline (17 healthy). A first attempt stopped in preflight before creating anything, on a
+  driver import error. A second run passed everything except the two Service cases above.
+  A rerun with documented expectations passed with no findings.
+
+After the wording fix, frontend checks (typecheck, lint, 104 tests) and the
+`phase2-step7b` Linux image passed. Both maintained browser runners passed for all three
+roles on a temporary candidate, and the local UI was swapped to `phase2-step7b`.
+
+The version-aware Service name rule followed. `serviceNameError` in the shared module is used by
+`validateService` (on create) and by `validateWorkload` (for companion Services), and the form
+passes the cluster's reported version. Frontend checks passed, now with 105 tests including
+a version-matrix test. The `phase2-step7c` image passed as well. The mutation runner's
+name assertion was updated to the new message, and both runners then passed for all three
+roles on a temporary candidate. The local UI now runs `phase2-step7c`, with the previous
+container stopped as `kplatform-test-ui-rollback-step7b`; the `rollback-step7a`
+container was removed. The Help guide gained the name rule and was regenerated, the Help
+check passed, and the served PDF matched the repository copy.
+
+One rerun of the live driver stopped in preflight because the Fedora host was unreachable,
+before creating anything. After the user brought the host back, the final rerun passed with
+no findings on v1.37.2. The form and the server both accepted `1web`, and every other result
+matched the run above: 58-object lossless round trip, the same creates and refusals, and
+roles. Cleanup returned the cluster to baseline: 2 Ready nodes, the active Pod UID set
+unchanged (17 healthy), and the original connection unchanged.
+
+Worker, beat and backup schedules were untouched. No live Fedora workload was mutated, and
+no persistent access grant, dependency or migration change is included. P2-06d belongs to
+Step 13.

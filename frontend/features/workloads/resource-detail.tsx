@@ -37,6 +37,7 @@ import {
   type ResourceDetail,
   type ResourceKind,
   type JobOutcome,
+  type ServiceExposure,
   type StatefulPrerequisites,
   type TriggerResult,
 } from "@/lib/api/workloads";
@@ -45,6 +46,7 @@ import { JobOutcomeBadge, KIND_CONFIG, RolloutBadge } from "./kinds";
 import { PodLogs, PodTerminal } from "./pod-io";
 import { YamlApplyPanel } from "./yaml-apply";
 import { WorkloadForm } from "./deployment-form";
+import { ServiceForm } from "./service-form";
 import { controllerOwner, editBase, type WorkloadKind } from "./deployment-manifest";
 
 const FORM_KIND: Partial<Record<ResourceKind, WorkloadKind>> = { pods: "Pod", deployments: "Deployment", replicasets: "ReplicaSet", statefulsets: "StatefulSet", daemonsets: "DaemonSet", jobs: "Job", cronjobs: "CronJob" };
@@ -275,6 +277,57 @@ function CronJobPanel({ detail }: { detail: ResourceDetail }) {
   );
 }
 
+const SELECTION_TONE: Record<ServiceExposure["selection"]["state"], string> = { ready: "", not_ready: "text-amber-300", none: "text-amber-300", manual: "text-muted-foreground", unknown: "text-muted-foreground", not_applicable: "text-muted-foreground" };
+const ADDRESS_TONE: Record<ServiceExposure["address"]["state"], "success" | "warning" | "danger" | "neutral" | "info"> = { assigned: "success", pending: "info", failed: "danger", no_controller: "warning", headless: "neutral", external_name: "neutral" };
+const ENDPOINT_TONE: Record<ServiceExposure["endpoints"]["state"], "success" | "warning" | "danger" | "neutral"> = { ready: "success", not_ready: "warning", none: "danger", unknown: "neutral", not_applicable: "neutral" };
+
+/** Observed Service reachability: selected Pods, endpoints and addresses, never inferred from apply. */
+function ServicePanel({ clusterId, detail, exposure: e }: { clusterId: string; detail: ResourceDetail; exposure: ServiceExposure }) {
+  const namespace = detail.summary.namespace ?? "default";
+  const missing = e.selection.missing_target_ports ?? [];
+  return (
+    <section aria-label="Endpoints and addresses" className="space-y-3 rounded-md border border-border/60 p-3">
+      <p className="font-medium">Endpoints and addresses</p>
+      <p className="flex flex-wrap items-center gap-2"><span className="text-muted-foreground">Address</span> <StatusPill tone={ADDRESS_TONE[e.address.state]}>{e.address.state.replace("_", " ")}</StatusPill> <span className={e.address.state === "no_controller" || e.address.state === "failed" ? "text-amber-300" : ""}>{e.address.message}</span></p>
+      {e.address.load_balancer_class && <p className="text-xs text-muted-foreground">Load balancer class {e.address.load_balancer_class}: only the controller for that class assigns an address.</p>}
+      <p className="flex flex-wrap items-center gap-2"><span className="text-muted-foreground">Endpoints</span> <StatusPill tone={ENDPOINT_TONE[e.endpoints.state]}>{e.endpoints.state.replace("_", " ")}</StatusPill> {e.endpoints.message}{e.endpoints.addresses?.length ? <span className="font-mono text-xs">({e.endpoints.addresses.join(", ")})</span> : null}</p>
+      {(e.endpoints.not_ready || e.endpoints.terminating) ? <p className="text-xs text-muted-foreground">{e.endpoints.not_ready ?? 0} not ready, {e.endpoints.terminating ?? 0} terminating.</p> : null}
+      <div>
+        <p className={SELECTION_TONE[e.selection.state]}>Selected Pods: {e.selection.message}</p>
+        {e.selection.pods && e.selection.pods.length > 0 && (
+          <ul className="mt-1 flex flex-wrap gap-2 text-xs">
+            {e.selection.pods.map((p) => <li key={p.name}><Link className="font-mono underline" href={workloadHref(clusterId, "Pod", { namespace, name: p.name, uid: p.uid })!}>{p.name}</Link> <StatusPill tone={p.ready ? "success" : "warning"}>{p.ready ? "ready" : p.phase ?? "not ready"}</StatusPill></li>)}
+          </ul>
+        )}
+      </div>
+      {missing.length > 0 && <p className="text-amber-300">Target port name(s) {missing.join(", ")} are not declared by any selected Pod&apos;s containers, so those ports get no endpoints. Use a number or a declared port name.</p>}
+      <p className="text-xs text-muted-foreground">Observed from the Service, its EndpointSlices and its events. DNS resolution, network policies and routing from outside the cluster are not tested here.</p>
+    </section>
+  );
+}
+
+/** Services selecting a workload's Pods, with a prefilled create link when there are none. */
+function WorkloadServices({ clusterId, detail, canWrite }: { clusterId: string; detail: ResourceDetail; canWrite: boolean }) {
+  const namespace = detail.summary.namespace ?? "default";
+  const spec = (detail.object.spec ?? {}) as { selector?: { matchLabels?: Record<string, string> }; template?: { spec?: { containers?: { ports?: { name?: string; containerPort?: number; protocol?: string }[] }[] } } };
+  const selector = Object.entries(spec.selector?.matchLabels ?? {}).map(([k, v]) => `${k}=${v}`).join(",");
+  const ports = (spec.template?.spec?.containers ?? []).flatMap((c) => c.ports ?? []).filter((p) => p.containerPort && p.protocol !== "SCTP")
+    .map((p) => `${p.name || `p${p.containerPort}`}:${p.containerPort}:${p.name || p.containerPort}/${p.protocol || "TCP"}`).join(";");
+  const href = `/networking/services/new?${new URLSearchParams({ cluster: clusterId, namespace, name: detail.summary.name ?? "", selector, ports, from: `${detail.kind}/${detail.summary.name}` })}`;
+  if (detail.coverage?.sources.services?.state === "unavailable") return <p className="text-sm text-muted-foreground">Services could not be read; see coverage above.</p>;
+  return (
+    <section aria-label="Services" className="space-y-1 text-sm">
+      <p className="font-medium">Services selecting these Pods</p>
+      {detail.services!.length ? (
+        <ul className="flex flex-wrap gap-3">
+          {detail.services!.map((s) => <li key={s.name}><Link className="font-mono text-xs underline" href={workloadHref(clusterId, "Service", { namespace, name: s.name, uid: s.uid })!}>{s.name}</Link> <span className="text-xs text-muted-foreground">{s.headless ? "headless" : s.type}</span></li>)}
+        </ul>
+      ) : <p className="text-muted-foreground">No Service in {namespace} selects these Pods, so they have no stable in-cluster name or address.</p>}
+      {canWrite && selector && <Button asChild size="sm" variant="outline"><Link href={href}>Create a Service for these Pods</Link></Button>}
+    </section>
+  );
+}
+
 function Overview({ detail }: { detail: ResourceDetail }) {
   const skip = new Set(["name", "namespace", "labels", "rollout", "problem", "owners"]);
   const entries = Object.entries(detail.summary).filter(([k, v]) => !skip.has(k) && v !== null && v !== undefined && !(typeof v === "object" && !Array.isArray(v)));
@@ -407,12 +460,13 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
   const owner = d && (kind === "pods" || kind === "replicasets") ? controllerOwner(d.object) : null;
   const ownerGate = Boolean(canWrite && owner && !ownerAck);
   const formKind = canWrite && !config.inspectOnly ? FORM_KIND[kind] : undefined;
-  const base = d && formKind ? editBase(d.yaml) : null;
+  const serviceForm = canWrite && !config.inspectOnly && kind === "services";
+  const base = d && (formKind || serviceForm) ? editBase(d.yaml) : null;
   const gateNotice = owner && <p role="status" className="text-sm text-amber-300">Acknowledge the {owner.kind}/{owner.name} ownership notice above before changing this object directly.</p>;
   const availableTabs = ["overview", "yaml", ...(!config.inspectOnly ? ["events"] : []),
     ...(isPod ? ["logs", ...(canExec ? ["terminal"] : [])] : []),
     ...(d?.pods ? ["pods"] : []), ...(d?.history ? ["history"] : []), ...(d?.jobs ? ["jobs"] : []),
-    ...(["configmaps", "secrets"].includes(kind) ? ["data"] : []), ...(formKind ? ["form"] : [])];
+    ...(["configmaps", "secrets"].includes(kind) ? ["data"] : []), ...(formKind || serviceForm ? ["form"] : [])];
   const requestedTab = target?.tab ?? localTab;
   const tab = availableTabs.includes(requestedTab) ? requestedTab : "overview";
 
@@ -470,7 +524,7 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
                 {d.history && <TabsTrigger value="history">History</TabsTrigger>}
                 {d.jobs && <TabsTrigger value="jobs">Jobs ({d.jobs.length})</TabsTrigger>}
                 {(kind === "configmaps" || kind === "secrets") && <TabsTrigger value="data">Data</TabsTrigger>}
-                {formKind && <TabsTrigger value="form">Edit form</TabsTrigger>}
+                {(formKind || serviceForm) && <TabsTrigger value="form">Edit form</TabsTrigger>}
                 <TabsTrigger value="yaml">YAML</TabsTrigger>
                 {!config.inspectOnly && <TabsTrigger value="events">Events ({d.events.length})</TabsTrigger>}
               </TabsList>
@@ -480,6 +534,8 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
                 {kind === "statefulsets" && <StatefulPanel clusterId={clusterId} detail={d} />}
                 {kind === "jobs" && <JobPanel detail={d} />}
                 {kind === "cronjobs" && <CronJobPanel detail={d} />}
+                {kind === "services" && d.exposure && <ServicePanel clusterId={clusterId} detail={d} exposure={d.exposure} />}
+                {d.services && <WorkloadServices clusterId={clusterId} detail={d} canWrite={canWrite} />}
               </TabsContent>
               {isPod && <TabsContent value="logs" className="pt-4"><PodLogs clusterId={clusterId} namespace={target.namespace} pod={target.name} containers={containers} /></TabsContent>}
               {canExec && isPod && <TabsContent value="terminal" className="pt-4"><PodTerminal clusterId={clusterId} namespace={target.namespace} pod={target.name} containers={d.containers ?? []} /></TabsContent>}
@@ -508,6 +564,15 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
                   {ownerGate ? gateNotice : base ? (
                     <WorkloadForm key={`${expected?.uid}:${expected?.resource_version}`} clusterId={clusterId} kind={formKind} compact edit={{ base, expectedTarget: expected }}
                       onApplied={(response) => response.ok && setFormNotice("Kubernetes accepted the reviewed change; the form reloads from the new object version. Rollout and readiness are observed on the Overview, Pods and Events tabs.")} />
+                  ) : <p role="alert" className="text-sm text-red-300">The current object could not be read into the form; use the YAML tab.</p>}
+                </TabsContent>
+              )}
+              {serviceForm && (
+                <TabsContent value="form" className="space-y-3 pt-4">
+                  {formNotice && <p role="status" className="rounded border border-emerald-500/30 bg-emerald-500/5 p-2 text-sm">{formNotice}</p>}
+                  {base ? (
+                    <ServiceForm key={`${expected?.uid}:${expected?.resource_version}`} clusterId={clusterId} compact edit={{ base, expectedTarget: expected }}
+                      onApplied={(response) => response.ok && setFormNotice("Kubernetes accepted the reviewed change; the form reloads from the new object version. Selected Pods, endpoints and addresses are observed on the Overview tab.")} />
                   ) : <p role="alert" className="text-sm text-red-300">The current object could not be read into the form; use the YAML tab.</p>}
                 </TabsContent>
               )}

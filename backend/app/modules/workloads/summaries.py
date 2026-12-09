@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from datetime import UTC, datetime
 from typing import Any
 
 from app.modules.kubernetes.views import pod_view
@@ -132,6 +133,241 @@ def daemonset_rollout(ds: Obj) -> Obj:
     if available < desired:
         return {"state": "progressing", "message": f"{available} of {desired} pods available{suffix}"}
     return {"state": "complete", "message": f"{available} of {desired} pods available{suffix}"}
+
+
+LB_PROGRESS_REASONS = {"EnsuringLoadBalancer", "EnsuredLoadBalancer", "UpdatedLoadBalancer"}
+LB_FAILED_REASONS = {"SyncLoadBalancerFailed", "CreatingLoadBalancerFailed", "UpdateLoadBalancerFailed"}
+# Seconds a LoadBalancer Service may wait without address or controller events before it is
+# reported as having no load-balancer implementation (an explanation, never an installation).
+LB_CONTROLLER_GRACE_SECONDS = 120
+SHOWN_ADDRESSES = 20
+
+
+def _parse_time(value: Any) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _pod_ready(pod: Obj) -> bool:
+    conditions = (pod.get("status") or {}).get("conditions") or []
+    return any(c.get("type") == "Ready" and c.get("status") == "True" for c in conditions)
+
+
+def service_exposure(
+    service: Obj,
+    pods: list[Obj] | None,
+    slices: list[Obj] | None,
+    events: list[Obj] | None,
+    now: datetime | None = None,
+) -> Obj:
+    """Observed reachability of a Service: selected Pods, endpoints and assigned addresses.
+
+    ``pods`` are the Pods its selector matches, ``slices`` its EndpointSlices and ``events``
+    its own events; ``None`` means that read failed, which is reported as unknown rather than
+    empty. Nothing here tests DNS, routing or connectivity.
+    """
+    meta, spec, status = _meta(service), service.get("spec") or {}, service.get("status") or {}
+    name, namespace = meta.get("name"), meta.get("namespace")
+    svc_type = spec.get("type") or "ClusterIP"
+    selector = spec.get("selector") or {}
+    headless = spec.get("clusterIP") == "None"
+    ports = spec.get("ports") or []
+    result: Obj = {
+        "type": svc_type,
+        "headless": headless,
+        "dns": f"{name}.{namespace}.svc",
+        "selector": selector,
+        "ports": [
+            {
+                "name": p.get("name"),
+                "port": p.get("port"),
+                "target_port": p.get("targetPort", p.get("port")),
+                "protocol": p.get("protocol", "TCP"),
+                "node_port": p.get("nodePort"),
+            }
+            for p in ports
+        ],
+    }
+    if svc_type == "ExternalName":
+        target = spec.get("externalName")
+        message = f"DNS for {name}.{namespace}.svc returns a CNAME to {target}; no endpoints, ports or proxying"
+        result.update(
+            selection={"state": "not_applicable", "message": "ExternalName Services do not select Pods"},
+            endpoints={"state": "not_applicable", "message": message},
+            address={"state": "external_name", "addresses": [target] if target else [], "message": message},
+        )
+        return result
+
+    # Pods matched by the selector.
+    selection: Obj = {"pods": [], "count": 0, "ready": 0, "missing_target_ports": []}
+    if not selector:
+        selection.update(
+            state="manual",
+            message="No selector: Kubernetes does not manage this Service's endpoints from Pods. "
+            "They must be supplied as EndpointSlices (YAML), which the platform does not create.",
+        )
+    elif pods is None:
+        selection.update(state="unknown", message="Pods could not be read; selector matches are not known")
+    else:
+        ready = [p for p in pods if _pod_ready(p)]
+        rendered = ", ".join(f"{k}={v}" for k, v in selector.items())
+        selection.update(
+            count=len(pods),
+            ready=len(ready),
+            pods=[
+                {
+                    "name": _meta(p).get("name"),
+                    "uid": _meta(p).get("uid"),
+                    "ready": _pod_ready(p),
+                    "phase": (p.get("status") or {}).get("phase"),
+                }
+                for p in sorted(pods, key=lambda p: _meta(p).get("name") or "")[:SHOWN_ADDRESSES]
+            ],
+        )
+        if not pods:
+            selection.update(
+                state="none",
+                message=f"No Pod in {namespace} has the labels {rendered}; the Service has no endpoints until one does",
+            )
+        elif not ready:
+            selection.update(
+                state="not_ready",
+                message=f"{len(pods)} Pod(s) match but none is ready (starting, or failing readiness checks)",
+            )
+        else:
+            selection.update(state="ready", message=f"{len(ready)} of {len(pods)} selected Pod(s) ready")
+        if pods:
+            names = {
+                port.get("name")
+                for pod in pods
+                for c in (pod.get("spec") or {}).get("containers") or []
+                for port in c.get("ports") or []
+                if port.get("name")
+            }
+            selection["missing_target_ports"] = sorted(
+                {
+                    str(p["targetPort"])
+                    for p in ports
+                    if isinstance(p.get("targetPort"), str) and p["targetPort"] not in names
+                }
+            )
+    result["selection"] = selection
+
+    # Endpoints published by the EndpointSlice controller (or by hand for selectorless Services).
+    if slices is None:
+        result["endpoints"] = {"state": "unknown", "message": "EndpointSlices could not be read"}
+    else:
+        ready_addresses: list[str] = []
+        not_ready = terminating = 0
+        for item in slices:
+            for endpoint in item.get("endpoints") or []:
+                conditions = endpoint.get("conditions") or {}
+                if conditions.get("terminating") is True:
+                    terminating += 1
+                elif conditions.get("ready") is False:
+                    not_ready += 1
+                else:
+                    ready_addresses.extend(endpoint.get("addresses") or [])
+        if ready_addresses:
+            state, message = "ready", f"{len(ready_addresses)} ready endpoint address(es) receive traffic"
+        elif not_ready or terminating:
+            state, message = "not_ready", "Endpoints exist but none is ready, so connections have nowhere to go"
+        else:
+            state = "none"
+            message = "No endpoints: connections to this Service fail" + (
+                "" if selector else " until EndpointSlices are supplied"
+            )
+        result["endpoints"] = {
+            "state": state,
+            "message": message,
+            "ready": len(ready_addresses),
+            "not_ready": not_ready,
+            "terminating": terminating,
+            "addresses": ready_addresses[:SHOWN_ADDRESSES],
+        }
+
+    # Assigned addresses: cluster IP, node ports and load-balancer ingress.
+    cluster_ips = [ip for ip in spec.get("clusterIPs") or [spec.get("clusterIP")] if ip and ip != "None"]
+    node_ports = [p.get("nodePort") for p in ports if p.get("nodePort")]
+    external_ips = list(spec.get("externalIPs") or [])
+    address: Obj = {"cluster_ips": cluster_ips, "node_ports": node_ports, "external_ips": external_ips}
+    if headless:
+        address.update(
+            state="headless",
+            addresses=[],
+            message=f"No virtual IP: DNS for {name}.{namespace}.svc returns the ready Pod addresses directly",
+        )
+    elif not cluster_ips:
+        address.update(state="pending", addresses=[], message="No cluster IP has been assigned yet")
+    elif svc_type == "LoadBalancer":
+        ingress = (status.get("loadBalancer") or {}).get("ingress") or []
+        assigned = [i.get("ip") or i.get("hostname") for i in ingress if i.get("ip") or i.get("hostname")]
+        address["load_balancer_class"] = spec.get("loadBalancerClass")
+        if assigned:
+            address.update(state="assigned", addresses=assigned, message=f"Load balancer address {', '.join(assigned)}")
+        else:
+            failed = [e for e in events or [] if e.get("reason") in LB_FAILED_REASONS]
+            progress = [e for e in events or [] if e.get("reason") in LB_PROGRESS_REASONS]
+            created = _parse_time(meta.get("creationTimestamp"))
+            age = ((now or datetime.now(UTC)) - created).total_seconds() if created else None
+            if failed:
+                address.update(
+                    state="failed",
+                    addresses=[],
+                    message=f"The load-balancer controller reported {failed[0].get('reason')}: "
+                    f"{failed[0].get('message')}",
+                )
+            elif progress:
+                address.update(
+                    state="pending", addresses=[], message="The load-balancer controller is provisioning an address"
+                )
+            elif events is not None and age is not None and age > LB_CONTROLLER_GRACE_SECONDS:
+                address.update(
+                    state="no_controller",
+                    addresses=[],
+                    message=f"No external address after {int(age)} s and no load-balancer controller events. "
+                    "Clusters without a cloud provider integration or a load-balancer implementation "
+                    "(for example MetalLB) leave LoadBalancer Services pending; the platform does not install one."
+                    + (f" Node ports {', '.join(map(str, node_ports))} still work." if node_ports else ""),
+                )
+            else:
+                address.update(
+                    state="pending",
+                    addresses=[],
+                    message="Waiting for a load-balancer controller to assign an external address"
+                    + ("" if events is not None else " (events could not be read)"),
+                )
+    elif svc_type == "NodePort":
+        address.update(
+            state="assigned",
+            addresses=cluster_ips,
+            message=f"Cluster IP {', '.join(cluster_ips)}; node port(s) {', '.join(map(str, node_ports)) or 'pending'} "
+            "on every node's address, where node firewalls allow",
+        )
+    else:
+        address.update(
+            state="assigned",
+            addresses=cluster_ips,
+            message=f"Reachable inside the cluster at {', '.join(cluster_ips)} and {name}.{namespace}.svc",
+        )
+    result["address"] = address
+    return result
+
+
+def services_selecting(services: list[Obj], labels: dict[str, str]) -> list[Obj]:
+    """Services whose non-empty selector matches ``labels`` (a Pod template's labels)."""
+    return [
+        {
+            "name": _meta(s).get("name"),
+            "uid": _meta(s).get("uid"),
+            "type": (s.get("spec") or {}).get("type") or "ClusterIP",
+            "headless": (s.get("spec") or {}).get("clusterIP") == "None",
+        }
+        for s in sorted(services, key=lambda s: _meta(s).get("name") or "")
+        if (sel := (s.get("spec") or {}).get("selector") or {}) and all(labels.get(k) == v for k, v in sel.items())
+    ]
 
 
 def job_outcome(job: Obj) -> Obj:

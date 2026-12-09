@@ -186,6 +186,12 @@ class WorkloadService:
             result["init_containers"] = [c.get("name") for c in spec.get("initContainers") or []]
         if key == "jobs":
             result["outcome"] = summaries.job_outcome(obj)
+        if key == "services":
+            result["exposure"] = self._service_exposure(api, obj, related, sources, event_rows, event_coverage)
+        if key in ("deployments", "statefulsets", "daemonsets", "replicasets"):
+            labels = (((obj.get("spec") or {}).get("template") or {}).get("metadata") or {}).get("labels") or {}
+            services = related("services", lambda: kclient.list_items(api, KINDS["services"].collection(namespace)))
+            result["services"] = summaries.services_selecting(services, labels)
         if key == "cronjobs":
             jobs = related("jobs", lambda: kclient.list_items(api, KINDS["jobs"].collection(namespace)))
             uid = (obj.get("metadata") or {}).get("uid")
@@ -196,6 +202,43 @@ class WorkloadService:
             ]
         result["coverage"] = inventory.coverage(**sources)
         return result
+
+    def _service_exposure(
+        self,
+        api: kclient.ClusterAPI,
+        obj: Obj,
+        related: Callable[[str, Callable[[], tuple[list[Obj], bool]]], list[Obj]],
+        sources: Obj,
+        events: list[Obj],
+        event_coverage: Obj,
+    ) -> Obj:
+        """Selected Pods, EndpointSlices and addresses of a Service, each with its own coverage."""
+        meta, spec = obj.get("metadata") or {}, obj.get("spec") or {}
+        namespace, name = meta.get("namespace"), meta.get("name") or ""
+        selector = spec.get("selector") or {}
+        pods: list[Obj] | None = None
+        slices: list[Obj] | None = None
+        if spec.get("type") != "ExternalName":
+            if selector:
+                rendered = ",".join(f"{k}={v}" for k, v in selector.items())
+                pods = related(
+                    "pods",
+                    lambda: kclient.list_items(api, KINDS["pods"].collection(namespace), {"labelSelector": rendered}),
+                )
+                if sources["pods"].get("state") == "unavailable":
+                    pods = None
+            slices = related(
+                "endpoints",
+                lambda: kclient.list_items(
+                    api,
+                    KINDS["endpointslices"].collection(namespace),
+                    {"labelSelector": f"kubernetes.io/service-name={name}"},
+                ),
+            )
+            if sources["endpoints"].get("state") == "unavailable":
+                slices = None
+        readable_events = None if event_coverage.get("state") == "unavailable" else events
+        return summaries.service_exposure(obj, pods, slices, readable_events)
 
     def _statefulset_prerequisites(
         self,
