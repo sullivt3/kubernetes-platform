@@ -25,7 +25,8 @@ installation, cluster administration, workload management and monitoring from a 
 * **Workloads:** browse and manage pods, deployments, ReplicaSets, StatefulSets, DaemonSets, Jobs, CronJobs,
   Services, Ingresses, NetworkPolicies, ConfigMaps and Secrets. Configure CPU or memory based Deployment autoscaling policies; scale, restart, roll back, trigger and suspend CronJobs, edit YAML with a
   server-side dry run and diff before applying, follow pod logs live and open an audited shell in a container.
-  A guided form builds new deployments (with an optional Service).
+  A shared guided form creates Pods, Deployments (with an optional Service) and standalone ReplicaSets with multiple
+  containers, and edits existing ones without discarding fields it does not represent; advanced fields stay in YAML.
 * **Networking and storage:** manage Services, Ingresses, Gateway API resources, NetworkPolicies, service discovery,
   volumes, claims, StorageClasses and CSI inventory. Run live DNS lookups inside a temporary cluster pod. Install,
   reconcile and safely remove the NFS CSI driver (preview), optionally configuring an existing NFS export and a
@@ -137,7 +138,7 @@ npm run build
 
 * [Phases 1–8 loose ends](documentation/phases-1-8-loose-ends.md): remaining functionality and validation, in the phase-by-phase table.
 * [Phase 1 completion plan](documentation/phase-1-completion-plan.md): All ten steps complete; [acceptance checklist and evidence](documentation/phase-1-acceptance-checklist.md). [Phase 1 closure and usage](documentation/phase-1-closure.md) records supported scope and limits.
-* [Phase 2 completion plan](documentation/phase-2-completion-plan.md): 14 steps for workload consistency, guided forms, a generic resource explorer and acceptance/live validation. Steps 1–3 established the [acceptance contract](documentation/phase-2-acceptance-checklist.md), [consistent workspaces](documentation/phase-2-workspaces.md) and [reviewed mutations](documentation/phase-2-mutations.md); eight of 56 criteria verified, Steps 4–14 unstarted.
+* [Phase 2 completion plan](documentation/phase-2-completion-plan.md): 14 steps for workload consistency, guided forms, a generic resource explorer and acceptance/live validation. Steps 1–4 established the [acceptance contract](documentation/phase-2-acceptance-checklist.md), [consistent workspaces](documentation/phase-2-workspaces.md), [reviewed mutations](documentation/phase-2-mutations.md) and shared Pod/Deployment/ReplicaSet forms; 12 of 56 criteria verified, Steps 5–14 unstarted.
 * [Automated Phase 1 acceptance](documentation/phase-1-automated-acceptance.md): requirement-to-test mapping, isolated API regression command and maintained fixture UI runner; live qualification remains separate.
 * [Phase 1 live validation](documentation/phase-1-live-validation.md): verified certificate/token imports, three-role Fedora UI/API reads, isolated forwarding failure/recovery and cleanup; final closure is recorded separately from production readiness.
 * [Dashboard and utilization](documentation/dashboard-utilization.md): registered SSH liveness, workload coverage, activity/operations, measured CPU/memory versus requests/capacity, and selected-cluster filesystem measurements with explicit freshness and source limits.
@@ -171,7 +172,7 @@ npm run build
 | 3 | SSH machines, inspection, network discovery, local Docker provider, Proxmox VE (preview), cloud foundations (preview) ✅ |
 | 4 | kubeadm installation engine, cluster create/delete, provisioning during install, kube-vip HA, node add/remove, node management, post-install smoke test ✅ |
 | 1 | Complete within [documented scope](documentation/phase-1-closure.md): dashboard, certificate/token import/reconnect, health/nodes/namespaces/pods/events/detail, utilization and bounded global resource search; all ten closure steps verified. Production/HA qualification remains separate. |
-| 2 | Workload views/actions, YAML dry-run/apply, logs/events/terminal and Deployment form implemented. Broader guided forms and the generic explorer remain under the [14-step completion plan](documentation/phase-2-completion-plan.md); Steps 1–3 are complete (acceptance, workspace consistency and guarded mutations); Steps 4–14 are unstarted. |
+| 2 | Workload views/actions, YAML dry-run/apply, logs/events/terminal and shared Pod/Deployment/ReplicaSet forms implemented. Remaining guided forms and the generic explorer remain under the [14-step completion plan](documentation/phase-2-completion-plan.md); Steps 1–4 are complete (acceptance, workspace consistency, guarded mutations and shared container forms); Steps 5–14 are unstarted. |
 | 5 | kubeadm upgrades, cloud VM provisioning, autoscaling policies, AWS load balancers, managed EKS/AKS/GKE create/delete/scale/upgrade; overdue Kind/k3d, K3s/RKE2 and vSphere paths implemented as preview; creation wizard VM, CNI and storage wiring |
 | 6 | Networking and storage ✅: resource management, live DNS diagnostics, PV/PVC, StorageClasses, CSI inventory and NFS CSI install/reconcile/remove (preview); ResourceQuotas and LimitRanges |
 | 7 | In progress: OIDC/session authentication, organization/project memberships, administration UI and application RBAC foundations implemented; Kubernetes security views, reporting, platform recovery and Velero integration implemented. Deployment hardening and provider validation remain |

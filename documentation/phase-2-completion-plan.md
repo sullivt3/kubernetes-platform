@@ -1,17 +1,18 @@
 # Phase 2 completion plan
 
 Recorded December 8, 2026, against baseline `2b484ea`.
-**Status: Steps 1–3 complete; Steps 4–14 unstarted.**
+**Status: Steps 1–4 complete; Steps 5–14 unstarted.**
 Thomas authorized establishing the [acceptance checklist](phase-2-acceptance-checklist.md).
-It defines 56 acceptance criteria (eight verified in Steps 2–3; 48 pending), per-kind
+It defines 56 acceptance criteria (12 verified in Steps 2–4; 44 pending), per-kind
 actions/common fields, explorer/schema limits, evidence ownership and environmental
 gates. No application
 implementation or live validation was performed in Step 1. Phase 1 remains closed
 within its [documented contract](phase-1-closure.md). Do not restart the project,
-replace its resource-management architecture or begin Step 4 automatically.
+replace its resource-management architecture or begin Step 5 automatically.
 Step 2 implementation and bounded evidence are recorded in
 [core resource workspaces](phase-2-workspaces.md); Step 3 is recorded in
-[reviewed mutations](phase-2-mutations.md).
+[reviewed mutations](phase-2-mutations.md); Step 4 evidence is in the
+[acceptance checklist](phase-2-acceptance-checklist.md#step-4-completion-evidence--december-9-2026).
 
 The plan has **14 focused steps to finish Phase 2 completely**. Much of its backend
 and daily-operation UI already exists. The main additions are broader guided
@@ -152,7 +153,13 @@ Primary source anchors:
    **Done when:** the same supported change has consistent review, conflict,
    authorization, audit and failure semantics regardless of its UI entry point.
 
-4. **Complete shared container forms: Pods, Deployments and ReplicaSets**
+4. **Complete shared container forms: Pods, Deployments and ReplicaSets — complete**
+
+   Completed December 9, 2026: P2-03a–03d verified through builder/parser unit tests,
+   backend shared-review regressions and fixture browser journeys for three roles.
+   One shared form (`deployment-form.tsx`/`deployment-manifest.ts`) now creates Pods,
+   Deployments and standalone ReplicaSets and edits existing ones from the detail
+   dialog's **Edit form** tab. No live Fedora workload mutation; Step 13 owns that.
 
    Extract reusable container/pod-template inputs from the working Deployment form.
    Required common fields: name/namespace, image, labels/selectors, container ports,
@@ -376,4 +383,4 @@ No existing production-readiness finding is closed by Phase 2 functionality.
 Independent backup replication stays deferred and the validated monitoring backup
 schedule stays paused. Thomas subsequently authorized Step 2 implementation and validation. It changed
 shared read workspaces and reloaded the local test UI/idle API; it did not authorize
-managed workload/host/access changes, a live drill, commit or push. Await Thomas's instruction before starting Step 4.
+managed workload/host/access changes, a live drill, commit or push. Step 4 was subsequently authorized and completed without a commit, push or live drill. Await Thomas's instruction before starting Step 5.

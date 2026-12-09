@@ -1,4 +1,4 @@
-"""Fixture-only browser acceptance for Phase 2 reviewed mutations.
+"""Fixture-only browser acceptance for Phase 2 reviewed mutations and Step 4 forms.
 
 All API requests are intercepted. Writes modify only this process's synthetic
 responses; nothing reaches FastAPI, Fedora, or saved credentials. Requires a
@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import yaml
 from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -206,6 +207,9 @@ class Fixtures(WORKSPACES["Fixtures"]):
                 }
             )
             return
+        if "/resources/replicasets/apps/owned-rs" in path and request.method == "GET":
+            route.fulfill(json=owned_replicaset())
+            return
         if (
             path.endswith("/deployments/apps/demo/scaling-policy")
             and request.method == "DELETE"
@@ -225,6 +229,152 @@ class Fixtures(WORKSPACES["Fixtures"]):
             route.fulfill(json={"deleted": True})
             return
         super().route(route)
+
+
+OWNED_RS = {
+    "apiVersion": "apps/v1",
+    "kind": "ReplicaSet",
+    "metadata": {
+        "name": "owned-rs",
+        "namespace": "apps",
+        "labels": {"app": "web", "pod-template-hash": "abc"},
+        "ownerReferences": [
+            {"apiVersion": "apps/v1", "kind": "Deployment", "name": "web", "uid": "web-uid", "controller": True}
+        ],
+    },
+    "spec": {
+        "replicas": 2,
+        "selector": {"matchLabels": {"app": "web", "pod-template-hash": "abc"}},
+        "template": {
+            "metadata": {"labels": {"app": "web", "pod-template-hash": "abc"}},
+            "spec": {
+                "initContainers": [{"name": "init", "image": "busybox:1.36", "command": ["true"]}],
+                "containers": [
+                    {"name": "web", "image": "nginx:1.27", "securityContext": {"readOnlyRootFilesystem": True}},
+                    {"name": "sidecar", "image": "busybox:1.36"},
+                ],
+            },
+        },
+    },
+}
+
+
+def owned_replicaset():
+    live = copy.deepcopy(OWNED_RS)
+    live["metadata"].update(uid="rs-uid", resourceVersion="11")
+    return {
+        "kind": "ReplicaSet",
+        "summary": {
+            "name": "owned-rs",
+            "namespace": "apps",
+            "uid": "rs-uid",
+            "resource_version": "11",
+            "labels": live["metadata"]["labels"],
+            "owners": live["metadata"]["ownerReferences"],
+            "created": None,
+            "desired": 2,
+        },
+        "object": live,
+        "yaml": yaml.safe_dump(OWNED_RS, sort_keys=False),
+        "events": [],
+        "coverage": WORKSPACES["coverage"](),
+        "capabilities": {"scale": True, "restart": False, "delete": True, "namespaced": True},
+    }
+
+
+def reviewed_docs(fixture):
+    return list(yaml.safe_load_all(fixture.reviews[-1]["manifest"]))
+
+
+def run_forms(browser, role):
+    """Step 4: shared Pod/Deployment/ReplicaSet forms, lossless owned edits and acknowledgement."""
+    expect.set_options(timeout=15000)
+    context = browser.new_context(viewport={"width": 1280, "height": 960})
+    fixture = Fixtures(role)
+    context.route("**/api/v1/**", fixture.route)
+    context.add_init_script(f"localStorage.setItem('kplatform.selectedCluster', '{A}')")
+    page = context.new_page()
+    page.set_default_navigation_timeout(60000)
+    owned = f"{BASE}/workloads/replicasets?cluster={A}&resource=owned-rs&resourceNamespace=apps&uid=rs-uid&detailTab=form"
+    try:
+        if role == "viewer":
+            for kind in ("pods", "replicasets", "deployments"):
+                page.goto(f"{BASE}/workloads/{kind}/new", wait_until="domcontentloaded")
+                expect(page.get_by_text("Access restricted", exact=True)).to_be_visible()
+            page.goto(owned, wait_until="domcontentloaded")
+            dialog = page.get_by_role("dialog", name="ReplicaSet owned-rs", exact=True)
+            expect(dialog.get_by_role("link", name="Deployment/web", exact=True)).to_be_visible()
+            expect(dialog.get_by_role("tab", name="Edit form", exact=True)).to_have_count(0)
+            expect(dialog.get_by_role("checkbox")).to_have_count(0)
+            assert not fixture.reviews and not fixture.executions
+            print("PASS viewer forms: create pages/edit form withheld; owner link kept; zero writes", flush=True)
+            return
+        # Standalone Pod with two regular containers.
+        page.goto(f"{BASE}/workloads/pods/new", wait_until="domcontentloaded")
+        page.get_by_label("Name", exact=True).fill("solo")
+        page.get_by_label("Image", exact=True).fill("busybox:1.36")
+        page.get_by_role("button", name="Add container", exact=True).click()
+        page.get_by_label("Image", exact=True).fill("nginx:1.27")
+        page.get_by_role("button", name="Review YAML", exact=True).click()
+        dry(page)
+        [pod] = reviewed_docs(fixture)
+        assert pod["kind"] == "Pod" and pod["spec"]["restartPolicy"] == "Always", pod
+        assert [c["name"] for c in pod["spec"]["containers"]] == ["app", "container-2"]
+        assert "replicas" not in pod["spec"] and pod["metadata"]["labels"] == {"app": "solo"}
+        confirm_apply(page)
+        expect(page.get_by_text("Kubernetes accepted the desired state", exact=False)).to_be_visible()
+        expect(page.get_by_text("That is not a completed rollout", exact=False)).to_be_visible()
+        # Standalone ReplicaSet: selector/template, no Service.
+        page.goto(f"{BASE}/workloads/replicasets/new", wait_until="domcontentloaded")
+        review = page.get_by_role("button", name="Review YAML", exact=True)
+        expect(review).to_be_disabled()
+        page.get_by_label("Name", exact=True).fill("standalone")
+        page.get_by_label("Image", exact=True).fill("nginx:1.27")
+        review.click()
+        dry(page)
+        [rs] = reviewed_docs(fixture)
+        assert rs["kind"] == "ReplicaSet" and rs["spec"]["selector"] == {"matchLabels": {"app": "standalone"}}, rs
+        assert rs["spec"]["template"]["metadata"]["labels"] == {"app": "standalone"} and "strategy" not in rs["spec"]
+        # Existing Deployment path keeps replicas and the optional Service.
+        page.goto(f"{BASE}/workloads/deployments/new", wait_until="domcontentloaded")
+        page.get_by_label("Name", exact=True).fill("web")
+        page.get_by_label("Image", exact=True).fill("nginx:1.27")
+        page.get_by_label("Replicas", exact=True).fill("3")
+        page.get_by_role("button", name="Review YAML", exact=True).click()
+        dry(page)
+        dep, svc = reviewed_docs(fixture)
+        assert dep["kind"] == "Deployment" and dep["spec"]["replicas"] == 3 and svc["kind"] == "Service"
+        assert svc["spec"]["ports"] == [{"name": "http", "port": 80, "targetPort": "http"}]
+        # Deployment-owned ReplicaSet: acknowledgement, lossless edit, identity-bound review.
+        page.goto(owned, wait_until="domcontentloaded")
+        dialog = page.get_by_role("dialog", name="ReplicaSet owned-rs", exact=True)
+        expect(dialog.get_by_text("Acknowledge the Deployment/web ownership notice", exact=False)).to_be_visible()
+        expect(dialog.get_by_role("button", name="Scale", exact=True)).to_be_disabled()
+        expect(dialog.get_by_role("button", name="Delete", exact=True)).to_be_disabled()
+        dialog.get_by_label("I understand Deployment/web manages", exact=False).check()
+        expect(dialog.get_by_role("button", name="Scale", exact=True)).to_be_enabled()
+        expect(dialog.get_by_text("Pod spec fields: initContainers", exact=False)).to_be_visible()
+        expect(dialog.get_by_text("Selector (immutable)", exact=True)).to_be_visible()
+        expect(dialog.get_by_label("Name", exact=True)).to_be_disabled()
+        dialog.get_by_role("tab", name="sidecar", exact=True).click()
+        dialog.get_by_label("Image", exact=True).fill("busybox:1.37")
+        dialog.get_by_role("button", name="Review YAML", exact=True).click()
+        dry(dialog)
+        assert fixture.reviews[-1]["expected_target"] == {"uid": "rs-uid", "resource_version": "11"}
+        [edited] = reviewed_docs(fixture)
+        template = edited["spec"]["template"]["spec"]
+        assert edited["metadata"]["ownerReferences"] == OWNED_RS["metadata"]["ownerReferences"]
+        assert template["initContainers"] == OWNED_RS["spec"]["template"]["spec"]["initContainers"]
+        assert template["containers"][0] == OWNED_RS["spec"]["template"]["spec"]["containers"][0]
+        assert template["containers"][1]["image"] == "busybox:1.37"
+        assert edited["spec"]["selector"] == OWNED_RS["spec"]["selector"]
+        print(
+            f"PASS {role} forms: two-container Pod, standalone ReplicaSet, Deployment+Service, owner acknowledgement, "
+            "lossless identity-bound owned edit and accepted-vs-observed notice",
+            flush=True,
+        )
+    finally:
+        context.close()
 
 
 def edit(page, text):
@@ -407,5 +557,6 @@ if __name__ == "__main__":
         try:
             for role in ("platform-admin", "operator", "viewer"):
                 run(browser, role)
+                run_forms(browser, role)
         finally:
             browser.close()

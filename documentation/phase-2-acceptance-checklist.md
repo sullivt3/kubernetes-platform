@@ -6,7 +6,8 @@ in `53cb885`, the Step 2 implementation baseline.
 **Step 1: complete — acceptance contract and evidence ownership documented.**
 **Step 2: complete — core resource workspace consistency and bounded validation recorded below.**
 **Step 3: complete — server-bound reviews, guarded direct mutations and bounded validation recorded below.**
-**Steps 4–14: unstarted. Phase 2 functional acceptance remains open.**
+**Step 4: complete — shared Pod/Deployment/ReplicaSet forms, lossless edits and owner acknowledgement recorded below.**
+**Steps 5–14: unstarted. Phase 2 functional acceptance remains open.**
 
 Thomas authorized establishing this checklist. This step inspected source and
 existing tests; it did not implement application behavior, execute those tests,
@@ -33,7 +34,7 @@ records bounded live validation; Step 14 reconciles the final evidence matrix.
 |---|---|---|
 | P2-01 Core read workspaces / all ten resource kinds | [Registry](../backend/app/modules/workloads/kinds.py), [service](../backend/app/modules/workloads/service.py), [list](../frontend/features/workloads/resource-list.tsx), [detail](../frontend/features/workloads/resource-detail.tsx); workload list/detail tests | Step 2: URL/context/UID, coverage and consistent states; backend and browser evidence |
 | P2-02 YAML and mutation contract / YAML editor + all mutation paths | [Apply](../backend/app/modules/kubernetes/apply.py), [routes](../backend/app/api/routes/workloads.py), [review UI](../frontend/features/workloads/yaml-apply.tsx); plan/apply/action tests | Step 3: server/browser guarantees, ownership policy, concurrency, sensitive diffs and multi-object outcomes |
-| P2-03 Pods, Deployments, ReplicaSets / original + forms carryover | [Deployment form](../frontend/features/workloads/deployment-form.tsx), [builder](../frontend/features/workloads/deployment-manifest.ts), [frontend tests](../frontend/tests/workloads.test.ts) | Step 4: shared multi-container form, direct Pod/standalone ReplicaSet, lossless edits and ownership handling |
+| P2-03 Pods, Deployments, ReplicaSets / original + forms carryover | [Shared form](../frontend/features/workloads/deployment-form.tsx), [builder/parser](../frontend/features/workloads/deployment-manifest.ts), [frontend tests](../frontend/tests/workloads.test.ts) | Step 4 (complete): shared multi-container form, direct Pod/standalone ReplicaSet, lossless edits and ownership handling |
 | P2-04 StatefulSets, DaemonSets / original + forms carryover | Registry/service/templates and restart/scale tests | Step 5: guided forms, controller/storage lifecycle; real PVC evidence required |
 | P2-05 Jobs, CronJobs / original + forms carryover | Service and trigger/suspend tests | Step 6: forms, immutable templates, execution feedback and schedule support |
 | P2-06 Services / original + forms carryover | Deployment builder optional Service and resource detail | Step 7: standalone/shared form, allocated fields and actual endpoints |
@@ -185,8 +186,8 @@ partial sources never look like a successful empty inventory.
 
 ## Measurable acceptance checklist
 
-Each group contains four criteria: **56 criteria total**. Steps 2–3 verified the eight
-P2-01/P2-02 criteria; **48 criteria remain pending**.
+Each group contains four criteria: **56 criteria total**. Steps 2–4 verified the twelve
+P2-01/P2-02/P2-03 criteria; **44 criteria remain pending**.
 The matrix above assigns implementation ownership; Step 12 supplies automated
 mapping and Step 13 supplies live evidence where the gate below requires it.
 
@@ -206,10 +207,10 @@ mapping and Step 13 supplies live evidence where the gate below requires it.
 
 ### P2-03 Shared container forms — Step 4
 
-- [ ] **03a:** Pod/Deployment/standalone ReplicaSet generate valid manifests for every required common field, including two regular containers and reference-based configuration.
-- [ ] **03b:** Create/edit validations enforce kind-specific policies and selectors; existing Deployment strategy, replicas and optional Service still work.
-- [ ] **03c:** Unrepresented/init-container/advanced fields survive edits or conversion is refused explicitly; immutable changes never trigger hidden replacement.
-- [ ] **03d:** Owned Pods/ReplicaSets retain owner navigation and acknowledgement; accepted desired state and observed rollout remain distinguishable.
+- [x] **03a:** Pod/Deployment/standalone ReplicaSet generate valid manifests for every required common field, including two regular containers and reference-based configuration.
+- [x] **03b:** Create/edit validations enforce kind-specific policies and selectors; existing Deployment strategy, replicas and optional Service still work.
+- [x] **03c:** Unrepresented/init-container/advanced fields survive edits or conversion is refused explicitly; immutable changes never trigger hidden replacement.
+- [x] **03d:** Owned Pods/ReplicaSets retain owner navigation and acknowledgement; accepted desired state and observed rollout remain distinguishable.
 
 ### P2-04 StatefulSets and DaemonSets — Step 5
 
@@ -333,18 +334,18 @@ for inspection. A maintained browser acceptance runner must label fake vs real d
 
 ## Closure boundary and next authorized work
 
-Steps 1–3 are complete: the acceptance contract, four core-workspace criteria and
-four shared-mutation criteria have mapped evidence below. The other 48 criteria
-remain unchecked, including features with existing foundations. The next proposed
-step is Step 4, shared Pod/Deployment/ReplicaSet forms; **do not begin it without
-Thomas's instruction**.
+Steps 1–4 are complete: the acceptance contract, four core-workspace criteria, four
+shared-mutation criteria and four shared-container-form criteria have mapped evidence
+below. The other 44 criteria remain unchecked, including features with existing
+foundations. The next proposed step is Step 5, StatefulSet and DaemonSet forms;
+**do not begin it without Thomas's instruction**.
 
 Phase 1 stays closed under its existing contract. Full OpenAPI/operator-specific
 wizards, arbitrary auth plugins, new infrastructure/providers/controllers, writable
 Command Center profiles, storage migration/Velero restore qualification, notifications,
 physical HA certification and production release gates are separate. Independent
 backup replication remains deferred and validated backup schedules remain paused.
-No commit or push is included in this step.
+No commit or push is included in Step 4.
 
 ## Step 2 completion evidence — December 8, 2026
 
@@ -429,3 +430,101 @@ beat preserved, backup schedules paused. No live Fedora workload mutation/drill,
 new access grant or independent backup replication. Temporary servers and the exact
 stopped UI rollback container are removed after acceptance. The prior image remains
 available. Production release gates and Step 11/13 qualification remain separate.
+
+## Step 4 completion evidence — December 9, 2026
+
+Implemented P2-03a–03d against `5cf571c` (committed on branch `claude`). The existing
+Deployment form was extended in place rather than replaced:
+[`deployment-form.tsx`](../frontend/features/workloads/deployment-form.tsx) is now the
+shared Pod/Deployment/ReplicaSet form and
+[`deployment-manifest.ts`](../frontend/features/workloads/deployment-manifest.ts) its pure
+builder, parser, validator and immutable-field guard. New create routes are
+`/workloads/pods/new` and `/workloads/replicasets/new` (permission `clusters.write`,
+like `/workloads/deployments/new`); list headers offer **New pod**/**New ReplicaSet**.
+Existing objects of the three kinds gain an **Edit form** tab in the detail dialog
+for users who can write; viewers do not see it.
+
+**Fields.** Multiple regular containers (add/remove/reorder) with name, image, pull
+policy, command/args (one item per line), named ports/protocols, literal env and
+ConfigMap/Secret key references (optional flag), envFrom ConfigMap/Secret with prefix,
+CPU/memory requests/limits, HTTP/TCP/command startup/readiness/liveness probes with
+delay/period/timeout/failure/success thresholds, per-container mounts (read-only,
+sub-path) and emptyDir/ConfigMap/Secret/existing-PVC volumes. Pod-level image pull
+secrets, service account, node selector, tolerations and the existing spread setting.
+Object and pod-template labels/annotations and selector matchLabels are editable;
+creation requires selector labels that the template also carries. Deployments keep
+replicas, RollingUpdate (max surge/unavailable) or Recreate, and the optional Service
+on create, now targeting named ports. Pods choose Always/OnFailure/Never; controller
+templates keep Kubernetes' required Always policy.
+
+**Lossless edits and immutability.** Edits parse the detail endpoint's cleaned object
+and merge only declared fields onto it, keeping key order and every other field.
+Unrepresented content — init/ephemeral containers, security contexts, affinity, other
+spread constraints, selector expressions, field/resource env references, hostPath/
+projected/other volumes, gRPC or other probe handlers, multi-line command/args or
+metadata values, extra resource names and unknown keys of ports/mounts/probes — is
+kept and listed in a "Kept unchanged" note; those rows are read-only (removable) in
+the form. Name/namespace and controller selectors are locked on edit. The guard
+refuses selector changes and every Pod spec change except container/init-container
+images, active deadline, termination grace period and added tolerations, with an
+"edit the owner or create a new object" message; nothing is deleted and recreated.
+Both create and edit end in the unchanged Step 3 review/apply path; edits carry the
+observed UID/resourceVersion and the form reloads from the new version after apply.
+
+**Ownership and outcomes.** Controller-owned Pods and ReplicaSets keep owner links and
+now require an explicit acknowledgement before scale, delete, YAML edit or form edit
+in the detail dialog. This is a browser intent prompt; server authorization, UID/
+version preconditions and admission are unchanged. Delete text names the owner (or
+states that an unowned Pod is not recreated). After an accepted apply, the form says
+Kubernetes accepted the desired state and that rollout/readiness are observed
+separately on the object's detail view.
+
+Evidence for **03a**: unit tests build a two-container Deployment/Pod/ReplicaSet with
+every common field, ConfigMap/Secret key and envFrom references; backend regressions
+create the same shapes of Pod, ReplicaSet and Deployment through the shared review/
+apply API. **03b**: validator tests cover names, replicas, Pod restart policy, selector/
+template consistency, strategy limits, ports and port names, probe ports/paths/
+timings, mounts/volumes, references, tolerations and the Service port rule; Deployment
+strategy/replicas/Service are tested in unit and browser runs. **03c**: a live-shaped
+Deployment with server defaults and advanced fields round-trips byte-for-byte as an
+object; declared changes, container reorder/add/remove and the Pod/selector immutable
+guard are tested; the browser edits a Deployment-owned ReplicaSet and its reviewed
+manifest keeps init containers, security context, owner references and selector.
+**03d**: browser checks for owner link, disabled Scale/Delete before acknowledgement,
+identity-bound review after it, viewer withholding, and the accepted-vs-observed
+notice; a backend regression keeps owner references on an omitted-owner edit and
+rejects a stale identity with 409.
+
+Validation observed: 77 backend workload/review cases (including 4 new), Ruff check/
+format; host frontend typecheck, lint and 88 Vitest cases across 15 files (10 workload
+builder/parser cases). The Linux check image passed typecheck, lint, 88 tests and the
+production build. A temporary candidate UI on `127.0.0.1:3001` passed the maintained
+mutation runner, extended with Step 4 form journeys, for administrator/operator/
+viewer, and the Step 2 workspace runner for all three roles; every API request was
+intercepted and writes touched only synthetic fixture memory. The candidate was then
+stopped. Mypy was not rerun because no backend application code changed.
+
+**UI refresh, Help and regression (same day).** The guide source
+`documentation/kube-platfrom.html` gained the Step 4 form guidance (capability map and
+a "Guided Pod, Deployment and ReplicaSet forms" section); the PDF was re-rendered from
+it with the same Chromium build as a tagged PDF with outline, and
+`scripts/generate-help-guide.py` regenerated `guide.json` and the served PDF (23
+topics, 78 sections). The local test UI was replaced with `kplatform-test-ui:phase2-step4`
+(same port/memory/restart settings); its build passed typecheck, lint, 88 tests and
+the production build. API readiness through the UI proxy reported database (head
+`0023`), Redis, one worker and the secret store healthy. Against `localhost:3000`
+the Phase 1 UI suite (real OIDC sign-in, browser writes blocked), the Phase 2 workspace
+and mutation/form runners passed for administrator/operator/viewer, and a fixture
+Help check found the new section by search for administrator and viewer. The full
+backend suite against `kplatform_test` gave 1,485 passed and 1 failed; Ruff check,
+Ruff format (293 files) and Mypy (222 files) were clean. The one failure,
+`test_command_center.py::test_bounded_transport_deadline_closes_slow_response`,
+predates Step 4: commit `ece426e` added `KubeClient._connect_timeout`, and the test's
+hand-built client never sets it. It fails the same way when run alone, and neither file
+changed in Step 4. Live-drill scripts
+(`check-command-*`) and the mutating OIDC harness were deliberately not run.
+
+API, worker/beat and backup schedules were untouched. No live Fedora workload mutation/
+drill, access grant, dependency or migration change is included; Step 13 owns live
+qualification. Step 11 still owns controller action/HPA convergence feedback beyond
+these notices.

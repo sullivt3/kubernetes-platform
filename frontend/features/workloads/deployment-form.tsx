@@ -1,8 +1,8 @@
 "use client";
 
-import { ArrowLeft, Plus, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, Plus, X } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 
 import { PageHeader, Section } from "@/components/common/page";
 import { YamlEditor } from "@/components/common/yaml-editor";
@@ -11,153 +11,360 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import { ClusterScope } from "@/features/kubernetes/shared";
 import { useClusterNamespaces } from "@/lib/api/kube";
+import type { ApplyResponse, ExpectedTarget } from "@/lib/api/workloads";
 import { cn } from "@/lib/utils";
-import { buildManifest, QTY, validateDeployment, type DeploymentInput, type KV, type Probe, type VolumeRow } from "./deployment-manifest";
+import {
+  buildManifest,
+  buildWorkloadObject,
+  emptyContainer,
+  emptyProbe,
+  immutableChanges,
+  newWorkload,
+  parseWorkload,
+  QTY,
+  validateWorkload,
+  type ContainerInput,
+  type EnvFromRow,
+  type EnvRow,
+  type KV,
+  type MountRow,
+  type PortRow,
+  type ProbeInput,
+  type TolerationRow,
+  type VolumeRow,
+  type WorkloadInput,
+  type WorkloadKind,
+} from "./deployment-manifest";
+import { workloadHref } from "./workspace-state";
 import { YamlApplyPanel } from "./yaml-apply";
 
-function KVEditor({ items, onChange, placeholder, add }: { items: KV[]; onChange: (v: KV[]) => void; placeholder: [string, string]; add: string }) {
+const mono = "font-mono text-xs";
+const update = <T,>(items: T[], i: number, patch: Partial<T>) => items.map((x, j) => (j === i ? { ...x, ...patch } : x));
+const move = <T,>(items: T[], i: number, by: number) => { const next = [...items]; const [item] = next.splice(i, 1); next.splice(i + by, 0, item); return next; };
+
+function Field({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
+  return <div className={cn("space-y-1.5", className)}><Label className="text-xs text-muted-foreground">{label}</Label>{children}</div>;
+}
+
+function Choice<T extends string>({ value, onChange, options, label, className, disabled }: { value: T; onChange: (v: T) => void; options: [T, string][]; label: string; className?: string; disabled?: boolean }) {
+  return (
+    <Select value={value || "__default"} onValueChange={(v) => onChange((v === "__default" ? "" : v) as T)} disabled={disabled}>
+      <SelectTrigger className={cn("w-full", className)} aria-label={label}><SelectValue /></SelectTrigger>
+      <SelectContent>{options.map(([v, text]) => <SelectItem key={v || "__default"} value={v || "__default"}>{text}</SelectItem>)}</SelectContent>
+    </Select>
+  );
+}
+
+function RowList<T>({ items, onChange, render, blank, add, label }: { items: T[]; onChange: (v: T[]) => void; render: (item: T, set: (patch: Partial<T>) => void) => ReactNode; blank: T; add: string; label: string }) {
   return (
     <div className="space-y-2">
       {items.map((item, i) => (
-        <div key={i} className="flex gap-2">
-          <Input placeholder={placeholder[0]} value={item.key} onChange={(e) => onChange(items.map((x, j) => (j === i ? { ...x, key: e.target.value } : x)))} className="font-mono text-xs" />
-          <Input placeholder={placeholder[1]} value={item.value} onChange={(e) => onChange(items.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))} className="font-mono text-xs" />
-          <Button variant="ghost" size="icon" aria-label="Remove" onClick={() => onChange(items.filter((_, j) => j !== i))}><X /></Button>
+        <div key={i} className="flex flex-wrap items-center gap-2">
+          {render(item, (patch) => onChange(update(items, i, patch)))}
+          <Button variant="ghost" size="icon" aria-label={`Remove ${label}`} onClick={() => onChange(items.filter((_, j) => j !== i))}><X /></Button>
         </div>
       ))}
-      <Button variant="ghost" size="xs" onClick={() => onChange([...items, { key: "", value: "" }])}><Plus /> {add}</Button>
+      <Button variant="ghost" size="xs" onClick={() => onChange([...items, structuredClone(blank)])}><Plus /> {add}</Button>
     </div>
   );
 }
 
-function ProbeEditor({ label, value, onChange }: { label: string; value: DeploymentInput["readiness"]; onChange: (v: DeploymentInput["readiness"]) => void }) {
+function KVEditor({ items, onChange, placeholder, add, disabled }: { items: KV[]; onChange: (v: KV[]) => void; placeholder: [string, string]; add: string; disabled?: boolean }) {
+  if (disabled) return <p className={cn(mono, "text-muted-foreground")}>{items.filter((i) => i.key).map((i) => `${i.key}=${i.value}`).join(", ") || "—"}</p>;
   return (
-    <div className="space-y-1.5">
-      <Label className="text-xs text-muted-foreground">{label}</Label>
-      <div className="flex gap-2">
-        <Select value={value.type} onValueChange={(t) => onChange({ ...value, type: t as Probe })}>
-          <SelectTrigger className="w-28"><SelectValue /></SelectTrigger>
-          <SelectContent><SelectItem value="none">None</SelectItem><SelectItem value="http">HTTP</SelectItem><SelectItem value="tcp">TCP</SelectItem></SelectContent>
-        </Select>
-        {value.type === "http" && <Input value={value.path} onChange={(e) => onChange({ ...value, path: e.target.value })} placeholder="/healthz" className="font-mono text-xs" />}
-        {value.type !== "none" && <Input type="number" value={value.port} onChange={(e) => onChange({ ...value, port: Number(e.target.value) })} className="w-24" aria-label="Port" />}
+    <RowList items={items} onChange={onChange} blank={{ key: "", value: "" }} add={add} label="entry" render={(item, set) => item.locked
+      ? <span className={cn(mono, "flex-1 text-muted-foreground")} title="Multi-line value: edit in YAML">{item.key} (multi-line value, kept unchanged)</span>
+      : <>
+        <Input aria-label={`${placeholder[0]}`} placeholder={placeholder[0]} value={item.key} onChange={(e) => set({ key: e.target.value })} className={cn(mono, "flex-1")} />
+        <Input aria-label={`${placeholder[1]}`} placeholder={placeholder[1]} value={item.value} onChange={(e) => set({ value: e.target.value })} className={cn(mono, "flex-1")} />
+      </>} />
+  );
+}
+
+function Advanced({ text }: { text: string }) {
+  return <span className="flex-1 text-xs text-muted-foreground">{text} — advanced, kept unchanged (edit in YAML)</span>;
+}
+
+const TIMING: [keyof ProbeInput, string][] = [["initialDelaySeconds", "Delay s"], ["periodSeconds", "Period s"], ["timeoutSeconds", "Timeout s"], ["failureThreshold", "Failures"], ["successThreshold", "Successes"]];
+
+function ProbeEditor({ label, value, onChange }: { label: string; value: ProbeInput; onChange: (v: ProbeInput) => void }) {
+  const set = (patch: Partial<ProbeInput>) => onChange({ ...value, ...patch });
+  return (
+    <div className="space-y-2 rounded-md border border-border/60 p-2">
+      <div className="flex flex-wrap gap-2">
+        <Label className="w-20 pt-2 text-xs text-muted-foreground">{label}</Label>
+        {value.type === "advanced"
+          ? <><Advanced text="Probe handler not represented here" /><Button size="xs" variant="ghost" onClick={() => onChange(emptyProbe())}>Remove</Button></>
+          : <>
+            <Choice label={`${label} type`} className="w-28" value={value.type} onChange={(type) => set({ type, periodSeconds: value.periodSeconds || (type === "none" ? "" : "10") })} options={[["none", "None"], ["http", "HTTP"], ["tcp", "TCP"], ["exec", "Command"]]} />
+            {value.type === "http" && <Input aria-label={`${label} path`} value={value.path} onChange={(e) => set({ path: e.target.value })} placeholder="/healthz" className={cn(mono, "w-32")} />}
+            {(value.type === "http" || value.type === "tcp") && <Input aria-label={`${label} port`} value={value.port} onChange={(e) => set({ port: e.target.value })} placeholder="port or name" className={cn(mono, "w-28")} />}
+          </>}
       </div>
+      {value.type === "exec" && <Textarea aria-label={`${label} command`} value={value.command} onChange={(e) => set({ command: e.target.value })} placeholder={"one argument per line\ncat\n/tmp/healthy"} className={cn(mono, "min-h-14")} />}
+      {value.type !== "none" && value.type !== "advanced" && (
+        <div className="grid grid-cols-5 gap-2">
+          {TIMING.map(([key, text]) => <Input key={key} aria-label={`${label} ${text}`} placeholder={text} value={String(value[key])} onChange={(e) => set({ [key]: e.target.value })} className="text-xs" />)}
+        </div>
+      )}
     </div>
   );
 }
 
-function Form({ clusterId }: { clusterId: string }) {
-  const namespaces = useClusterNamespaces(clusterId);
-  const [f, setF] = useState<DeploymentInput>({
-    name: "", namespace: "default", image: "", replicas: 2, ports: [80], env: [],
-    requests: { cpu: "100m", memory: "128Mi" }, limits: { cpu: "", memory: "256Mi" },
-    readiness: { type: "http", path: "/", port: 80 }, liveness: { type: "none", path: "/", port: 80 },
-    volumes: [], pullSecrets: "", nodeSelector: [], spreadAcrossNodes: true, service: "ClusterIP",
-  });
+const blankEnv: EnvRow = { type: "value", name: "", value: "", source: "", key: "", optional: false };
+const blankEnvFrom: EnvFromRow = { type: "configMap", source: "", prefix: "", optional: false };
+const blankPort: PortRow = { name: "", containerPort: "", protocol: "TCP" };
+const blankMount: MountRow = { volume: "", mountPath: "", readOnly: false, subPath: "" };
+
+function ContainerEditor({ c, set, volumes, editingPod }: { c: ContainerInput; set: (patch: Partial<ContainerInput>) => void; volumes: string[]; editingPod: boolean }) {
+  return (
+    <div className="space-y-4">
+      {editingPod && <p className="text-xs text-muted-foreground">Kubernetes only lets an existing Pod change its container images. Other container changes are refused below.</p>}
+      <div className="grid gap-3 md:grid-cols-[10rem_1fr_10rem]">
+        <Field label="Container name"><Input aria-label="Container name" value={c.name} onChange={(e) => set({ name: e.target.value })} className={mono} /></Field>
+        <Field label="Image"><Input aria-label="Image" value={c.image} onChange={(e) => set({ image: e.target.value })} placeholder="registry.example.com/team/app:1.4.2" className={mono} /></Field>
+        <Field label="Pull policy"><Choice label="Pull policy" value={c.imagePullPolicy} onChange={(imagePullPolicy) => set({ imagePullPolicy })} options={[["", "Default"], ["IfNotPresent", "IfNotPresent"], ["Always", "Always"], ["Never", "Never"]]} /></Field>
+      </div>
+      <div className="grid gap-3 md:grid-cols-2">
+        <Field label="Command (one item per line)">{c.commandLocked ? <Advanced text="Multi-line command" /> : <Textarea aria-label="Command" value={c.command} onChange={(e) => set({ command: e.target.value })} placeholder="image default" className={cn(mono, "min-h-14")} />}</Field>
+        <Field label="Arguments (one item per line)">{c.argsLocked ? <Advanced text="Multi-line arguments" /> : <Textarea aria-label="Arguments" value={c.args} onChange={(e) => set({ args: e.target.value })} placeholder="image default" className={cn(mono, "min-h-14")} />}</Field>
+      </div>
+      <Field label="Ports">
+        <RowList items={c.ports} onChange={(ports) => set({ ports })} blank={blankPort} add="Add port" label="port" render={(p, setP) => <>
+          <Input aria-label="Port name" placeholder="name" value={p.name} onChange={(e) => setP({ name: e.target.value })} className={cn(mono, "w-28")} />
+          <Input aria-label="Container port" placeholder="8080" value={p.containerPort} onChange={(e) => setP({ containerPort: e.target.value })} className={cn(mono, "w-24")} />
+          <Choice label="Protocol" className="w-24" value={p.protocol} onChange={(protocol) => setP({ protocol })} options={[["TCP", "TCP"], ["UDP", "UDP"], ["SCTP", "SCTP"]]} />
+        </>} />
+      </Field>
+      <Field label="Environment variables">
+        <RowList items={c.env} onChange={(env) => set({ env })} blank={blankEnv} add="Add variable" label="variable" render={(e, setE) => e.type === "advanced" ? <Advanced text={`${e.name || "Entry"} (field/resource reference)`} /> : <>
+          <Input aria-label="Variable name" placeholder="NAME" value={e.name} onChange={(ev) => setE({ name: ev.target.value })} className={cn(mono, "w-36")} />
+          <Choice label="Variable source" className="w-36" value={e.type} onChange={(type) => setE({ type })} options={[["value", "Literal"], ["configMapKey", "ConfigMap key"], ["secretKey", "Secret key"]]} />
+          {e.type === "value"
+            ? <Input aria-label="Variable value" placeholder="value" value={e.value} onChange={(ev) => setE({ value: ev.target.value })} className={cn(mono, "flex-1")} />
+            : <>
+              <Input aria-label="Referenced object" placeholder={e.type === "secretKey" ? "secret name" : "configmap name"} value={e.source} onChange={(ev) => setE({ source: ev.target.value })} className={cn(mono, "w-36")} />
+              <Input aria-label="Referenced key" placeholder="key" value={e.key} onChange={(ev) => setE({ key: ev.target.value })} className={cn(mono, "w-28")} />
+              <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={e.optional} onChange={(ev) => setE({ optional: ev.target.checked })} /> optional</label>
+            </>}
+        </>} />
+      </Field>
+      <Field label="Load all keys from (envFrom)">
+        <RowList items={c.envFrom} onChange={(envFrom) => set({ envFrom })} blank={blankEnvFrom} add="Add source" label="source" render={(e, setE) => e.type === "advanced" ? <Advanced text="Source" /> : <>
+          <Choice label="envFrom kind" className="w-32" value={e.type} onChange={(type) => setE({ type })} options={[["configMap", "ConfigMap"], ["secret", "Secret"]]} />
+          <Input aria-label="envFrom object" placeholder="name" value={e.source} onChange={(ev) => setE({ source: ev.target.value })} className={cn(mono, "w-40")} />
+          <Input aria-label="envFrom prefix" placeholder="prefix (optional)" value={e.prefix} onChange={(ev) => setE({ prefix: ev.target.value })} className={cn(mono, "w-36")} />
+          <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={e.optional} onChange={(ev) => setE({ optional: ev.target.checked })} /> optional</label>
+        </>} />
+      </Field>
+      <div className="grid gap-3 md:grid-cols-4">
+        {(["requests", "limits"] as const).map((group) => (["cpu", "memory"] as const).map((res) => (
+          <Field key={`${group}-${res}`} label={`${res.toUpperCase()} ${group === "requests" ? "request" : "limit"}`}>
+            <Input aria-label={`${res.toUpperCase()} ${group === "requests" ? "request" : "limit"}`} value={c[group][res]} onChange={(e) => set({ [group]: { ...c[group], [res]: e.target.value } } as Partial<ContainerInput>)} placeholder={res === "cpu" ? "250m" : "256Mi"} className={cn(mono, !QTY.test(c[group][res]) && "border-red-500/60")} />
+          </Field>
+        )))}
+      </div>
+      <div className="space-y-2">
+        <ProbeEditor label="Startup" value={c.startup} onChange={(startup) => set({ startup })} />
+        <ProbeEditor label="Readiness" value={c.readiness} onChange={(readiness) => set({ readiness })} />
+        <ProbeEditor label="Liveness" value={c.liveness} onChange={(liveness) => set({ liveness })} />
+      </div>
+      <Field label="Volume mounts">
+        <RowList items={c.mounts} onChange={(mounts) => set({ mounts })} blank={blankMount} add="Add mount" label="mount" render={(m, setM) => <>
+          <Choice label="Mounted volume" className="w-36" value={m.volume} onChange={(volume) => setM({ volume })} options={[["", "Select volume"], ...volumes.map((v) => [v, v] as [string, string])]} />
+          <Input aria-label="Mount path" placeholder="/data" value={m.mountPath} onChange={(e) => setM({ mountPath: e.target.value })} className={cn(mono, "w-36")} />
+          <Input aria-label="Sub-path" placeholder="sub-path (optional)" value={m.subPath} onChange={(e) => setM({ subPath: e.target.value })} className={cn(mono, "w-32")} />
+          <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={m.readOnly} onChange={(e) => setM({ readOnly: e.target.checked })} /> read-only</label>
+        </>} />
+      </Field>
+    </div>
+  );
+}
+
+const blankVolume: VolumeRow = { name: "", type: "emptyDir", source: "", readOnly: false };
+const blankToleration: TolerationRow = { key: "", operator: "Equal", value: "", effect: "NoSchedule", seconds: "" };
+const SINGULAR: Record<WorkloadKind, string> = { Pod: "Pod", Deployment: "Deployment", ReplicaSet: "ReplicaSet" };
+const ROUTE: Record<WorkloadKind, string> = { Pod: "pods", Deployment: "deployments", ReplicaSet: "replicasets" };
+
+export interface WorkloadEdit {
+  /** Cleaned live object returned by the detail endpoint. */
+  base: Record<string, unknown>;
+  expectedTarget?: ExpectedTarget;
+}
+
+/**
+ * Shared guided form for Pods, Deployments and ReplicaSets. New objects are generated from
+ * the form; edits merge declared fields onto the live object and keep everything else.
+ * Both paths end in the same server-bound YAML review used everywhere else.
+ */
+export function WorkloadForm({ clusterId, kind, edit, compact = false, onApplied }: { clusterId: string; kind: WorkloadKind; edit?: WorkloadEdit; compact?: boolean; onApplied?: (response: ApplyResponse) => void }) {
+  const editing = Boolean(edit);
+  const namespaces = useClusterNamespaces(editing ? null : clusterId);
+  const parsed = useMemo(() => (edit ? parseWorkload(edit.base) : null), [edit]);
+  const [f, setF] = useState<WorkloadInput>(() => parsed?.input ?? newWorkload(kind));
+  const [active, setActive] = useState(0);
   const [review, setReview] = useState<string | null>(null);
-  const set = (patch: Partial<DeploymentInput>) => setF((prev) => ({ ...prev, ...patch }));
-  const errors = validateDeployment(f);
-  const manifest = useMemo(() => buildManifest(f), [f]);
+  const [accepted, setAccepted] = useState<ApplyResponse | null>(null);
+  const set = (patch: Partial<WorkloadInput>) => setF((prev) => ({ ...prev, ...patch }));
+  const controller = kind !== "Pod";
+  const manifest = useMemo(() => buildManifest(f, edit?.base), [f, edit]);
+  const locked = useMemo(() => (edit ? immutableChanges(edit.base, buildWorkloadObject(f, edit.base)) : []), [f, edit]);
+  const errors = [...validateWorkload(f, editing), ...locked.map((path) => `${path} cannot be changed on an existing ${SINGULAR[kind]}; ${kind === "Pod" ? "create a new Pod or edit its controller" : "create a new object"} instead (no hidden replacement)`)];
+  const volumeNames = f.volumes.map((v) => v.name).filter(Boolean);
+  const container = f.containers[Math.min(active, f.containers.length - 1)];
+
+  const setName = (name: string) => setF((prev) => {
+    const relabel = (rows: KV[]) => (rows.length === 0 ? [{ key: "app", value: name }] : rows.map((r) => (r.key === "app" && r.value === prev.name ? { ...r, value: name } : r)));
+    return { ...prev, name, templateLabels: relabel(prev.templateLabels), selector: controller ? relabel(prev.selector) : prev.selector };
+  });
 
   if (review !== null) {
+    const objectHref = workloadHref(clusterId, kind, { namespace: f.namespace, name: f.name, tab: "overview" });
     return (
       <Section title="Review and apply" description="Edit the generated YAML if needed, run a dry run to validate against the cluster, then apply.">
-        <Button variant="ghost" size="sm" className="-ml-2" onClick={() => setReview(null)}><ArrowLeft /> Back to the form</Button>
-        <YamlApplyPanel clusterId={clusterId} initial={review} defaultNamespace={f.namespace} allowNamespace={false} />
+        <Button variant="ghost" size="sm" className="-ml-2" onClick={() => { setReview(null); setAccepted(null); }}><ArrowLeft /> Back to the form</Button>
+        {accepted?.ok && (
+          <p role="status" className="rounded border border-emerald-500/30 bg-emerald-500/5 p-2 text-sm">
+            Kubernetes accepted the desired state. That is not a completed rollout: readiness, replicas and events are observed separately{" "}
+            {!editing && objectHref ? <Link className="underline" href={objectHref}>on the {SINGULAR[kind]}&apos;s detail view</Link> : "on the Overview, Pods and Events tabs"}.
+          </p>
+        )}
+        <YamlApplyPanel clusterId={clusterId} initial={review} defaultNamespace={f.namespace} allowNamespace={false} expectedTarget={edit?.expectedTarget} onApplied={(response) => { setAccepted(response); onApplied?.(response); }} />
       </Section>
     );
   }
 
   return (
-    <div className="grid gap-6 xl:grid-cols-[1fr_28rem]">
+    <div className={cn("grid gap-6", !compact && "xl:grid-cols-[1fr_28rem]")}>
       <Card>
         <CardContent className="space-y-6">
+          {parsed && parsed.preserved.length > 0 && (
+            <div role="note" className="rounded border border-sky-500/30 bg-sky-500/5 p-2 text-xs">
+              <p className="font-medium">Kept unchanged (not represented in this form; edit in YAML):</p>
+              <ul className="mt-1 list-disc pl-4 text-muted-foreground">{parsed.preserved.map((p) => <li key={p}>{p}</li>)}</ul>
+            </div>
+          )}
+          {editing && kind === "Pod" && <p className="text-xs text-amber-300/90">Most Pod fields are immutable. Image, label/annotation and added-toleration changes are allowed; anything else is refused rather than deleting and recreating the Pod.</p>}
+          {editing && kind === "ReplicaSet" && <p className="text-xs text-muted-foreground">Pod template changes apply to Pods created later; existing Pods are not replaced by a ReplicaSet.</p>}
           <div className="grid gap-4 md:grid-cols-3">
-            <div className="space-y-1.5"><Label>Name</Label><Input value={f.name} onChange={(e) => set({ name: e.target.value })} placeholder="web" /></div>
-            <div className="space-y-1.5">
-              <Label>Namespace</Label>
-              <Select value={f.namespace} onValueChange={(v) => set({ namespace: v })}>
-                <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
-                <SelectContent>{(namespaces.data ?? [{ name: "default" }]).map((n) => <SelectItem key={n.name} value={n.name}>{n.name}</SelectItem>)}</SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5"><Label>Replicas</Label><Input type="number" min={0} value={f.replicas} onChange={(e) => set({ replicas: Number(e.target.value) })} /></div>
+            <Field label="Name"><Input aria-label="Name" value={f.name} disabled={editing} onChange={(e) => setName(e.target.value)} placeholder="web" /></Field>
+            <Field label="Namespace">
+              {editing ? <Input aria-label="Namespace" value={f.namespace} disabled /> : (
+                <Select value={f.namespace} onValueChange={(v) => set({ namespace: v })}>
+                  <SelectTrigger className="w-full" aria-label="Namespace"><SelectValue /></SelectTrigger>
+                  <SelectContent>{(namespaces.data ?? [{ name: "default" }]).map((n) => <SelectItem key={n.name} value={n.name}>{n.name}</SelectItem>)}</SelectContent>
+                </Select>
+              )}
+            </Field>
+            {controller
+              ? <Field label="Replicas"><Input aria-label="Replicas" type="number" min={0} value={f.replicas} onChange={(e) => set({ replicas: Number(e.target.value) })} /></Field>
+              : <Field label="Restart policy"><Choice label="Restart policy" value={f.restartPolicy} disabled={editing} onChange={(restartPolicy) => set({ restartPolicy })} options={[["Always", "Always"], ["OnFailure", "OnFailure"], ["Never", "Never"]]} /></Field>}
           </div>
-          <div className="grid gap-4 md:grid-cols-[1fr_14rem]">
-            <div className="space-y-1.5"><Label>Container image</Label><Input value={f.image} onChange={(e) => set({ image: e.target.value })} placeholder="registry.example.com/team/app:1.4.2" className="font-mono text-xs" /></div>
-            <div className="space-y-1.5">
-              <Label>Container ports</Label>
-              <Input value={f.ports.join(", ")} onChange={(e) => set({ ports: e.target.value.split(",").map((p) => p.trim()).filter(Boolean).map(Number) })} placeholder="80, 9090" className="font-mono text-xs" />
+          {kind === "Deployment" && (
+            <div className="grid gap-4 md:grid-cols-3">
+              <Field label="Update strategy"><Choice label="Update strategy" value={f.strategy} onChange={(strategy) => set({ strategy })} options={[["RollingUpdate", "Rolling update"], ["Recreate", "Recreate (downtime)"]]} /></Field>
+              {f.strategy === "RollingUpdate" && <>
+                <Field label="Max surge"><Input aria-label="Max surge" value={f.maxSurge} onChange={(e) => set({ maxSurge: e.target.value })} placeholder="25% (default)" className={mono} /></Field>
+                <Field label="Max unavailable"><Input aria-label="Max unavailable" value={f.maxUnavailable} onChange={(e) => set({ maxUnavailable: e.target.value })} placeholder="25% (default)" className={mono} /></Field>
+              </>}
             </div>
+          )}
+          <div className="grid gap-4 md:grid-cols-2">
+            {controller && <Field label={editing ? "Selector (immutable)" : "Selector labels"}><KVEditor items={f.selector} disabled={editing} onChange={(selector) => set({ selector })} placeholder={["label", "value"]} add="Add selector label" /></Field>}
+            <Field label={controller ? "Pod template labels" : "Labels"}><KVEditor items={f.templateLabels} onChange={(templateLabels) => set({ templateLabels })} placeholder={["label", "value"]} add="Add label" /></Field>
+            {controller && <Field label={`${SINGULAR[kind]} labels`}><KVEditor items={f.labels} onChange={(labels) => set({ labels })} placeholder={["label", "value"]} add="Add label" /></Field>}
+            {controller && <Field label={`${SINGULAR[kind]} annotations`}><KVEditor items={f.annotations} onChange={(annotations) => set({ annotations })} placeholder={["annotation", "value"]} add="Add annotation" /></Field>}
+            <Field label={controller ? "Pod template annotations" : "Annotations"}><KVEditor items={f.templateAnnotations} onChange={(templateAnnotations) => set({ templateAnnotations })} placeholder={["annotation", "value"]} add="Add annotation" /></Field>
           </div>
-          <div className="space-y-1.5"><Label>Environment variables</Label><KVEditor items={f.env} onChange={(env) => set({ env })} placeholder={["NAME", "value"]} add="Add variable" /></div>
-          <div className="grid gap-4 md:grid-cols-4">
-            {(["requests", "limits"] as const).map((group) =>
-              (["cpu", "memory"] as const).map((res) => (
-                <div key={`${group}-${res}`} className="space-y-1.5">
-                  <Label className="text-xs text-muted-foreground">{res.toUpperCase()} {group === "requests" ? "request" : "limit"}</Label>
-                  <Input value={f[group][res]} onChange={(e) => set({ [group]: { ...f[group], [res]: e.target.value } } as Partial<DeploymentInput>)} placeholder={res === "cpu" ? "250m" : "256Mi"} className={cn("font-mono text-xs", !QTY.test(f[group][res]) && "border-red-500/60")} />
+
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Containers">
+              <Label>Containers</Label>
+              {f.containers.map((c, i) => (
+                <Button key={i} role="tab" aria-selected={i === active} size="xs" variant={i === active ? "default" : "outline"} onClick={() => setActive(i)}>{c.name || `container ${i + 1}`}</Button>
+              ))}
+              <Button size="xs" variant="ghost" onClick={() => { set({ containers: [...f.containers, emptyContainer(`container-${f.containers.length + 1}`)] }); setActive(f.containers.length); }}><Plus /> Add container</Button>
+            </div>
+            {container && (
+              <div className="space-y-3 rounded-md border border-border p-3">
+                <div className="flex flex-wrap gap-2">
+                  <Button size="xs" variant="ghost" disabled={active === 0} onClick={() => { set({ containers: move(f.containers, active, -1) }); setActive(active - 1); }}><ArrowUp /> Move earlier</Button>
+                  <Button size="xs" variant="ghost" disabled={active >= f.containers.length - 1} onClick={() => { set({ containers: move(f.containers, active, 1) }); setActive(active + 1); }}><ArrowDown /> Move later</Button>
+                  <Button size="xs" variant="ghost" className="ml-auto" disabled={f.containers.length < 2} onClick={() => { set({ containers: f.containers.filter((_, j) => j !== active) }); setActive(Math.max(0, active - 1)); }}><X /> Remove container</Button>
                 </div>
-              )),
+                <ContainerEditor c={container} volumes={volumeNames} editingPod={editing && kind === "Pod"} set={(patch) => set({ containers: update(f.containers, Math.min(active, f.containers.length - 1), patch) })} />
+              </div>
             )}
           </div>
+
+          <Field label="Volumes">
+            <RowList items={f.volumes} onChange={(volumes) => set({ volumes })} blank={blankVolume} add="Add volume" label="volume" render={(v, setV) => v.type === "advanced" ? <Advanced text={`${v.name} (volume source)`} /> : <>
+              <Input aria-label="Volume name" placeholder="name" value={v.name} onChange={(e) => setV({ name: e.target.value })} className={cn(mono, "w-32")} />
+              <Choice label="Volume type" className="w-44" value={v.type} onChange={(type) => setV({ type })} options={[["emptyDir", "emptyDir (scratch)"], ["configMap", "ConfigMap"], ["secret", "Secret"], ["persistentVolumeClaim", "Existing PVC"]]} />
+              {v.type !== "emptyDir" && <Input aria-label="Volume source" placeholder="object name" value={v.source} onChange={(e) => setV({ source: e.target.value })} className={cn(mono, "w-40")} />}
+              {v.type === "persistentVolumeClaim" && <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={v.readOnly} onChange={(e) => setV({ readOnly: e.target.checked })} /> read-only</label>}
+            </>} />
+            <p className="text-xs text-muted-foreground">emptyDir is deleted with its Pod. Referencing a PVC does not create or back up storage.</p>
+          </Field>
+
           <div className="grid gap-4 md:grid-cols-2">
-            <ProbeEditor label="Readiness check" value={f.readiness} onChange={(readiness) => set({ readiness })} />
-            <ProbeEditor label="Liveness check" value={f.liveness} onChange={(liveness) => set({ liveness })} />
-          </div>
-          <div className="space-y-2">
-            <Label>Volumes</Label>
-            {f.volumes.map((v, i) => (
-              <div key={i} className="flex flex-wrap gap-2">
-                <Input value={v.name} onChange={(e) => set({ volumes: f.volumes.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} placeholder="name" className="w-32" />
-                <Select value={v.type} onValueChange={(t) => set({ volumes: f.volumes.map((x, j) => (j === i ? { ...x, type: t as VolumeRow["type"] } : x)) })}>
-                  <SelectTrigger className="w-44"><SelectValue /></SelectTrigger>
-                  <SelectContent><SelectItem value="emptyDir">emptyDir</SelectItem><SelectItem value="configMap">ConfigMap</SelectItem><SelectItem value="secret">Secret</SelectItem><SelectItem value="persistentVolumeClaim">PVC</SelectItem></SelectContent>
-                </Select>
-                {v.type !== "emptyDir" && <Input value={v.source} onChange={(e) => set({ volumes: f.volumes.map((x, j) => (j === i ? { ...x, source: e.target.value } : x)) })} placeholder="source name" className="w-40" />}
-                <Input value={v.mountPath} onChange={(e) => set({ volumes: f.volumes.map((x, j) => (j === i ? { ...x, mountPath: e.target.value } : x)) })} placeholder="/data" className="w-40 font-mono text-xs" />
-                <Button variant="ghost" size="icon" aria-label="Remove volume" onClick={() => set({ volumes: f.volumes.filter((_, j) => j !== i) })}><X /></Button>
-              </div>
-            ))}
-            <Button variant="ghost" size="xs" onClick={() => set({ volumes: [...f.volumes, { name: "", type: "emptyDir", source: "", mountPath: "" }] })}><Plus /> Add volume</Button>
-          </div>
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="space-y-1.5"><Label>Image pull secrets</Label><Input value={f.pullSecrets} onChange={(e) => set({ pullSecrets: e.target.value })} placeholder="regcred, other-secret" className="font-mono text-xs" /></div>
-            <div className="space-y-1.5">
-              <Label>Expose with a Service</Label>
-              <Select value={f.service} onValueChange={(v) => set({ service: v as DeploymentInput["service"] })}>
-                <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
-                <SelectContent><SelectItem value="none">No Service</SelectItem><SelectItem value="ClusterIP">ClusterIP (in-cluster)</SelectItem><SelectItem value="NodePort">NodePort</SelectItem><SelectItem value="LoadBalancer">LoadBalancer</SelectItem></SelectContent>
-              </Select>
-            </div>
+            <Field label="Image pull secrets"><Input aria-label="Image pull secrets" value={f.pullSecrets} onChange={(e) => set({ pullSecrets: e.target.value })} placeholder="regcred, other-secret" className={mono} /></Field>
+            <Field label="Service account"><Input aria-label="Service account" value={f.serviceAccountName} onChange={(e) => set({ serviceAccountName: e.target.value })} placeholder="default" className={mono} /></Field>
+            {kind === "Deployment" && !editing && (
+              <Field label="Expose with a Service">
+                <Choice label="Expose with a Service" value={f.service} onChange={(service) => set({ service })} options={[["none", "No Service"], ["ClusterIP", "ClusterIP (in-cluster)"], ["NodePort", "NodePort"], ["LoadBalancer", "LoadBalancer"]]} />
+              </Field>
+            )}
           </div>
           <div className="space-y-2">
             <Label>Scheduling</Label>
-            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.spreadAcrossNodes} onChange={(e) => set({ spreadAcrossNodes: e.target.checked })} /> Spread replicas across nodes (soft constraint)</label>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.spreadAcrossNodes} onChange={(e) => set({ spreadAcrossNodes: e.target.checked })} /> Spread {controller ? "replicas" : "matching Pods"} across nodes (soft constraint)</label>
             <KVEditor items={f.nodeSelector} onChange={(nodeSelector) => set({ nodeSelector })} placeholder={["node label key", "value"]} add="Require node label" />
+            <RowList items={f.tolerations} onChange={(tolerations) => set({ tolerations })} blank={blankToleration} add="Add toleration" label="toleration" render={(t, setT) => <>
+              <Input aria-label="Toleration key" placeholder="taint key" value={t.key} onChange={(e) => setT({ key: e.target.value })} className={cn(mono, "w-40")} />
+              <Choice label="Toleration operator" className="w-24" value={t.operator} onChange={(operator) => setT({ operator })} options={[["Equal", "Equal"], ["Exists", "Exists"]]} />
+              {t.operator === "Equal" && <Input aria-label="Toleration value" placeholder="value" value={t.value} onChange={(e) => setT({ value: e.target.value })} className={cn(mono, "w-28")} />}
+              <Choice label="Toleration effect" className="w-40" value={t.effect} onChange={(effect) => setT({ effect })} options={[["", "Any effect"], ["NoSchedule", "NoSchedule"], ["PreferNoSchedule", "PreferNoSchedule"], ["NoExecute", "NoExecute"]]} />
+              {t.effect === "NoExecute" && <Input aria-label="Toleration seconds" placeholder="seconds" value={t.seconds} onChange={(e) => setT({ seconds: e.target.value })} className="w-24 text-xs" />}
+            </>} />
           </div>
-          {errors.length > 0 && <ul className="space-y-1 text-sm text-amber-300/90">{errors.map((e) => <li key={e}>• {e}</li>)}</ul>}
-          <div className="flex justify-end border-t border-border/60 pt-4">
+          {errors.length > 0 && <ul role="alert" className="space-y-1 text-sm text-amber-300/90">{errors.map((e) => <li key={e}>• {e}</li>)}</ul>}
+          <div className="flex items-center justify-end gap-3 border-t border-border/60 pt-4">
+            {compact && <span className="text-xs text-muted-foreground">The generated YAML is shown for review before anything is applied.</span>}
             <Button disabled={errors.length > 0} onClick={() => setReview(manifest)}>Review YAML</Button>
           </div>
         </CardContent>
       </Card>
-      <div className="space-y-2">
-        <p className="text-sm font-medium">Generated manifest</p>
-        <YamlEditor value={manifest} readOnly height="720px" />
-      </div>
+      {!compact && (
+        <div className="space-y-2">
+          <p className="text-sm font-medium">Generated manifest</p>
+          <YamlEditor value={manifest} readOnly height="720px" />
+        </div>
+      )}
     </div>
   );
 }
 
-export function NewDeploymentPage() {
+const DESCRIPTION: Record<WorkloadKind, string> = {
+  Deployment: "Describe the application; the platform generates the Kubernetes manifests, validates them with a server dry run and applies them.",
+  ReplicaSet: "Create a standalone ReplicaSet. Most applications should use a Deployment, which manages ReplicaSets and rollouts for you.",
+  Pod: "Create a single unmanaged Pod. Nothing recreates it if it fails or its node is lost; use a controller for long-running services.",
+};
+
+function NewWorkloadPage({ kind }: { kind: WorkloadKind }) {
+  const title = { Pod: "New pod", Deployment: "New deployment", ReplicaSet: "New ReplicaSet" }[kind];
   return (
     <div className="space-y-6">
-      <Button asChild variant="ghost" size="sm" className="-ml-2"><Link href="/workloads/deployments"><ArrowLeft /> Deployments</Link></Button>
-      <PageHeader eyebrow="Workloads" title="New deployment" description="Describe the application; the platform generates the Kubernetes manifests, validates them with a server dry run and applies them." />
-      <ClusterScope>{(id) => <Form clusterId={id} />}</ClusterScope>
+      <Button asChild variant="ghost" size="sm" className="-ml-2"><Link href={`/workloads/${ROUTE[kind]}`}><ArrowLeft /> {kind === "ReplicaSet" ? "ReplicaSets" : `${SINGULAR[kind]}s`}</Link></Button>
+      <PageHeader eyebrow="Workloads" title={title} description={DESCRIPTION[kind]} />
+      <ClusterScope>{(id) => <WorkloadForm key={id} clusterId={id} kind={kind} />}</ClusterScope>
     </div>
   );
 }
+
+export function NewDeploymentPage() { return <NewWorkloadPage kind="Deployment" />; }
+export function NewPodPage() { return <NewWorkloadPage kind="Pod" />; }
+export function NewReplicaSetPage() { return <NewWorkloadPage kind="ReplicaSet" />; }

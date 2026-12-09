@@ -534,3 +534,77 @@ def test_admission_cannot_silently_rename_the_reviewed_target(client, store, clu
     result = client.post(f"{API}/clusters/{cluster_id}/apply", json=body())
     assert result.status_code == 422 and "identity" in result.json()["error"]["message"]
     assert not any(method == "POST" and not params.get("dryRun") for method, _, params in store.requests)
+
+
+def _guided(kind: str) -> dict:
+    """Shape produced by the shared Step 4 Pod/Deployment/ReplicaSet form."""
+    containers = [
+        {
+            "name": "web",
+            "image": "nginx:1.27",
+            "ports": [{"name": "http", "containerPort": 80}],
+            "env": [
+                {"name": "MODE", "valueFrom": {"configMapKeyRef": {"name": "web", "key": "mode", "optional": True}}}
+            ],
+            "envFrom": [{"secretRef": {"name": "web-env"}}],
+            "readinessProbe": {"httpGet": {"path": "/", "port": "http"}, "periodSeconds": 10},
+            "volumeMounts": [{"name": "data", "mountPath": "/data"}],
+        },
+        {"name": "sidecar", "image": "busybox:1.36", "command": ["sleep", "3600"]},
+    ]
+    pod_spec = {"containers": containers, "volumes": [{"name": "data", "emptyDir": {}}]}
+    labels = {"app": "guided"}
+    if kind == "Pod":
+        return {
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {"name": "guided", "labels": labels},
+            "spec": {**pod_spec, "restartPolicy": "Never"},
+        }
+    return {
+        "apiVersion": "apps/v1",
+        "kind": kind,
+        "metadata": {"name": "guided"},
+        "spec": {
+            "replicas": 1,
+            "selector": {"matchLabels": labels},
+            "template": {"metadata": {"labels": labels}, "spec": pod_spec},
+        },
+    }
+
+
+@pytest.mark.parametrize("kind", ["Pod", "ReplicaSet", "Deployment"])
+def test_guided_form_kinds_create_through_the_shared_review(client, store, cluster_id, kind):
+    obj = _guided(kind)
+    data, planned = reviewed(client, cluster_id, body(obj))
+    assert planned.json()["results"][0]["action"] == "create"
+    assert not any(path.endswith("/guided") for path in store.objects)
+    result = execute(client, cluster_id, data)
+    assert result.status_code == 200 and result.json()["results"][0]["applied"]
+    saved = store.objects[store.path_for(obj)]
+    spec = saved["spec"] if kind == "Pod" else saved["spec"]["template"]["spec"]
+    assert [c["name"] for c in spec["containers"]] == ["web", "sidecar"]
+    assert spec["containers"][0]["env"][0]["valueFrom"]["configMapKeyRef"] == {
+        "name": "web",
+        "key": "mode",
+        "optional": True,
+    }
+
+
+def test_owned_replicaset_edit_keeps_owner_and_needs_current_identity(client, store, cluster_id):
+    obj = _guided("ReplicaSet")
+    obj["metadata"]["ownerReferences"] = [
+        {"apiVersion": "apps/v1", "kind": "Deployment", "name": "guided", "uid": "dep-uid", "controller": True}
+    ]
+    saved = store.put(obj)
+    desired = copy.deepcopy(obj)
+    del desired["metadata"]["ownerReferences"]  # omitted, not an explicit removal
+    desired["spec"]["template"]["spec"]["containers"][1]["image"] = "busybox:1.37"
+    expected = {"uid": saved["metadata"]["uid"], "resource_version": saved["metadata"]["resourceVersion"]}
+    data, _ = reviewed(client, cluster_id, body(desired, expected_target=expected))
+    assert execute(client, cluster_id, data).json()["ok"]
+    actual = store.objects[store.path_for(saved)]
+    assert actual["metadata"]["ownerReferences"] == obj["metadata"]["ownerReferences"]
+    assert actual["spec"]["template"]["spec"]["containers"][1]["image"] == "busybox:1.37"
+    stale = client.post(f"{API}/clusters/{cluster_id}/apply", json=body(desired, expected_target=expected))
+    assert stale.status_code == 409

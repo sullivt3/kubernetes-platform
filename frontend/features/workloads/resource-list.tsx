@@ -105,6 +105,12 @@ export function ResourceTable({ clusterId, kind }: { clusterId: string; kind: Re
   );
 }
 
+const NEW_FORMS: Partial<Record<ResourceKind, { href: string; label: string }>> = {
+  deployments: { href: "/workloads/deployments/new", label: "New deployment" },
+  replicasets: { href: "/workloads/replicasets/new", label: "New ReplicaSet" },
+  pods: { href: "/workloads/pods/new", label: "New pod" },
+};
+
 function ScopedTitle({ clusterId, kind }: { clusterId: string; kind: ResourceKind }) {
   const config = KIND_CONFIG[kind];
   const canWrite = useCan("clusters.write");
@@ -117,7 +123,7 @@ function ScopedTitle({ clusterId, kind }: { clusterId: string; kind: ResourceKin
       actions={canWrite && !config.inspectOnly && (
         <>
           <Button asChild size="sm" variant="outline"><Link href="/kubernetes/apply"><FileCode /> Apply YAML</Link></Button>
-          {kind === "deployments" && <Button asChild size="sm"><Link href="/workloads/deployments/new"><Plus /> New deployment</Link></Button>}
+          {NEW_FORMS[kind] && <Button asChild size="sm"><Link href={NEW_FORMS[kind].href}><Plus /> {NEW_FORMS[kind].label}</Link></Button>}
         </>
       )}
     />

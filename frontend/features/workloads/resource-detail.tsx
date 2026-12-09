@@ -41,6 +41,10 @@ import { formatAge, formatDateTime } from "@/lib/format";
 import { KIND_CONFIG, RolloutBadge } from "./kinds";
 import { PodLogs, PodTerminal } from "./pod-io";
 import { YamlApplyPanel } from "./yaml-apply";
+import { WorkloadForm } from "./deployment-form";
+import { controllerOwner, editBase, type WorkloadKind } from "./deployment-manifest";
+
+const FORM_KIND: Partial<Record<ResourceKind, WorkloadKind>> = { pods: "Pod", deployments: "Deployment", replicasets: "ReplicaSet" };
 
 function Events({ detail }: { detail: ResourceDetail }) {
   if (detail.coverage?.sources.events?.state === "unavailable") return <p className="text-sm text-amber-300">Events could not be read; see coverage above.</p>;
@@ -264,6 +268,8 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
   const [deleting, setDeleting] = useState(false);
   const [pinnedUid, setPinnedUid] = useState(target?.uid);
   const [localTab, setLocalTab] = useState(kind === "pods" ? "logs" : "overview");
+  const [ownerAck, setOwnerAck] = useState(false);
+  const [formNotice, setFormNotice] = useState<string | null>(null);
   const actualUid = (detail.data?.object.metadata as { uid?: unknown } | undefined)?.uid;
   if (!pinnedUid && detail.isFetchedAfterMount && !detail.isError && typeof actualUid === "string") setPinnedUid(actualUid);
   const replaced = Boolean(detail.data && (typeof actualUid !== "string" || !sameResource(pinnedUid, actualUid)));
@@ -276,10 +282,17 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
   const suspend = useCronJobSuspend(clusterId, expected);
   const isPod = kind === "pods";
   const containers = [...(d?.containers ?? []), ...(d?.init_containers ?? [])];
+  // Controller-owned Pods/ReplicaSets: direct mutations need an explicit acknowledgement
+  // (a browser intent prompt; the server's identity/RBAC/admission checks still apply).
+  const owner = d && (kind === "pods" || kind === "replicasets") ? controllerOwner(d.object) : null;
+  const ownerGate = Boolean(canWrite && owner && !ownerAck);
+  const formKind = canWrite && !config.inspectOnly ? FORM_KIND[kind] : undefined;
+  const base = d && formKind ? editBase(d.yaml) : null;
+  const gateNotice = owner && <p role="status" className="text-sm text-amber-300">Acknowledge the {owner.kind}/{owner.name} ownership notice above before changing this object directly.</p>;
   const availableTabs = ["overview", "yaml", ...(!config.inspectOnly ? ["events"] : []),
     ...(isPod ? ["logs", ...(canExec ? ["terminal"] : [])] : []),
     ...(d?.pods ? ["pods"] : []), ...(d?.history ? ["history"] : []), ...(d?.jobs ? ["jobs"] : []),
-    ...(["configmaps", "secrets"].includes(kind) ? ["data"] : [])];
+    ...(["configmaps", "secrets"].includes(kind) ? ["data"] : []), ...(formKind ? ["form"] : [])];
   const requestedTab = target?.tab ?? localTab;
   const tab = availableTabs.includes(requestedTab) ? requestedTab : "overview";
 
@@ -299,9 +312,11 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
             {!!d.summary.owners?.length && <div className="text-sm">Owners: {d.summary.owners.map((owner) => {
               const href = workloadHref(clusterId, owner.kind, { namespace: target.namespace, name: owner.name, uid: owner.uid });
               return <span className="mr-3" key={`${owner.kind}/${owner.uid ?? owner.name}`}>{href ? <Link className="underline" href={href}>{owner.kind}/{owner.name}</Link> : `${owner.kind}/${owner.name} (no dedicated view)`}</span>;
-            })}<p className="text-xs text-muted-foreground">Controller-managed changes may be reconciled by the owner.</p></div>}
+            })}<p className="text-xs text-muted-foreground">Controller-managed changes may be reconciled by the owner.</p>
+              {canWrite && owner && <label className="mt-1 flex items-start gap-2 text-xs"><input type="checkbox" checked={ownerAck} onChange={(e) => setOwnerAck(e.target.checked)} /> <span>I understand {owner.kind}/{owner.name} manages this {config.singular.toLowerCase()}: ordinary changes belong on the owner, and direct scale, edit or delete can be reverted, replaced or superseded by it.</span></label>}
+            </div>}
             <div className="flex flex-wrap gap-2">
-              {canWrite && d.capabilities.scale && <Button size="sm" variant="outline" onClick={() => setScaling(true)}><Scaling /> Scale</Button>}
+              {canWrite && d.capabilities.scale && <Button size="sm" variant="outline" disabled={ownerGate} title={ownerGate ? "Acknowledge the owner notice first" : undefined} onClick={() => setScaling(true)}><Scaling /> Scale</Button>}
               {canWrite && kind === "deployments" && (!d.coverage?.sources.scaling_policy || d.coverage.sources.scaling_policy.state === "complete") && <Button size="sm" variant="outline" onClick={() => setPolicyDialog(true)}><Scaling /> {d.scaling_policy ? "Scaling policy" : "Autoscale"}</Button>}
               {canWrite && d.capabilities.restart && <Button size="sm" variant="outline" onClick={() => setRestarting(true)}><RotateCw /> Restart</Button>}
               {canWrite && kind === "cronjobs" && (
@@ -312,7 +327,7 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
                   </Button>
                 </>
               )}
-              {canWrite && d.capabilities.delete && <Button size="sm" variant="outline" className="ml-auto" onClick={() => setDeleting(true)}><Trash2 className="text-red-400" /> Delete</Button>}
+              {canWrite && d.capabilities.delete && <Button size="sm" variant="outline" className="ml-auto" disabled={ownerGate} title={ownerGate ? "Acknowledge the owner notice first" : undefined} onClick={() => setDeleting(true)}><Trash2 className="text-red-400" /> Delete</Button>}
             </div>
             <Tabs value={tab} onValueChange={(tab) => { setLocalTab(tab); onTabChange?.(tab); }}>
               <TabsList className="flex-wrap">
@@ -323,6 +338,7 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
                 {d.history && <TabsTrigger value="history">History</TabsTrigger>}
                 {d.jobs && <TabsTrigger value="jobs">Jobs ({d.jobs.length})</TabsTrigger>}
                 {(kind === "configmaps" || kind === "secrets") && <TabsTrigger value="data">Data</TabsTrigger>}
+                {formKind && <TabsTrigger value="form">Edit form</TabsTrigger>}
                 <TabsTrigger value="yaml">YAML</TabsTrigger>
                 {!config.inspectOnly && <TabsTrigger value="events">Events ({d.events.length})</TabsTrigger>}
               </TabsList>
@@ -344,12 +360,22 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
               )}
               {(kind === "configmaps" || kind === "secrets") && <TabsContent value="data" className="pt-4"><DataView clusterId={clusterId} detail={d} /></TabsContent>}
               <TabsContent value="yaml" className="pt-4">
-                {config.inspectOnly ? (
-                  <pre className="max-h-[420px] overflow-auto rounded-lg border bg-muted/40 p-3 text-xs" tabIndex={0} aria-label="Resource YAML">{d.yaml}</pre>
+                {config.inspectOnly || ownerGate ? (
+                  <>{ownerGate && gateNotice}
+                  <pre className="max-h-[420px] overflow-auto rounded-lg border bg-muted/40 p-3 text-xs" tabIndex={0} aria-label="Resource YAML">{d.yaml}</pre></>
                 ) : (
                   <YamlApplyPanel key={`${target.namespace}/${target.name}`} clusterId={clusterId} initial={d.yaml} defaultNamespace={config.scope === "cluster" ? "default" : target.namespace} allowNamespace={false} allowFiles={false} expectedTarget={resourceIdentity(d)} height="420px" />
                 )}
               </TabsContent>
+              {formKind && (
+                <TabsContent value="form" className="space-y-3 pt-4">
+                  {formNotice && <p role="status" className="rounded border border-emerald-500/30 bg-emerald-500/5 p-2 text-sm">{formNotice}</p>}
+                  {ownerGate ? gateNotice : base ? (
+                    <WorkloadForm key={`${expected?.uid}:${expected?.resource_version}`} clusterId={clusterId} kind={formKind} compact edit={{ base, expectedTarget: expected }}
+                      onApplied={(response) => response.ok && setFormNotice("Kubernetes accepted the reviewed change; the form reloads from the new object version. Rollout and readiness are observed on the Overview, Pods and Events tabs.")} />
+                  ) : <p role="alert" className="text-sm text-red-300">The current object could not be read into the form; use the YAML tab.</p>}
+                </TabsContent>
+              )}
               {!config.inspectOnly && <TabsContent value="events" className="pt-4"><Events detail={d} /></TabsContent>}
             </Tabs>
             {canWrite && d.capabilities.scale && scaling && <ScaleDialog open={scaling} onOpenChange={setScaling} clusterId={clusterId} kind={kind} detail={d} />}
@@ -370,7 +396,7 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
               title={`Delete ${config.singular.toLowerCase()} ${target.name}?`}
               description={<p>
                 {config.scope === "cluster" ? "This cluster-scoped object will be deleted." : `The object is deleted from namespace ${target.namespace}.`}{" "}
-                {kind === "pods" ? "A controller may recreate it." : kind === "persistentvolumeclaims" ? "The backing volume may be deleted depending on its reclaim policy; verify the PersistentVolume and StorageClass first." : kind === "persistentvolumes" ? "The backing storage behavior follows its reclaim policy; verify it before deleting." : "Dependent objects are garbage-collected."}
+                {kind === "pods" ? (owner ? `${owner.kind}/${owner.name} will normally create a replacement Pod.` : "This Pod has no controller; nothing recreates it.") : kind === "replicasets" && owner ? `${owner.kind}/${owner.name} may recreate or replace it; its Pods are garbage-collected.` : kind === "persistentvolumeclaims" ? "The backing volume may be deleted depending on its reclaim policy; verify the PersistentVolume and StorageClass first." : kind === "persistentvolumes" ? "The backing storage behavior follows its reclaim policy; verify it before deleting." : "Dependent objects are garbage-collected."}
               </p>}
               confirmText={target.name}
               confirmLabel="Delete"

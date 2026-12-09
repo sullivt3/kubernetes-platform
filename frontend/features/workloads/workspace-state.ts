@@ -1,7 +1,7 @@
 import type { ResourceKind } from "@/lib/api/workloads";
 
 export interface ResourceTarget { namespace: string; name: string; uid?: string | null; tab?: string }
-export const DETAIL_TABS = ["overview", "logs", "terminal", "pods", "history", "jobs", "data", "yaml", "events"];
+export const DETAIL_TABS = ["overview", "logs", "terminal", "pods", "history", "jobs", "data", "form", "yaml", "events"];
 const keys = ["namespace", "filter", "resource", "resourceNamespace", "uid", "detailTab"];
 export function workspaceState(query: URLSearchParams, clusterId: string, clusterScoped = false) {
   if (query.get("cluster") !== clusterId) return { namespace: "", filter: "", target: null };

@@ -358,8 +358,13 @@ All node changes are audited (`node.cordon`, `node.labels`, `node.taints`, `node
   * Next.js rewrites proxy the WebSocket in development and production, so the browser only talks to the UI origin.
 * **Frontend.** `features/workloads/` holds the kind-driven list and detail dialog (overview, pods, history, YAML,
   events, logs, terminal tabs), the shared `YamlApplyPanel` (CodeMirror with YAML linting, dry-run results and
-  diffs), templates, and the new-deployment form, which generates a manifest client-side and sends it through the
-  same dry-run/apply path.
+  diffs), templates, and the shared Pod/Deployment/ReplicaSet form (`deployment-form.tsx` with the pure
+  `deployment-manifest.ts` builder). New objects are generated client-side; edits parse the detail endpoint's cleaned
+  object and merge only declared form fields onto it, so unrepresented fields (init containers, security contexts,
+  affinity, advanced env/volume/probe entries) survive. Immutable changes (controller selectors, most Pod spec
+  fields, name/namespace) are refused rather than replaced. Both paths use the same server-bound dry-run/review/apply
+  contract; edits carry the observed UID/resourceVersion. Controller-owned Pods/ReplicaSets require an explicit
+  browser acknowledgement before direct scale/edit/delete; server authorization and preconditions are unchanged.
 
 ## Orchestration engine
 

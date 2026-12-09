@@ -1,103 +1,552 @@
-// Pure manifest generation and validation for the new-deployment form (unit tested).
+// Pure manifest generation, parsing and validation for the shared Pod, Deployment and
+// ReplicaSet forms (unit tested). Edits start from the server's cleaned object and change
+// only declared form fields; every unrepresented field is carried through unchanged.
 
-import { stringify } from "yaml";
+import { parse, stringify } from "yaml";
+
+export type WorkloadKind = "Pod" | "Deployment" | "ReplicaSet";
+type Raw = Record<string, unknown>;
 
 const DNS = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
+const SUBDOMAIN = /^(?=.{1,253}$)[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$/;
+const LABEL_VALUE = /^(([A-Za-z0-9][-A-Za-z0-9_.]{0,61})?[A-Za-z0-9])?$/;
+const LABEL_NAME = /^[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$/;
+const PORT_NAME = /^(?=.{1,15}$)(?!.*--)[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
+const CONFIG_KEY = /^[-._a-zA-Z0-9]+$/;
+const INT_OR_PERCENT = /^$|^[0-9]+%?$/;
 export const QTY = /^$|^[0-9]+(\.[0-9]+)?(m|Ki|Mi|Gi|Ti|k|M|G|T)?$/;
 
-export interface KV { key: string; value: string }
-export interface VolumeRow { name: string; type: "emptyDir" | "configMap" | "secret" | "persistentVolumeClaim"; source: string; mountPath: string }
-export type Probe = "none" | "http" | "tcp";
+export interface KV { key: string; value: string; locked?: boolean }
+export interface PortRow { name: string; containerPort: string; protocol: "TCP" | "UDP" | "SCTP"; raw?: Raw }
+export interface EnvRow { type: "value" | "configMapKey" | "secretKey" | "advanced"; name: string; value: string; source: string; key: string; optional: boolean; raw?: Raw }
+export interface EnvFromRow { type: "configMap" | "secret" | "advanced"; source: string; prefix: string; optional: boolean; raw?: Raw }
+export type ProbeType = "none" | "http" | "tcp" | "exec" | "advanced";
+export interface ProbeInput {
+  type: ProbeType; path: string; port: string; command: string;
+  initialDelaySeconds: string; periodSeconds: string; timeoutSeconds: string; failureThreshold: string; successThreshold: string;
+  raw?: Raw;
+}
+export interface MountRow { volume: string; mountPath: string; readOnly: boolean; subPath: string; raw?: Raw }
+export interface ContainerInput {
+  name: string; image: string; imagePullPolicy: "" | "Always" | "IfNotPresent" | "Never";
+  command: string; args: string; commandLocked?: boolean; argsLocked?: boolean;
+  ports: PortRow[]; env: EnvRow[]; envFrom: EnvFromRow[];
+  requests: { cpu: string; memory: string }; limits: { cpu: string; memory: string };
+  startup: ProbeInput; readiness: ProbeInput; liveness: ProbeInput;
+  mounts: MountRow[];
+  raw?: Raw;
+}
+export interface VolumeRow { name: string; type: "emptyDir" | "configMap" | "secret" | "persistentVolumeClaim" | "advanced"; source: string; readOnly: boolean; raw?: Raw }
+export interface TolerationRow { key: string; operator: "Equal" | "Exists"; value: string; effect: "" | "NoSchedule" | "PreferNoSchedule" | "NoExecute"; seconds: string; raw?: Raw }
 
-export interface DeploymentInput {
+export interface WorkloadInput {
+  kind: WorkloadKind;
   name: string;
   namespace: string;
-  image: string;
+  labels: KV[];
+  annotations: KV[];
+  /** Controller selector matchLabels (ignored for Pods). */
+  selector: KV[];
+  /** Pod-template labels; for Pods these are the Pod's own metadata labels. */
+  templateLabels: KV[];
+  templateAnnotations: KV[];
   replicas: number;
-  ports: number[];
-  env: KV[];
-  requests: { cpu: string; memory: string };
-  limits: { cpu: string; memory: string };
-  readiness: { type: Probe; path: string; port: number };
-  liveness: { type: Probe; path: string; port: number };
+  strategy: "RollingUpdate" | "Recreate";
+  maxSurge: string;
+  maxUnavailable: string;
+  restartPolicy: "Always" | "OnFailure" | "Never";
+  containers: ContainerInput[];
   volumes: VolumeRow[];
   pullSecrets: string;
+  serviceAccountName: string;
   nodeSelector: KV[];
+  tolerations: TolerationRow[];
   spreadAcrossNodes: boolean;
+  /** Optional companion Service for a new Deployment only. */
   service: "none" | "ClusterIP" | "NodePort" | "LoadBalancer";
 }
 
-function probe(p: { type: Probe; path: string; port: number }) {
-  if (p.type === "http") return { httpGet: { path: p.path || "/", port: p.port }, periodSeconds: 10 };
-  if (p.type === "tcp") return { tcpSocket: { port: p.port }, periodSeconds: 10 };
-  return undefined;
+export const API_VERSION: Record<WorkloadKind, string> = { Pod: "v1", Deployment: "apps/v1", ReplicaSet: "apps/v1" };
+
+export const emptyProbe = (type: ProbeType = "none", port = ""): ProbeInput => ({
+  type, path: "/", port, command: "", initialDelaySeconds: "", periodSeconds: type === "none" ? "" : "10", timeoutSeconds: "", failureThreshold: "", successThreshold: "",
+});
+
+export function emptyContainer(name = ""): ContainerInput {
+  return {
+    name, image: "", imagePullPolicy: "", command: "", args: "",
+    ports: [], env: [], envFrom: [],
+    requests: { cpu: "100m", memory: "128Mi" }, limits: { cpu: "", memory: "256Mi" },
+    startup: emptyProbe(), readiness: emptyProbe(), liveness: emptyProbe(), mounts: [],
+  };
 }
 
-function compact<T extends Record<string, unknown>>(obj: T): T {
-  return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined && v !== "" && !(typeof v === "object" && v !== null && !Array.isArray(v) && Object.keys(v).length === 0) && !(Array.isArray(v) && v.length === 0))) as T;
+/** Defaults for a new object of the given kind. */
+export function newWorkload(kind: WorkloadKind, namespace = "default"): WorkloadInput {
+  const container = emptyContainer("app");
+  if (kind === "Deployment") {
+    container.ports = [{ name: "http", containerPort: "80", protocol: "TCP" }];
+    container.readiness = emptyProbe("http", "80");
+  }
+  return {
+    kind, name: "", namespace, labels: [], annotations: [], selector: [], templateLabels: [], templateAnnotations: [],
+    replicas: kind === "Pod" ? 1 : 2, strategy: "RollingUpdate", maxSurge: "", maxUnavailable: "",
+    restartPolicy: "Always", containers: [container], volumes: [], pullSecrets: "", serviceAccountName: "",
+    nodeSelector: [], tolerations: [], spreadAcrossNodes: kind !== "Pod", service: kind === "Deployment" ? "ClusterIP" : "none",
+  };
 }
 
-/** Build Deployment (+ optional Service) manifests from the form. Exported for tests. */
-export function buildManifest(f: DeploymentInput): string {
-  const labels = { app: f.name };
-  const container = compact({
-    name: f.name,
-    image: f.image,
-    ports: f.ports.map((p) => ({ containerPort: p })),
-    env: f.env.filter((e) => e.key).map((e) => ({ name: e.key, value: e.value })),
-    resources: compact({
-      requests: compact({ cpu: f.requests.cpu || undefined, memory: f.requests.memory || undefined }),
-      limits: compact({ cpu: f.limits.cpu || undefined, memory: f.limits.memory || undefined }),
+// --------------------------------------------------------------------------- helpers
+
+const isObj = (v: unknown): v is Raw => typeof v === "object" && v !== null && !Array.isArray(v);
+const obj = (v: unknown): Raw => (isObj(v) ? v : {});
+const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const str = (v: unknown) => (v === undefined || v === null ? "" : String(v));
+const clone = <T,>(v: T): T => (v === undefined ? v : structuredClone(v));
+
+/** Apply managed values onto a raw base: undefined/empty removes the key, key order is retained. */
+function assign(base: Raw | undefined, managed: Raw): Raw {
+  const out: Raw = { ...(clone(base) ?? {}) };
+  for (const [key, value] of Object.entries(managed)) {
+    const empty = value === undefined || value === "" || (Array.isArray(value) && value.length === 0) || (isObj(value) && Object.keys(value).length === 0);
+    // An empty value removes the key, unless the base already holds that same empty value.
+    if (empty) { if (JSON.stringify(out[key]) !== JSON.stringify(value)) delete out[key]; }
+    else out[key] = value;
+  }
+  return out;
+}
+
+const kvMap = (rows: KV[]) => Object.fromEntries(rows.filter((r) => r.key).map((r) => [r.key, r.value]));
+const kvRows = (value: unknown): KV[] => Object.entries(obj(value)).map(([key, v]) => ({ key, value: str(v), ...(typeof v !== "string" || v.includes("\n") ? { locked: true } : {}) }));
+const lineSafe = (value: unknown) => Array.isArray(value) && value.every((s) => typeof s === "string" && s !== "" && !s.includes("\n"));
+const lines = (text: string) => text.split("\n").map((s) => s.trim()).filter(Boolean);
+const intOrName = (v: string): number | string => (/^\d+$/.test(v) ? Number(v) : v);
+const num = (v: string) => (v.trim() === "" ? undefined : Number(v));
+const intOrPercent = (v: string) => (v === "" ? undefined : /^\d+$/.test(v) ? Number(v) : v);
+
+const PROBE_HANDLERS = ["httpGet", "tcpSocket", "exec", "grpc"];
+const PROBE_TIMING = ["initialDelaySeconds", "periodSeconds", "timeoutSeconds", "failureThreshold", "successThreshold"] as const;
+
+// --------------------------------------------------------------------------- parse
+
+function parseProbe(value: unknown): ProbeInput {
+  if (!isObj(value)) return emptyProbe();
+  const timing = Object.fromEntries(PROBE_TIMING.map((k) => [k, str(value[k])])) as Pick<ProbeInput, (typeof PROBE_TIMING)[number]>;
+  const base = { ...emptyProbe(), ...timing, raw: value };
+  if (isObj(value.httpGet)) return { ...base, type: "http", path: str(value.httpGet.path), port: str(value.httpGet.port) };
+  if (isObj(value.tcpSocket)) return { ...base, type: "tcp", port: str(value.tcpSocket.port) };
+  if (isObj(value.exec) && lineSafe(value.exec.command)) return { ...base, type: "exec", command: (value.exec.command as string[]).join("\n") };
+  return { ...base, type: "advanced" };
+}
+
+function parseEnv(value: unknown): EnvRow {
+  const e = obj(value);
+  const row = { name: str(e.name), value: "", source: "", key: "", optional: false, raw: e };
+  const from = obj(e.valueFrom);
+  const ref = isObj(from.configMapKeyRef) ? { type: "configMapKey" as const, ref: from.configMapKeyRef } : isObj(from.secretKeyRef) ? { type: "secretKey" as const, ref: from.secretKeyRef } : null;
+  if (ref && Object.keys(from).length === 1) return { ...row, type: ref.type, source: str(ref.ref.name), key: str(ref.ref.key), optional: ref.ref.optional === true };
+  if (e.valueFrom === undefined && !str(e.value).includes("\n")) return { ...row, type: "value", value: str(e.value) };
+  return { ...row, type: "advanced" };
+}
+
+function parseEnvFrom(value: unknown): EnvFromRow {
+  const e = obj(value);
+  const ref = isObj(e.configMapRef) ? { type: "configMap" as const, ref: e.configMapRef } : isObj(e.secretRef) ? { type: "secret" as const, ref: e.secretRef } : null;
+  if (!ref) return { type: "advanced", source: "", prefix: "", optional: false, raw: e };
+  return { type: ref.type, source: str(ref.ref.name), prefix: str(e.prefix), optional: ref.ref.optional === true, raw: e };
+}
+
+function parseContainer(value: unknown): ContainerInput {
+  const c = obj(value);
+  const resources = obj(c.resources);
+  const requests = obj(resources.requests), limits = obj(resources.limits);
+  return {
+    name: str(c.name), image: str(c.image), imagePullPolicy: str(c.imagePullPolicy) as ContainerInput["imagePullPolicy"],
+    command: lineSafe(c.command) ? (c.command as string[]).join("\n") : "", commandLocked: c.command !== undefined && !lineSafe(c.command),
+    args: lineSafe(c.args) ? (c.args as string[]).join("\n") : "", argsLocked: c.args !== undefined && !lineSafe(c.args),
+    ports: arr(c.ports).map((p) => { const port = obj(p); return { name: str(port.name), containerPort: str(port.containerPort), protocol: (str(port.protocol) || "TCP") as PortRow["protocol"], raw: port }; }),
+    env: arr(c.env).map(parseEnv),
+    envFrom: arr(c.envFrom).map(parseEnvFrom),
+    requests: { cpu: str(requests.cpu), memory: str(requests.memory) },
+    limits: { cpu: str(limits.cpu), memory: str(limits.memory) },
+    startup: parseProbe(c.startupProbe), readiness: parseProbe(c.readinessProbe), liveness: parseProbe(c.livenessProbe),
+    mounts: arr(c.volumeMounts).map((m) => { const mount = obj(m); return { volume: str(mount.name), mountPath: str(mount.mountPath), readOnly: mount.readOnly === true, subPath: str(mount.subPath), raw: mount }; }),
+    raw: c,
+  };
+}
+
+function parseVolume(value: unknown): VolumeRow {
+  const v = obj(value);
+  const name = str(v.name);
+  const sources = Object.keys(v).filter((k) => k !== "name");
+  const row = { name, source: "", readOnly: false, raw: v };
+  if (sources.length !== 1) return { ...row, type: "advanced" };
+  if (isObj(v.emptyDir)) return { ...row, type: "emptyDir" };
+  if (isObj(v.configMap)) return { ...row, type: "configMap", source: str(v.configMap.name) };
+  if (isObj(v.secret)) return { ...row, type: "secret", source: str(v.secret.secretName) };
+  if (isObj(v.persistentVolumeClaim)) return { ...row, type: "persistentVolumeClaim", source: str(v.persistentVolumeClaim.claimName), readOnly: v.persistentVolumeClaim.readOnly === true };
+  return { ...row, type: "advanced" };
+}
+
+function isSpreadConstraint(value: unknown): boolean {
+  const c = obj(value);
+  const selector = obj(c.labelSelector);
+  return c.topologyKey === "kubernetes.io/hostname" && c.whenUnsatisfiable === "ScheduleAnyway" && c.maxSkew === 1
+    && Object.keys(c).every((k) => ["topologyKey", "whenUnsatisfiable", "maxSkew", "labelSelector"].includes(k))
+    && Object.keys(selector).length === 1 && isObj(selector.matchLabels);
+}
+
+/** Reads an existing (cleaned) object into form state, recording what stays YAML-only. */
+export function parseWorkload(object: Raw): { input: WorkloadInput; preserved: string[] } {
+  const kind = object.kind as WorkloadKind;
+  const meta = obj(object.metadata);
+  const spec = obj(object.spec);
+  const template = kind === "Pod" ? object : obj(spec.template);
+  const podMeta = obj(template.metadata);
+  const podSpec = obj((template as Raw).spec);
+  const strategy = obj(spec.strategy);
+  const rolling = obj(strategy.rollingUpdate);
+  const input: WorkloadInput = {
+    kind, name: str(meta.name), namespace: str(meta.namespace) || "default",
+    labels: kind === "Pod" ? [] : kvRows(meta.labels), annotations: kind === "Pod" ? [] : kvRows(meta.annotations),
+    selector: kvRows(obj(spec.selector).matchLabels),
+    templateLabels: kvRows(podMeta.labels), templateAnnotations: kvRows(podMeta.annotations),
+    replicas: typeof spec.replicas === "number" ? spec.replicas : 1,
+    strategy: strategy.type === "Recreate" ? "Recreate" : "RollingUpdate",
+    maxSurge: str(rolling.maxSurge), maxUnavailable: str(rolling.maxUnavailable),
+    restartPolicy: (str(podSpec.restartPolicy) || "Always") as WorkloadInput["restartPolicy"],
+    containers: arr(podSpec.containers).map(parseContainer),
+    volumes: arr(podSpec.volumes).map(parseVolume),
+    pullSecrets: arr(podSpec.imagePullSecrets).map((s) => str(obj(s).name)).filter(Boolean).join(", "),
+    serviceAccountName: str(podSpec.serviceAccountName),
+    nodeSelector: kvRows(podSpec.nodeSelector),
+    tolerations: arr(podSpec.tolerations).map((t) => { const tol = obj(t); return { key: str(tol.key), operator: (str(tol.operator) || "Equal") as TolerationRow["operator"], value: str(tol.value), effect: str(tol.effect) as TolerationRow["effect"], seconds: str(tol.tolerationSeconds), raw: tol }; }),
+    spreadAcrossNodes: arr(podSpec.topologySpreadConstraints).some(isSpreadConstraint),
+    service: "none",
+  };
+  const preserved: string[] = [];
+  const note = (count: number, text: string) => count && preserved.push(`${count} ${text}`);
+  const podManaged = new Set(["containers", "volumes", "imagePullSecrets", "serviceAccountName", "serviceAccount", "nodeSelector", "tolerations", "topologySpreadConstraints", ...(kind === "Pod" ? ["restartPolicy"] : [])]);
+  const containerManaged = new Set(["name", "image", "imagePullPolicy", "command", "args", "ports", "env", "envFrom", "resources", "startupProbe", "readinessProbe", "livenessProbe", "volumeMounts"]);
+  const advancedPod = Object.keys(podSpec).filter((k) => !podManaged.has(k));
+  if (advancedPod.length) preserved.push(`Pod spec fields: ${advancedPod.join(", ")}`);
+  note(arr(podSpec.topologySpreadConstraints).filter((c) => !isSpreadConstraint(c)).length, "other topology spread constraint(s)");
+  note(input.volumes.filter((v) => v.type === "advanced").length, "advanced volume(s)");
+  if (isObj(obj(spec.selector).matchExpressions) || arr(obj(spec.selector).matchExpressions).length) preserved.push("selector matchExpressions");
+  for (const c of input.containers) {
+    const extra = Object.keys(c.raw ?? {}).filter((k) => !containerManaged.has(k));
+    if (extra.length) preserved.push(`container ${c.name}: ${extra.join(", ")}`);
+    note(c.env.filter((e) => e.type === "advanced").length, `advanced env entr(ies) in ${c.name}`);
+    note(c.envFrom.filter((e) => e.type === "advanced").length, `advanced envFrom entr(ies) in ${c.name}`);
+    note([c.startup, c.readiness, c.liveness].filter((p) => p.type === "advanced").length, `advanced probe(s) in ${c.name}`);
+    if (c.commandLocked || c.argsLocked) preserved.push(`multi-line command/args in ${c.name}`);
+    const res = obj(c.raw?.resources);
+    const otherResources = [...Object.keys(obj(res.requests)), ...Object.keys(obj(res.limits))].filter((k) => k !== "cpu" && k !== "memory");
+    if (otherResources.length || Object.keys(res).some((k) => k !== "requests" && k !== "limits")) preserved.push(`other resource settings in ${c.name}`);
+  }
+  if ([...input.labels, ...input.annotations, ...input.templateLabels, ...input.templateAnnotations].some((r) => r.locked)) preserved.push("multi-line metadata values (read-only here)");
+  return { input, preserved };
+}
+
+// --------------------------------------------------------------------------- build
+
+function buildProbe(p: ProbeInput): Raw | undefined {
+  if (p.type === "none") return undefined;
+  if (p.type === "advanced") return clone(p.raw);
+  const raw = obj(clone(p.raw));
+  const keepHandler = (key: string) => (isObj(raw[key]) ? raw[key] : {});
+  const handler: Raw =
+    p.type === "http" ? { httpGet: assign(keepHandler("httpGet") as Raw, { path: p.path || "/", port: intOrName(p.port) }) }
+      : p.type === "tcp" ? { tcpSocket: assign(keepHandler("tcpSocket") as Raw, { port: intOrName(p.port) }) }
+        : { exec: assign(keepHandler("exec") as Raw, { command: lines(p.command) }) };
+  for (const key of PROBE_HANDLERS) if (!(key in handler)) delete raw[key];
+  return assign(raw, { ...handler, ...Object.fromEntries(PROBE_TIMING.map((k) => [k, num(p[k])])) });
+}
+
+function buildContainer(c: ContainerInput): Raw {
+  const raw = obj(c.raw);
+  const res = obj(clone(raw.resources));
+  const resources = assign(res, {
+    requests: assign(obj(res.requests), { cpu: c.requests.cpu, memory: c.requests.memory }),
+    limits: assign(obj(res.limits), { cpu: c.limits.cpu, memory: c.limits.memory }),
+  });
+  return assign(raw, {
+    name: c.name,
+    image: c.image.trim(),
+    imagePullPolicy: c.imagePullPolicy,
+    command: c.commandLocked ? clone(raw.command) : lines(c.command),
+    args: c.argsLocked ? clone(raw.args) : lines(c.args),
+    ports: c.ports.filter((p) => p.containerPort).map((p) => assign(p.raw, { name: p.name, containerPort: Number(p.containerPort), protocol: p.protocol === "TCP" && !p.raw?.protocol ? undefined : p.protocol })),
+    env: c.env.filter((e) => e.name || e.type === "advanced").map((e) => {
+      if (e.type === "advanced") return clone(e.raw);
+      if (e.type === "value") { const out = assign(e.raw, { name: e.name, value: e.value }); delete out.valueFrom; if (e.value === "" && (!e.raw || "value" in e.raw)) out.value = ""; return out; }
+      const refKey = e.type === "configMapKey" ? "configMapKeyRef" : "secretKeyRef";
+      const oldRef = obj(obj(e.raw?.valueFrom)[refKey]);
+      const out = assign(e.raw, { name: e.name, valueFrom: { [refKey]: assign(oldRef, { name: e.source, key: e.key, optional: e.optional ? true : oldRef.optional === false ? false : undefined }) } });
+      delete out.value;
+      return out;
     }),
-    readinessProbe: probe(f.readiness),
-    livenessProbe: probe(f.liveness),
-    volumeMounts: f.volumes.filter((v) => v.name && v.mountPath).map((v) => ({ name: v.name, mountPath: v.mountPath })),
+    envFrom: c.envFrom.filter((e) => e.source || e.type === "advanced").map((e) => {
+      if (e.type === "advanced") return clone(e.raw);
+      const refKey = e.type === "configMap" ? "configMapRef" : "secretRef";
+      const other = e.type === "configMap" ? "secretRef" : "configMapRef";
+      const oldRef = obj(obj(e.raw)[refKey]);
+      const out = assign(e.raw, { prefix: e.prefix, [refKey]: assign(oldRef, { name: e.source, optional: e.optional ? true : oldRef.optional === false ? false : undefined }) });
+      delete out[other];
+      return out;
+    }),
+    resources,
+    startupProbe: buildProbe(c.startup),
+    readinessProbe: buildProbe(c.readiness),
+    livenessProbe: buildProbe(c.liveness),
+    volumeMounts: c.mounts.filter((m) => m.volume && m.mountPath).map((m) => assign(m.raw, { name: m.volume, mountPath: m.mountPath, readOnly: m.readOnly ? true : m.raw?.readOnly === false ? false : undefined, subPath: m.subPath })),
   });
-  const volumes = f.volumes.filter((v) => v.name && v.mountPath).map((v) => {
-    if (v.type === "emptyDir") return { name: v.name, emptyDir: {} };
-    if (v.type === "configMap") return { name: v.name, configMap: { name: v.source } };
-    if (v.type === "secret") return { name: v.name, secret: { secretName: v.source } };
-    return { name: v.name, persistentVolumeClaim: { claimName: v.source } };
-  });
-  const podSpec = compact({
-    containers: [container],
+}
+
+function buildVolume(v: VolumeRow): Raw {
+  if (v.type === "advanced") return clone(v.raw) ?? { name: v.name };
+  const raw = obj(v.raw);
+  const keep = (key: string) => (isObj(raw[key]) ? (raw[key] as Raw) : {});
+  const source: Raw =
+    v.type === "emptyDir" ? { emptyDir: clone(keep("emptyDir")) }
+      : v.type === "configMap" ? { configMap: assign(keep("configMap"), { name: v.source }) }
+        : v.type === "secret" ? { secret: assign(keep("secret"), { secretName: v.source }) }
+          : { persistentVolumeClaim: assign(keep("persistentVolumeClaim"), { claimName: v.source, readOnly: v.readOnly ? true : keep("persistentVolumeClaim").readOnly === false ? false : undefined }) };
+  return { name: v.name, ...source };
+}
+
+function buildPodSpec(f: WorkloadInput, base: Raw | undefined, spreadLabels: Record<string, string>): Raw {
+  const raw = obj(clone(base));
+  const pullSecrets = f.pullSecrets.split(",").map((s) => s.trim()).filter(Boolean);
+  const oldPull = arr(raw.imagePullSecrets).map(obj);
+  // An existing spread constraint keeps its position and content (reordering a template
+  // would start an unintended rollout); a new one is appended, a disabled one removed.
+  const existing = arr(raw.topologySpreadConstraints);
+  const constraints = f.spreadAcrossNodes ? existing.filter((c, i) => !isSpreadConstraint(c) || existing.findIndex(isSpreadConstraint) === i) : existing.filter((c) => !isSpreadConstraint(c));
+  if (f.spreadAcrossNodes && !existing.some(isSpreadConstraint)) {
+    constraints.push({ maxSkew: 1, topologyKey: "kubernetes.io/hostname", whenUnsatisfiable: "ScheduleAnyway", labelSelector: { matchLabels: spreadLabels } });
+  }
+  if (raw.serviceAccount !== undefined && raw.serviceAccount !== f.serviceAccountName) delete raw.serviceAccount;
+  const volumes = f.volumes.filter((v) => v.name).map(buildVolume);
+  return assign(raw, {
+    containers: f.containers.map(buildContainer),
+    restartPolicy: f.kind === "Pod" ? f.restartPolicy : raw.restartPolicy,
     volumes,
-    imagePullSecrets: f.pullSecrets.split(",").map((s) => s.trim()).filter(Boolean).map((name) => ({ name })),
-    nodeSelector: Object.fromEntries(f.nodeSelector.filter((n) => n.key).map((n) => [n.key, n.value])),
-    topologySpreadConstraints: f.spreadAcrossNodes
-      ? [{ maxSkew: 1, topologyKey: "kubernetes.io/hostname", whenUnsatisfiable: "ScheduleAnyway", labelSelector: { matchLabels: labels } }]
-      : undefined,
+    imagePullSecrets: pullSecrets.map((name) => oldPull.find((s) => s.name === name) ?? { name }),
+    serviceAccountName: f.serviceAccountName.trim(),
+    nodeSelector: kvMap(f.nodeSelector),
+    tolerations: f.tolerations.filter((t) => t.key || t.operator === "Exists").map((t) => assign(t.raw, {
+      key: t.key, operator: t.operator === "Equal" && !t.raw?.operator ? undefined : t.operator,
+      value: t.operator === "Exists" ? undefined : t.value, effect: t.effect, tolerationSeconds: num(t.seconds),
+    })),
+    topologySpreadConstraints: constraints,
   });
-  const docs: unknown[] = [
-    {
-      apiVersion: "apps/v1",
-      kind: "Deployment",
-      metadata: { name: f.name, namespace: f.namespace, labels },
-      spec: { replicas: f.replicas, selector: { matchLabels: labels }, template: { metadata: { labels }, spec: podSpec } },
-    },
-  ];
-  if (f.service !== "none" && f.ports.length) {
-    docs.push({
-      apiVersion: "v1",
-      kind: "Service",
-      metadata: { name: f.name, namespace: f.namespace, labels },
-      spec: { type: f.service, selector: labels, ports: f.ports.map((p) => ({ name: `p${p}`, port: p, targetPort: p })) },
+}
+
+function buildMetadata(base: Raw | undefined, name: string, namespace: string, labels: KV[], annotations: KV[]): Raw {
+  return assign(base, { name, namespace, labels: kvMap(labels), annotations: kvMap(annotations) });
+}
+
+/** The object the form describes, merged onto `base` (the cleaned live object) when editing. */
+export function buildWorkloadObject(f: WorkloadInput, base?: Raw): Raw {
+  const original = obj(clone(base));
+  if (f.kind === "Pod") {
+    const labels = kvMap(f.templateLabels);
+    return assign(original, {
+      apiVersion: "v1", kind: "Pod",
+      metadata: buildMetadata(obj(original.metadata), f.name, f.namespace, f.templateLabels, f.templateAnnotations),
+      spec: buildPodSpec(f, obj(original.spec), labels),
     });
   }
+  const spec = obj(original.spec);
+  const template = obj(spec.template);
+  const selector = assign(obj(spec.selector), { matchLabels: kvMap(f.selector) });
+  const managed: Raw = {
+    replicas: f.replicas,
+    selector,
+    template: assign(template, {
+      metadata: assign(obj(template.metadata), { labels: kvMap(f.templateLabels), annotations: kvMap(f.templateAnnotations) }),
+      spec: buildPodSpec(f, obj(template.spec), kvMap(f.selector)),
+    }),
+  };
+  if (f.kind === "Deployment") {
+    const oldStrategy = obj(spec.strategy);
+    const changed = base !== undefined || f.strategy === "Recreate" || f.maxSurge || f.maxUnavailable;
+    if (changed) {
+      const strategy = assign(oldStrategy, { type: f.strategy, rollingUpdate: f.strategy === "Recreate" ? undefined : assign(obj(oldStrategy.rollingUpdate), { maxSurge: intOrPercent(f.maxSurge), maxUnavailable: intOrPercent(f.maxUnavailable) }) });
+      managed.strategy = strategy;
+    }
+  }
+  return assign(original, {
+    apiVersion: "apps/v1", kind: f.kind,
+    metadata: buildMetadata(obj(original.metadata), f.name, f.namespace, f.labels, f.annotations),
+    spec: assign(spec, managed),
+  });
+}
+
+/** Service for a new Deployment's named/numbered TCP/UDP container ports. */
+export function buildService(f: WorkloadInput): Raw | null {
+  if (f.kind !== "Deployment" || f.service === "none") return null;
+  const ports = f.containers.flatMap((c) => c.ports).filter((p) => p.containerPort && p.protocol !== "SCTP");
+  if (!ports.length) return null;
+  return {
+    apiVersion: "v1", kind: "Service",
+    metadata: { name: f.name, namespace: f.namespace, ...(f.labels.some((l) => l.key) ? { labels: kvMap(f.labels) } : {}) },
+    spec: {
+      type: f.service, selector: kvMap(f.selector),
+      ports: ports.map((p) => ({ name: p.name || `p${p.containerPort}`, port: Number(p.containerPort), targetPort: p.name || Number(p.containerPort), ...(p.protocol !== "TCP" ? { protocol: p.protocol } : {}) })),
+    },
+  };
+}
+
+/** YAML documents for review: the workload, plus an optional Service for a new Deployment. */
+export function buildManifest(f: WorkloadInput, base?: Raw): string {
+  const docs: Raw[] = [buildWorkloadObject(f, base)];
+  const service = base ? null : buildService(f);
+  if (service) docs.push(service);
   return docs.map((d) => stringify(d)).join("---\n");
 }
 
-export function validateDeployment(f: DeploymentInput): string[] {
+/** Parse the YAML returned by the detail endpoint into an edit base. */
+export function editBase(yamlText: string): Raw | null {
+  try { const value = parse(yamlText); return isObj(value) ? value : null; } catch { return null; }
+}
+
+// --------------------------------------------------------------------------- validation
+
+function labelKeyValid(key: string) {
+  const parts = key.split("/");
+  if (parts.length > 2) return false;
+  if (parts.length === 2 && (!SUBDOMAIN.test(parts[0]) || !parts[1])) return false;
+  return LABEL_NAME.test(parts[parts.length - 1]);
+}
+const portRef = (v: string) => (/^\d+$/.test(v) ? Number(v) >= 1 && Number(v) <= 65535 : PORT_NAME.test(v) && /[a-z]/.test(v));
+const intField = (v: string, min: number) => v === "" || (/^\d+$/.test(v) && Number(v) >= min);
+
+function validateProbe(label: string, p: ProbeInput, errors: string[], namedPorts: Set<string>) {
+  if (p.type === "none" || p.type === "advanced") return;
+  if ((p.type === "http" || p.type === "tcp") && !portRef(p.port)) errors.push(`${label}: port must be 1–65535 or a port name`);
+  else if ((p.type === "http" || p.type === "tcp") && !/^\d+$/.test(p.port) && !namedPorts.has(p.port)) errors.push(`${label}: port name "${p.port}" is not declared by this container`);
+  if (p.type === "http" && p.path && !p.path.startsWith("/")) errors.push(`${label}: HTTP path must start with /`);
+  if (p.type === "exec" && !lines(p.command).length) errors.push(`${label}: exec command is required`);
+  if (!intField(p.initialDelaySeconds, 0) || !intField(p.periodSeconds, 1) || !intField(p.timeoutSeconds, 1) || !intField(p.failureThreshold, 1) || !intField(p.successThreshold, 1)) errors.push(`${label}: timings must be whole numbers (delay ≥ 0, others ≥ 1)`);
+  if (!label.includes("readiness") && p.successThreshold !== "" && p.successThreshold !== "1") errors.push(`${label}: success threshold must be 1`);
+}
+
+function validateKVs(label: string, rows: KV[], errors: string[], labels: boolean) {
+  const keys = rows.filter((r) => r.key).map((r) => r.key);
+  if (new Set(keys).size !== keys.length) errors.push(`${label}: duplicate keys`);
+  if (keys.some((k) => !labelKeyValid(k))) errors.push(`${label}: keys must be valid qualified names (optional prefix/, ≤63 characters)`);
+  if (labels && rows.some((r) => r.key && !LABEL_VALUE.test(r.value))) errors.push(`${label}: values must be ≤63 alphanumeric characters, '-', '_' or '.'`);
+}
+
+export function validateWorkload(f: WorkloadInput, editing = false): string[] {
   const errors: string[] = [];
-  if (!DNS.test(f.name)) errors.push("Name: lowercase letters, digits and '-'");
+  const controller = f.kind !== "Pod";
+  if (!DNS.test(f.name)) errors.push("Name: lowercase letters, digits and '-' (max 63)");
   if (!DNS.test(f.namespace)) errors.push("Namespace is required");
-  if (!f.image.trim() || /\s/.test(f.image)) errors.push("Container image is required (no spaces)");
-  if (!Number.isInteger(f.replicas) || f.replicas < 0 || f.replicas > 1000) errors.push("Replicas must be 0–1000");
-  if (f.ports.some((p) => !Number.isInteger(p) || p < 1 || p > 65535)) errors.push("Ports must be 1–65535");
-  for (const q of [f.requests.cpu, f.requests.memory, f.limits.cpu, f.limits.memory]) if (!QTY.test(q)) errors.push(`Invalid quantity "${q}" (e.g. 250m, 512Mi)`);
-  if (f.env.some((e) => e.key && !/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(e.key))) errors.push("Environment variable names must start with a letter or _");
-  if (f.volumes.some((v) => v.name && (!DNS.test(v.name) || !v.mountPath.startsWith("/") || (v.type !== "emptyDir" && !v.source)))) errors.push("Each volume needs a valid name, an absolute mount path and a source");
-  if (f.service !== "none" && !f.ports.length) errors.push("A Service needs at least one container port");
+  if (controller && (!Number.isInteger(f.replicas) || f.replicas < 0 || f.replicas > 1000)) errors.push("Replicas must be 0–1000");
+  if (f.kind === "Pod" && !["Always", "OnFailure", "Never"].includes(f.restartPolicy)) errors.push("Restart policy must be Always, OnFailure or Never");
+  validateKVs("Labels", f.labels, errors, true);
+  validateKVs("Annotations", f.annotations, errors, false);
+  validateKVs(controller ? "Pod template labels" : "Pod labels", f.templateLabels, errors, true);
+  validateKVs(controller ? "Pod template annotations" : "Pod annotations", f.templateAnnotations, errors, false);
+  if (controller) {
+    validateKVs("Selector", f.selector, errors, true);
+    const selector = f.selector.filter((s) => s.key);
+    if (!selector.length && !editing) errors.push("Selector needs at least one label");
+    const template = kvMap(f.templateLabels);
+    if (selector.some((s) => template[s.key] !== s.value)) errors.push("Every selector label must also be a pod template label with the same value");
+  }
+  if (f.kind === "Deployment" && f.strategy === "RollingUpdate") {
+    if (!INT_OR_PERCENT.test(f.maxSurge) || !INT_OR_PERCENT.test(f.maxUnavailable)) errors.push("Max surge/unavailable must be a whole number or percentage");
+    else if (f.maxSurge !== "" && f.maxUnavailable !== "" && /^0%?$/.test(f.maxSurge) && /^0%?$/.test(f.maxUnavailable)) errors.push("Max surge and max unavailable cannot both be zero");
+  }
+  if (!f.containers.length) errors.push("At least one container is required");
+  const containerNames = f.containers.map((c) => c.name);
+  if (new Set(containerNames).size !== containerNames.length) errors.push("Container names must be unique");
+  const volumeNames = f.volumes.map((v) => v.name).filter(Boolean);
+  if (new Set(volumeNames).size !== volumeNames.length) errors.push("Volume names must be unique");
+  if (f.volumes.some((v) => v.type !== "advanced" && (!DNS.test(v.name) || (v.type !== "emptyDir" && !SUBDOMAIN.test(v.source))))) errors.push("Each volume needs a valid name and source object name");
+  const podPortNames: string[] = [];
+  for (const c of f.containers) {
+    const label = `Container ${c.name || "(unnamed)"}`;
+    if (!DNS.test(c.name)) errors.push(`${label}: name must be lowercase letters, digits and '-'`);
+    if (!c.image.trim() || /\s/.test(c.image.trim())) errors.push(`${label}: image is required (no spaces)`);
+    for (const q of [c.requests.cpu, c.requests.memory, c.limits.cpu, c.limits.memory]) if (!QTY.test(q)) errors.push(`${label}: invalid quantity "${q}" (e.g. 250m, 512Mi)`);
+    const ports = c.ports.filter((p) => p.containerPort || p.name);
+    if (ports.some((p) => !/^\d+$/.test(p.containerPort) || Number(p.containerPort) < 1 || Number(p.containerPort) > 65535)) errors.push(`${label}: ports must be 1–65535`);
+    if (ports.some((p) => p.name && !(PORT_NAME.test(p.name) && /[a-z]/.test(p.name)))) errors.push(`${label}: port names are ≤15 lowercase letters, digits and '-' with at least one letter`);
+    const pairs = ports.map((p) => `${p.containerPort}/${p.protocol}`);
+    if (new Set(pairs).size !== pairs.length) errors.push(`${label}: duplicate port and protocol`);
+    podPortNames.push(...ports.map((p) => p.name).filter(Boolean));
+    if (c.env.some((e) => e.type !== "advanced" && e.name && !ENV_NAME.test(e.name))) errors.push(`${label}: environment variable names must start with a letter or _`);
+    if (c.env.some((e) => (e.type === "configMapKey" || e.type === "secretKey") && e.name && (!SUBDOMAIN.test(e.source) || !CONFIG_KEY.test(e.key)))) errors.push(`${label}: ConfigMap/Secret references need an object name and key`);
+    if (c.envFrom.some((e) => e.type !== "advanced" && e.source && !SUBDOMAIN.test(e.source))) errors.push(`${label}: envFrom needs a valid ConfigMap/Secret name`);
+    if (c.envFrom.some((e) => e.type !== "advanced" && e.prefix && !ENV_NAME.test(e.prefix))) errors.push(`${label}: envFrom prefix must be a valid variable name prefix`);
+    const named = new Set(ports.map((p) => p.name).filter(Boolean));
+    validateProbe(`${label} startup probe`, c.startup, errors, named);
+    validateProbe(`${label} readiness probe`, c.readiness, errors, named);
+    validateProbe(`${label} liveness probe`, c.liveness, errors, named);
+    const mounts = c.mounts.filter((m) => m.volume || m.mountPath);
+    if (mounts.some((m) => !volumeNames.includes(m.volume))) errors.push(`${label}: each mount must reference a declared volume`);
+    if (mounts.some((m) => !m.mountPath.startsWith("/"))) errors.push(`${label}: mount paths must be absolute`);
+    if (new Set(mounts.map((m) => m.mountPath)).size !== mounts.length) errors.push(`${label}: mount paths must be unique`);
+    if (mounts.some((m) => m.subPath.startsWith("/") || m.subPath.split("/").includes(".."))) errors.push(`${label}: sub-paths must be relative without '..'`);
+  }
+  if (new Set(podPortNames).size !== podPortNames.length) errors.push("Port names must be unique across the pod's containers");
+  if (f.pullSecrets.split(",").map((s) => s.trim()).filter(Boolean).some((s) => !SUBDOMAIN.test(s))) errors.push("Image pull secrets must be Secret names");
+  if (f.serviceAccountName.trim() && !SUBDOMAIN.test(f.serviceAccountName.trim())) errors.push("Service account must be a valid name");
+  validateKVs("Node selector", f.nodeSelector, errors, true);
+  for (const t of f.tolerations) {
+    if (t.operator === "Exists" && t.value) errors.push("Tolerations with Exists cannot have a value");
+    if (t.key && !labelKeyValid(t.key)) errors.push(`Toleration key "${t.key}" is not a valid qualified name`);
+    if (t.seconds && (t.effect !== "NoExecute" || !/^\d+$/.test(t.seconds))) errors.push("Toleration seconds need the NoExecute effect and a whole number");
+  }
+  if (!editing && f.kind === "Deployment" && f.service !== "none" && !buildService(f)) errors.push("A Service needs at least one TCP or UDP container port");
   return errors;
 }
 
+// --------------------------------------------------------------------------- immutable fields
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/**
+ * Field paths whose change the API server would reject on update. The form refuses these
+ * instead of silently deleting and recreating the object; replacement stays an explicit
+ * create of a new object or an owner edit.
+ */
+export function immutableChanges(base: Raw, next: Raw): string[] {
+  const changes: string[] = [];
+  const bm = obj(base.metadata), nm = obj(next.metadata);
+  if (bm.name !== nm.name) changes.push("metadata.name");
+  if ((bm.namespace ?? "") !== (nm.namespace ?? "")) changes.push("metadata.namespace");
+  if (base.kind !== next.kind) changes.push("kind");
+  const bs = obj(base.spec), ns = obj(next.spec);
+  if (base.kind === "Deployment" || base.kind === "ReplicaSet") {
+    if (!same(bs.selector, ns.selector)) changes.push("spec.selector");
+    return changes;
+  }
+  if (base.kind !== "Pod") return changes;
+  // Pod updates may change container/init-container images, activeDeadlineSeconds,
+  // terminationGracePeriodSeconds and add tolerations; everything else in spec is fixed.
+  const mutable = new Set(["containers", "initContainers", "activeDeadlineSeconds", "terminationGracePeriodSeconds", "tolerations"]);
+  for (const key of new Set([...Object.keys(bs), ...Object.keys(ns)])) if (!mutable.has(key) && !same(bs[key], ns[key])) changes.push(`spec.${key}`);
+  for (const group of ["containers", "initContainers"]) {
+    const before = arr(bs[group]).map(obj), after = arr(ns[group]).map(obj);
+    if (before.length !== after.length || before.some((c, i) => c.name !== after[i].name)) { changes.push(`spec.${group} (added, removed, renamed or reordered)`); continue; }
+    before.forEach((c, i) => {
+      for (const key of new Set([...Object.keys(c), ...Object.keys(after[i])])) if (key !== "image" && !same(c[key], after[i][key])) changes.push(`spec.${group}[${String(c.name)}].${key}`);
+    });
+  }
+  const tolerations = arr(ns.tolerations);
+  if (arr(bs.tolerations).some((t) => !tolerations.some((u) => same(t, u)))) changes.push("spec.tolerations (existing entries can only be kept; new ones may be added)");
+  return changes;
+}
+
+/** The controller owning this object, if any (ownerReferences[].controller). */
+export function controllerOwner(object: Raw | null | undefined): { kind: string; name: string; uid?: string } | null {
+  const owner = arr(obj(object?.metadata).ownerReferences).map(obj).find((o) => o.controller === true);
+  return owner ? { kind: str(owner.kind), name: str(owner.name), uid: typeof owner.uid === "string" ? owner.uid : undefined } : null;
+}
