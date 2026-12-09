@@ -67,26 +67,71 @@ def deployment_rollout(dep: Obj) -> Obj:
 
 
 def statefulset_rollout(sts: Obj) -> Obj:
-    spec, status = sts.get("spec") or {}, sts.get("status") or {}
+    """Observed StatefulSet state, including OnDelete and partitioned rolling updates.
+
+    ``waiting`` means the controller has finished what its strategy allows on its own:
+    OnDelete waits for Pods to be deleted, a partition holds lower ordinals back.
+    """
+    meta, spec, status = _meta(sts), sts.get("spec") or {}, sts.get("status") or {}
     desired = spec.get("replicas", 1)
     ready = status.get("readyReplicas", 0)
-    if status.get("updateRevision") and status.get("currentRevision") != status.get("updateRevision"):
-        return {"state": "progressing", "message": f"{status.get('updatedReplicas', 0)} of {desired} pods updated"}
+    updated = status.get("updatedReplicas", 0)
+    strategy = spec.get("updateStrategy") or {}
+    if (status.get("observedGeneration") or 0) < (meta.get("generation") or 0):
+        return {"state": "progressing", "message": "Waiting for the controller to observe the new spec"}
+    pending = bool(status.get("updateRevision")) and status.get("currentRevision") != status.get("updateRevision")
+    if pending and strategy.get("type") == "OnDelete":
+        return {
+            "state": "waiting",
+            "message": f"OnDelete: {updated} of {desired} pods run the current template; "
+            "delete the remaining pods to replace them",
+        }
+    partition = (strategy.get("rollingUpdate") or {}).get("partition") or 0
+    if pending and partition > 0:
+        target = max(desired - partition, 0)
+        if updated < target:
+            message = f"{updated} of {target} pods at or above ordinal {partition} updated"
+            return {"state": "progressing", "message": message}
+        if ready >= desired:
+            return {
+                "state": "waiting",
+                "message": f"Partition {partition}: ordinals {partition} and above are updated; "
+                f"{min(partition, desired)} lower ordinal(s) keep the previous template",
+            }
+    elif pending:
+        return {"state": "progressing", "message": f"{updated} of {desired} pods updated"}
     if ready < desired:
         return {"state": "progressing", "message": f"{ready} of {desired} pods ready"}
     return {"state": "complete", "message": f"{ready} of {desired} pods ready"}
 
 
 def daemonset_rollout(ds: Obj) -> Obj:
-    status = ds.get("status") or {}
+    """Observed DaemonSet state; the desired count follows eligible nodes, not replicas."""
+    meta, spec, status = _meta(ds), ds.get("spec") or {}, ds.get("status") or {}
     desired = status.get("desiredNumberScheduled", 0)
     updated = status.get("updatedNumberScheduled", 0)
     available = status.get("numberAvailable", 0)
+    misscheduled = status.get("numberMisscheduled", 0)
+    if (status.get("observedGeneration") or 0) < (meta.get("generation") or 0):
+        return {"state": "progressing", "message": "Waiting for the controller to observe the new spec"}
+    if desired == 0:
+        return {
+            "state": "waiting",
+            "message": "No node currently admits this DaemonSet; check its node selector, "
+            "affinity and tolerations against node labels and taints",
+        }
+    if updated < desired and (spec.get("updateStrategy") or {}).get("type") == "OnDelete":
+        return {
+            "state": "waiting",
+            "message": f"OnDelete: {updated} of {desired} pods run the current template; "
+            "delete the remaining pods to replace them",
+        }
+    suffix = f"; {misscheduled} pod(s) run on nodes that no longer match" if misscheduled else ""
     if updated < desired:
-        return {"state": "progressing", "message": f"{updated} of {desired} pods updated"}
+        return {"state": "progressing", "message": f"{updated} of {desired} pods updated{suffix}"}
     if available < desired:
-        return {"state": "progressing", "message": f"{available} of {desired} pods available"}
-    return {"state": "complete", "message": f"{available} of {desired} pods available"}
+        return {"state": "progressing", "message": f"{available} of {desired} pods available{suffix}"}
+    return {"state": "complete", "message": f"{available} of {desired} pods available{suffix}"}
 
 
 # --------------------------------------------------------------------------- rows

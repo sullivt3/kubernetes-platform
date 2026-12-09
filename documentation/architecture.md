@@ -358,13 +358,21 @@ All node changes are audited (`node.cordon`, `node.labels`, `node.taints`, `node
   * Next.js rewrites proxy the WebSocket in development and production, so the browser only talks to the UI origin.
 * **Frontend.** `features/workloads/` holds the kind-driven list and detail dialog (overview, pods, history, YAML,
   events, logs, terminal tabs), the shared `YamlApplyPanel` (CodeMirror with YAML linting, dry-run results and
-  diffs), templates, and the shared Pod/Deployment/ReplicaSet form (`deployment-form.tsx` with the pure
-  `deployment-manifest.ts` builder). New objects are generated client-side; edits parse the detail endpoint's cleaned
+  diffs), templates, and the shared Pod/Deployment/ReplicaSet/StatefulSet/DaemonSet form (`deployment-form.tsx`
+  with the pure `deployment-manifest.ts` builder). New objects are generated client-side; edits parse the detail endpoint's cleaned
   object and merge only declared form fields onto it, so unrepresented fields (init containers, security contexts,
   affinity, advanced env/volume/probe entries) survive. Immutable changes (controller selectors, most Pod spec
   fields, name/namespace) are refused rather than replaced. Both paths use the same server-bound dry-run/review/apply
   contract; edits carry the observed UID/resourceVersion. Controller-owned Pods/ReplicaSets require an explicit
   browser acknowledgement before direct scale/edit/delete; server authorization and preconditions are unchanged.
+  StatefulSet forms cover the governing headless Service (created first on request), pod management, RollingUpdate
+  partition or OnDelete, volume claim templates and PVC retention; storage templates, service identity and pod
+  management are refused on edit, as the API server would. DaemonSet forms have no replica count, cover
+  RollingUpdate limits or OnDelete, and preview node eligibility from node labels/taints (affinity not evaluated).
+  The StatefulSet/DaemonSet detail adds observed rollout that distinguishes `waiting` (OnDelete, a held partition,
+  or no eligible node) from progress, and for StatefulSets reads the governing Service, claims per template and
+  installed StorageClasses as separate coverage sources. The UI states claim retention and that restarts, deletes
+  and recreation never back up data.
 
 ## Orchestration engine
 

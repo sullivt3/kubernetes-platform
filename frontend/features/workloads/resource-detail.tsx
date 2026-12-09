@@ -36,6 +36,7 @@ import {
   useSetScalingPolicy,
   type ResourceDetail,
   type ResourceKind,
+  type StatefulPrerequisites,
 } from "@/lib/api/workloads";
 import { formatAge, formatDateTime } from "@/lib/format";
 import { KIND_CONFIG, RolloutBadge } from "./kinds";
@@ -44,7 +45,7 @@ import { YamlApplyPanel } from "./yaml-apply";
 import { WorkloadForm } from "./deployment-form";
 import { controllerOwner, editBase, type WorkloadKind } from "./deployment-manifest";
 
-const FORM_KIND: Partial<Record<ResourceKind, WorkloadKind>> = { pods: "Pod", deployments: "Deployment", replicasets: "ReplicaSet" };
+const FORM_KIND: Partial<Record<ResourceKind, WorkloadKind>> = { pods: "Pod", deployments: "Deployment", replicasets: "ReplicaSet", statefulsets: "StatefulSet", daemonsets: "DaemonSet" };
 
 function Events({ detail }: { detail: ResourceDetail }) {
   if (detail.coverage?.sources.events?.state === "unavailable") return <p className="text-sm text-amber-300">Events could not be read; see coverage above.</p>;
@@ -157,6 +158,75 @@ function DataView({ clusterId, detail }: { clusterId: string; detail: ResourceDe
   );
 }
 
+const SERVICE_STATE: Record<StatefulPrerequisites["service"]["state"], [string, boolean]> = {
+  headless: ["is headless and selects this StatefulSet's Pods, so each Pod has a stable DNS name.", false],
+  not_headless: ["has a cluster IP. Per-Pod DNS names need a headless Service (clusterIP: None); clusterIP cannot be changed in place, so create a separate headless Service.", true],
+  selector_mismatch: ["is headless but does not select the Pod template labels, so Pods get no per-Pod DNS records. Align the Service selector with the template labels.", true],
+  missing: ["was not found in this namespace. Pods run, but have no stable DNS names until a headless Service with that name selects them.", true],
+  unspecified: ["is not set. Pods have stable names but no per-Pod DNS records.", true],
+  unavailable: ["could not be read with your access; see coverage above.", true],
+};
+const CLASS_STATE: Record<StatefulPrerequisites["templates"][number]["class_state"], string> = {
+  present: "StorageClass installed",
+  missing: "StorageClass not found: new claims stay Pending until it exists or a matching PersistentVolume is available",
+  default: "uses the default StorageClass",
+  no_default: "no StorageClass named and no default class marked: new claims may stay Pending",
+  unknown: "StorageClasses could not be fully read; class not checked",
+};
+
+/** StatefulSet identity, storage prerequisites and data-retention behavior (observed, read-only). */
+function StatefulPanel({ clusterId, detail }: { clusterId: string; detail: ResourceDetail }) {
+  const s = detail.stateful;
+  if (!s) return null;
+  const namespace = detail.summary.namespace ?? "default";
+  const [text, warn] = SERVICE_STATE[s.service.state];
+  const whenDeleted = s.retention?.whenDeleted ?? "Retain";
+  const whenScaled = s.retention?.whenScaled ?? "Retain";
+  const pending = s.claims.filter((c) => c.phase !== "Bound");
+  return (
+    <section aria-label="Identity and storage" className="space-y-3 rounded-md border border-border/60 p-3">
+      <p className="font-medium">Identity and storage</p>
+      <p className={warn ? "text-amber-300" : "text-muted-foreground"}>
+        Governing Service {s.service.name ? (s.service.state === "missing" || s.service.state === "unavailable" ? <span className="font-mono text-xs">{s.service.name}</span> : <Link className="font-mono text-xs underline" href={workloadHref(clusterId, "Service", { namespace, name: s.service.name })!}>{s.service.name}</Link>) : null} {text}
+      </p>
+      <p className="text-muted-foreground">Pod management {s.pod_management}; update strategy {s.update_strategy}{s.update_strategy === "OnDelete" ? ": template changes replace a Pod only when you delete it, and Restart does not replace Pods" : ""}.</p>
+      {s.templates.length ? (
+        <>
+          <ul className="space-y-1">
+            {s.templates.map((t) => (
+              <li key={t.name} className={t.class_state === "missing" || t.class_state === "no_default" ? "text-amber-300" : ""}>
+                <span className="font-mono text-xs">{t.name}</span>: {t.request ?? "?"} {t.access_modes.join(", ")} · {t.storage_class ?? (t.default_classes.length ? `default (${t.default_classes.join(", ")})` : "no class named")} · {CLASS_STATE[t.class_state]}
+              </li>
+            ))}
+          </ul>
+          {detail.coverage?.sources.claims?.state === "unavailable" ? <p className="text-amber-300">Claims could not be read; see coverage above.</p> : (
+            <Table>
+              <TableHeader><TableRow><TableHead>Claim</TableHead><TableHead>Ordinal</TableHead><TableHead>Phase</TableHead><TableHead>Capacity</TableHead><TableHead>Class</TableHead></TableRow></TableHeader>
+              <TableBody>
+                {s.claims.map((c) => (
+                  <TableRow key={c.name}>
+                    <TableCell className="font-mono text-xs">{c.name}</TableCell>
+                    <TableCell>{c.ordinal}{c.beyond_replicas ? " (no current Pod)" : ""}</TableCell>
+                    <TableCell><StatusPill tone={c.phase === "Bound" ? "success" : "warning"}>{c.phase ?? "unknown"}</StatusPill></TableCell>
+                    <TableCell className="text-xs">{c.capacity ?? "—"}</TableCell>
+                    <TableCell className="text-xs">{c.storage_class ?? "—"}</TableCell>
+                  </TableRow>
+                ))}
+                {!s.claims.length && <TableRow><TableCell colSpan={5} className="text-muted-foreground">No claims created yet. They appear when each Pod is first scheduled.</TableCell></TableRow>}
+              </TableBody>
+            </Table>
+          )}
+          {pending.length > 0 && <p className="text-amber-300">{pending.length} claim(s) are not Bound. Pods using them stay Pending: check the StorageClass, its provisioner and its binding mode (WaitForFirstConsumer binds only once a Pod is scheduled).</p>}
+          <p className="text-muted-foreground">
+            Data: each claim stays attached to its ordinal across Pod restarts and recreation. On scale-down, removed ordinals&apos; claims are {whenScaled === "Delete" ? "deleted" : "retained and reused if the ordinal returns"}; when the StatefulSet is deleted, claims are {whenDeleted === "Delete" ? "deleted" : "retained"}{s.retention ? "" : " (no retention policy reported; Kubernetes retains them)"}.
+            A deleted claim&apos;s volume follows its StorageClass reclaim policy. Restarting or recreating Pods does not back up or restore data.
+          </p>
+        </>
+      ) : <p className="text-muted-foreground">No volume claim templates: this StatefulSet has no per-Pod persistent storage of its own.</p>}
+    </section>
+  );
+}
+
 function Overview({ detail }: { detail: ResourceDetail }) {
   const skip = new Set(["name", "namespace", "labels", "rollout", "problem", "owners"]);
   const entries = Object.entries(detail.summary).filter(([k, v]) => !skip.has(k) && v !== null && v !== undefined && !(typeof v === "object" && !Array.isArray(v)));
@@ -191,7 +261,7 @@ function ScaleDialog({ open, onOpenChange, clusterId, kind, detail }: { open: bo
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
           <DialogTitle>Scale {detail.summary.name}</DialogTitle>
-          <DialogDescription>Currently {current} replica(s).</DialogDescription>
+          <DialogDescription>Currently {current} replica(s).{kind === "statefulsets" ? " Scaling down removes the highest ordinals first; their claims follow the StatefulSet's scale-down retention policy (retained by default)." : ""}</DialogDescription>
         </DialogHeader>
         <Input type="number" min={0} max={1000} value={value} onChange={(e) => setValue(e.target.value)} aria-label="Replicas" />
         <DialogFooter>
@@ -281,6 +351,7 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
   const trigger = useCronJobTrigger(clusterId, expected);
   const suspend = useCronJobSuspend(clusterId, expected);
   const isPod = kind === "pods";
+  const onDelete = (d?.object.spec as { updateStrategy?: { type?: string } } | undefined)?.updateStrategy?.type === "OnDelete";
   const containers = [...(d?.containers ?? []), ...(d?.init_containers ?? [])];
   // Controller-owned Pods/ReplicaSets: direct mutations need an explicit acknowledgement
   // (a browser intent prompt; the server's identity/RBAC/admission checks still apply).
@@ -345,6 +416,7 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
               <TabsContent value="overview" className="space-y-5 pt-4">
                 {config.inspectOnly && <SecurityResourceOverview detail={d} />}
                 <Overview detail={d} />
+                {kind === "statefulsets" && <StatefulPanel clusterId={clusterId} detail={d} />}
               </TabsContent>
               {isPod && <TabsContent value="logs" className="pt-4"><PodLogs clusterId={clusterId} namespace={target.namespace} pod={target.name} containers={containers} /></TabsContent>}
               {canExec && isPod && <TabsContent value="terminal" className="pt-4"><PodTerminal clusterId={clusterId} namespace={target.namespace} pod={target.name} containers={d.containers ?? []} /></TabsContent>}
@@ -385,7 +457,10 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
               onOpenChange={setRestarting}
               destructive={false}
               title={`Restart ${target.name}?`}
-              description={<p>Pods are replaced gradually according to the update strategy (like <span className="font-mono">kubectl rollout restart</span>).</p>}
+              description={<p>{onDelete
+                ? "This records a restart in the Pod template, but the update strategy is OnDelete: no Pod is replaced until you delete it."
+                : `Pods are replaced gradually according to the update strategy (like kubectl rollout restart)${kind === "statefulsets" ? ", one ordinal at a time; each Pod keeps its claims and data" : ""}.`}
+                {kind === "statefulsets" && " Restarting does not back up or restore data."}</p>}
               confirmLabel="Restart"
               pending={restart.isPending}
               onConfirm={() => restart.mutate(target, { onSuccess: () => { toast.success("Restart started"); setRestarting(false); }, onError: (e) => toast.error("Restart failed", { description: e.message }) })}
@@ -396,7 +471,9 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
               title={`Delete ${config.singular.toLowerCase()} ${target.name}?`}
               description={<p>
                 {config.scope === "cluster" ? "This cluster-scoped object will be deleted." : `The object is deleted from namespace ${target.namespace}.`}{" "}
-                {kind === "pods" ? (owner ? `${owner.kind}/${owner.name} will normally create a replacement Pod.` : "This Pod has no controller; nothing recreates it.") : kind === "replicasets" && owner ? `${owner.kind}/${owner.name} may recreate or replace it; its Pods are garbage-collected.` : kind === "persistentvolumeclaims" ? "The backing volume may be deleted depending on its reclaim policy; verify the PersistentVolume and StorageClass first." : kind === "persistentvolumes" ? "The backing storage behavior follows its reclaim policy; verify it before deleting." : "Dependent objects are garbage-collected."}
+                {kind === "statefulsets" ? `Its Pods are deleted. Claims from volume claim templates are ${d.stateful?.retention?.whenDeleted === "Delete" ? "deleted with it, and their volumes follow the StorageClass reclaim policy" : "retained with their data and reused if a StatefulSet with the same name returns"}. Deleting is not a backup.`
+                  : kind === "daemonsets" ? "Its Pods on every node are deleted."
+                  : kind === "pods" ? (owner ? `${owner.kind}/${owner.name} will normally create a replacement Pod.` : "This Pod has no controller; nothing recreates it.") : kind === "replicasets" && owner ? `${owner.kind}/${owner.name} may recreate or replace it; its Pods are garbage-collected.` : kind === "persistentvolumeclaims" ? "The backing volume may be deleted depending on its reclaim policy; verify the PersistentVolume and StorageClass first." : kind === "persistentvolumes" ? "The backing storage behavior follows its reclaim policy; verify it before deleting." : "Dependent objects are garbage-collected."}
               </p>}
               confirmText={target.name}
               confirmLabel="Delete"

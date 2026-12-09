@@ -1,10 +1,11 @@
-// Pure manifest generation, parsing and validation for the shared Pod, Deployment and
-// ReplicaSet forms (unit tested). Edits start from the server's cleaned object and change
-// only declared form fields; every unrepresented field is carried through unchanged.
+// Pure manifest generation, parsing and validation for the shared Pod, Deployment,
+// ReplicaSet, StatefulSet and DaemonSet forms (unit tested). Edits start from the server's
+// cleaned object and change only declared form fields; every unrepresented field is
+// carried through unchanged.
 
 import { parse, stringify } from "yaml";
 
-export type WorkloadKind = "Pod" | "Deployment" | "ReplicaSet";
+export type WorkloadKind = "Pod" | "Deployment" | "ReplicaSet" | "StatefulSet" | "DaemonSet";
 type Raw = Record<string, unknown>;
 
 const DNS = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
@@ -38,6 +39,9 @@ export interface ContainerInput {
   raw?: Raw;
 }
 export interface VolumeRow { name: string; type: "emptyDir" | "configMap" | "secret" | "persistentVolumeClaim" | "advanced"; source: string; readOnly: boolean; raw?: Raw }
+export type AccessMode = "ReadWriteOnce" | "ReadWriteOncePod" | "ReadOnlyMany" | "ReadWriteMany";
+/** StatefulSet volumeClaimTemplates entry; `advanced` entries are kept exactly as read. */
+export interface ClaimTemplateRow { name: string; storageClass: string; accessMode: AccessMode; size: string; advanced?: boolean; raw?: Raw }
 export interface TolerationRow { key: string; operator: "Equal" | "Exists"; value: string; effect: "" | "NoSchedule" | "PreferNoSchedule" | "NoExecute"; seconds: string; raw?: Raw }
 
 export interface WorkloadInput {
@@ -51,10 +55,24 @@ export interface WorkloadInput {
   /** Pod-template labels; for Pods these are the Pod's own metadata labels. */
   templateLabels: KV[];
   templateAnnotations: KV[];
+  /** Ignored for Pods and DaemonSets (a DaemonSet runs one Pod per eligible node). */
   replicas: number;
-  strategy: "RollingUpdate" | "Recreate";
+  /** Deployment: RollingUpdate/Recreate. StatefulSet and DaemonSet: RollingUpdate/OnDelete. */
+  strategy: "RollingUpdate" | "Recreate" | "OnDelete";
+  /** Deployment and DaemonSet rolling-update limits. */
   maxSurge: string;
   maxUnavailable: string;
+  /** StatefulSet rolling-update partition: only ordinals at or above it are updated. */
+  partition: string;
+  /** StatefulSet/DaemonSet minimum ready time before a Pod counts as available. */
+  minReadySeconds: string;
+  /** StatefulSet governing (headless) Service name; immutable after creation. */
+  serviceName: string;
+  podManagementPolicy: "OrderedReady" | "Parallel";
+  claimTemplates: ClaimTemplateRow[];
+  /** StatefulSet PVC retention policy; "" leaves the cluster default (Retain). */
+  retainOnDelete: "" | "Retain" | "Delete";
+  retainOnScale: "" | "Retain" | "Delete";
   restartPolicy: "Always" | "OnFailure" | "Never";
   containers: ContainerInput[];
   volumes: VolumeRow[];
@@ -63,11 +81,15 @@ export interface WorkloadInput {
   nodeSelector: KV[];
   tolerations: TolerationRow[];
   spreadAcrossNodes: boolean;
-  /** Optional companion Service for a new Deployment only. */
-  service: "none" | "ClusterIP" | "NodePort" | "LoadBalancer";
+  /** Optional companion Service on create: Deployment ClusterIP/NodePort/LoadBalancer; StatefulSet Headless. */
+  service: "none" | "ClusterIP" | "NodePort" | "LoadBalancer" | "Headless";
 }
 
-export const API_VERSION: Record<WorkloadKind, string> = { Pod: "v1", Deployment: "apps/v1", ReplicaSet: "apps/v1" };
+export const API_VERSION: Record<WorkloadKind, string> = { Pod: "v1", Deployment: "apps/v1", ReplicaSet: "apps/v1", StatefulSet: "apps/v1", DaemonSet: "apps/v1" };
+/** Kinds with a replica count (DaemonSets follow eligible nodes instead). */
+export const hasReplicas = (kind: WorkloadKind) => kind === "Deployment" || kind === "ReplicaSet" || kind === "StatefulSet";
+/** Pod names are `<name>-<ordinal>` and revision labels `<name>-<hash>`, both ≤63 characters. */
+export const STATEFULSET_NAME_MAX = 52;
 
 export const emptyProbe = (type: ProbeType = "none", port = ""): ProbeInput => ({
   type, path: "/", port, command: "", initialDelaySeconds: "", periodSeconds: type === "none" ? "" : "10", timeoutSeconds: "", failureThreshold: "", successThreshold: "",
@@ -91,9 +113,11 @@ export function newWorkload(kind: WorkloadKind, namespace = "default"): Workload
   }
   return {
     kind, name: "", namespace, labels: [], annotations: [], selector: [], templateLabels: [], templateAnnotations: [],
-    replicas: kind === "Pod" ? 1 : 2, strategy: "RollingUpdate", maxSurge: "", maxUnavailable: "",
+    replicas: kind === "Pod" || kind === "StatefulSet" ? 1 : 2, strategy: "RollingUpdate", maxSurge: "", maxUnavailable: "",
+    partition: "", minReadySeconds: "", serviceName: "", podManagementPolicy: "OrderedReady", claimTemplates: [], retainOnDelete: "", retainOnScale: "",
     restartPolicy: "Always", containers: [container], volumes: [], pullSecrets: "", serviceAccountName: "",
-    nodeSelector: [], tolerations: [], spreadAcrossNodes: kind !== "Pod", service: kind === "Deployment" ? "ClusterIP" : "none",
+    nodeSelector: [], tolerations: [], spreadAcrossNodes: kind === "Deployment" || kind === "ReplicaSet" || kind === "StatefulSet",
+    service: kind === "Deployment" ? "ClusterIP" : kind === "StatefulSet" ? "Headless" : "none",
   };
 }
 
@@ -124,6 +148,8 @@ const lines = (text: string) => text.split("\n").map((s) => s.trim()).filter(Boo
 const intOrName = (v: string): number | string => (/^\d+$/.test(v) ? Number(v) : v);
 const num = (v: string) => (v.trim() === "" ? undefined : Number(v));
 const intOrPercent = (v: string) => (v === "" ? undefined : /^\d+$/.test(v) ? Number(v) : v);
+/** A form default is written only when the live object already states it (avoids adding defaulted keys). */
+const keepDefault = <T,>(value: T, fallback: T, old: unknown) => (value === fallback && old === undefined ? undefined : value);
 
 const PROBE_HANDLERS = ["httpGet", "tcpSocket", "exec", "grpc"];
 const PROBE_TIMING = ["initialDelaySeconds", "periodSeconds", "timeoutSeconds", "failureThreshold", "successThreshold"] as const;
@@ -189,6 +215,19 @@ function parseVolume(value: unknown): VolumeRow {
   return { ...row, type: "advanced" };
 }
 
+const CLAIM_SPEC = ["accessModes", "resources", "storageClassName", "volumeMode"];
+
+function parseClaim(value: unknown): ClaimTemplateRow {
+  const c = obj(value);
+  const meta = obj(c.metadata), spec = obj(c.spec), resources = obj(spec.resources), requests = obj(resources.requests);
+  const modes = arr(spec.accessModes);
+  const simple = modes.length === 1 && typeof modes[0] === "string"
+    && Object.keys(spec).every((k) => CLAIM_SPEC.includes(k)) && (spec.volumeMode === undefined || spec.volumeMode === "Filesystem")
+    && Object.keys(resources).every((k) => k === "requests") && Object.keys(requests).every((k) => k === "storage")
+    && Object.keys(meta).every((k) => k === "name");
+  return { name: str(meta.name), storageClass: str(spec.storageClassName), accessMode: (str(modes[0]) || "ReadWriteOnce") as AccessMode, size: str(requests.storage), advanced: !simple, raw: c };
+}
+
 function isSpreadConstraint(value: unknown): boolean {
   const c = obj(value);
   const selector = obj(c.labelSelector);
@@ -196,6 +235,11 @@ function isSpreadConstraint(value: unknown): boolean {
     && Object.keys(c).every((k) => ["topologyKey", "whenUnsatisfiable", "maxSkew", "labelSelector"].includes(k))
     && Object.keys(selector).length === 1 && isObj(selector.matchLabels);
 }
+
+const SPEC_MANAGED: Partial<Record<WorkloadKind, string[]>> = {
+  StatefulSet: ["replicas", "selector", "template", "serviceName", "podManagementPolicy", "updateStrategy", "minReadySeconds", "volumeClaimTemplates", "persistentVolumeClaimRetentionPolicy"],
+  DaemonSet: ["selector", "template", "updateStrategy", "minReadySeconds"],
+};
 
 /** Reads an existing (cleaned) object into form state, recording what stays YAML-only. */
 export function parseWorkload(object: Raw): { input: WorkloadInput; preserved: string[] } {
@@ -205,16 +249,24 @@ export function parseWorkload(object: Raw): { input: WorkloadInput; preserved: s
   const template = kind === "Pod" ? object : obj(spec.template);
   const podMeta = obj(template.metadata);
   const podSpec = obj((template as Raw).spec);
-  const strategy = obj(spec.strategy);
+  const strategy = obj(kind === "StatefulSet" || kind === "DaemonSet" ? spec.updateStrategy : spec.strategy);
   const rolling = obj(strategy.rollingUpdate);
+  const retention = obj(spec.persistentVolumeClaimRetentionPolicy);
   const input: WorkloadInput = {
     kind, name: str(meta.name), namespace: str(meta.namespace) || "default",
     labels: kind === "Pod" ? [] : kvRows(meta.labels), annotations: kind === "Pod" ? [] : kvRows(meta.annotations),
     selector: kvRows(obj(spec.selector).matchLabels),
     templateLabels: kvRows(podMeta.labels), templateAnnotations: kvRows(podMeta.annotations),
     replicas: typeof spec.replicas === "number" ? spec.replicas : 1,
-    strategy: strategy.type === "Recreate" ? "Recreate" : "RollingUpdate",
-    maxSurge: str(rolling.maxSurge), maxUnavailable: str(rolling.maxUnavailable),
+    strategy: strategy.type === "Recreate" || strategy.type === "OnDelete" ? strategy.type : "RollingUpdate",
+    maxSurge: kind === "StatefulSet" ? "" : str(rolling.maxSurge), maxUnavailable: kind === "StatefulSet" ? "" : str(rolling.maxUnavailable),
+    partition: kind === "StatefulSet" ? str(rolling.partition) : "",
+    minReadySeconds: str(spec.minReadySeconds),
+    serviceName: str(spec.serviceName),
+    podManagementPolicy: spec.podManagementPolicy === "Parallel" ? "Parallel" : "OrderedReady",
+    claimTemplates: arr(spec.volumeClaimTemplates).map(parseClaim),
+    retainOnDelete: (str(retention.whenDeleted) || "") as WorkloadInput["retainOnDelete"],
+    retainOnScale: (str(retention.whenScaled) || "") as WorkloadInput["retainOnScale"],
     restartPolicy: (str(podSpec.restartPolicy) || "Always") as WorkloadInput["restartPolicy"],
     containers: arr(podSpec.containers).map(parseContainer),
     volumes: arr(podSpec.volumes).map(parseVolume),
@@ -234,6 +286,14 @@ export function parseWorkload(object: Raw): { input: WorkloadInput; preserved: s
   note(arr(podSpec.topologySpreadConstraints).filter((c) => !isSpreadConstraint(c)).length, "other topology spread constraint(s)");
   note(input.volumes.filter((v) => v.type === "advanced").length, "advanced volume(s)");
   if (isObj(obj(spec.selector).matchExpressions) || arr(obj(spec.selector).matchExpressions).length) preserved.push("selector matchExpressions");
+  const specManaged = SPEC_MANAGED[kind];
+  const advancedSpec = specManaged ? Object.keys(spec).filter((k) => !specManaged.includes(k)) : [];
+  if (advancedSpec.length) preserved.push(`${kind} spec fields: ${advancedSpec.join(", ")}`);
+  if (kind === "StatefulSet") {
+    const rollingExtra = Object.keys(rolling).filter((k) => k !== "partition");
+    if (rollingExtra.length) preserved.push(`rolling update settings: ${rollingExtra.join(", ")}`);
+    note(input.claimTemplates.filter((c) => c.advanced).length, "advanced volume claim template(s)");
+  }
   for (const c of input.containers) {
     const extra = Object.keys(c.raw ?? {}).filter((k) => !containerManaged.has(k));
     if (extra.length) preserved.push(`container ${c.name}: ${extra.join(", ")}`);
@@ -316,6 +376,20 @@ function buildVolume(v: VolumeRow): Raw {
   return { name: v.name, ...source };
 }
 
+function buildClaim(c: ClaimTemplateRow): Raw {
+  if (c.advanced) return clone(c.raw) ?? {};
+  const raw = obj(clone(c.raw));
+  const spec = obj(raw.spec), resources = obj(spec.resources);
+  return assign(raw, {
+    metadata: assign(obj(raw.metadata), { name: c.name }),
+    spec: assign(spec, {
+      accessModes: [c.accessMode],
+      storageClassName: c.storageClass.trim(),
+      resources: assign(resources, { requests: assign(obj(resources.requests), { storage: c.size.trim() }) }),
+    }),
+  });
+}
+
 function buildPodSpec(f: WorkloadInput, base: Raw | undefined, spreadLabels: Record<string, string>): Raw {
   const raw = obj(clone(base));
   const pullSecrets = f.pullSecrets.split(",").map((s) => s.trim()).filter(Boolean);
@@ -363,7 +437,7 @@ export function buildWorkloadObject(f: WorkloadInput, base?: Raw): Raw {
   const template = obj(spec.template);
   const selector = assign(obj(spec.selector), { matchLabels: kvMap(f.selector) });
   const managed: Raw = {
-    replicas: f.replicas,
+    ...(hasReplicas(f.kind) ? { replicas: f.replicas } : {}),
     selector,
     template: assign(template, {
       metadata: assign(obj(template.metadata), { labels: kvMap(f.templateLabels), annotations: kvMap(f.templateAnnotations) }),
@@ -378,6 +452,25 @@ export function buildWorkloadObject(f: WorkloadInput, base?: Raw): Raw {
       managed.strategy = strategy;
     }
   }
+  if (f.kind === "StatefulSet" || f.kind === "DaemonSet") {
+    const old = obj(spec.updateStrategy);
+    const oldRolling = obj(old.rollingUpdate);
+    const rollingValues: Raw = f.kind === "StatefulSet"
+      ? { partition: num(f.partition) }
+      : { maxUnavailable: intOrPercent(f.maxUnavailable), maxSurge: intOrPercent(f.maxSurge) };
+    managed.updateStrategy = assign(old, {
+      type: keepDefault(f.strategy, "RollingUpdate", old.type),
+      rollingUpdate: f.strategy === "OnDelete" ? undefined : assign(oldRolling, rollingValues),
+    });
+    managed.minReadySeconds = num(f.minReadySeconds);
+  }
+  if (f.kind === "StatefulSet") {
+    const retention = obj(spec.persistentVolumeClaimRetentionPolicy);
+    managed.serviceName = f.serviceName.trim();
+    managed.podManagementPolicy = keepDefault(f.podManagementPolicy, "OrderedReady", spec.podManagementPolicy);
+    managed.volumeClaimTemplates = f.claimTemplates.filter((c) => c.name || c.advanced).map(buildClaim);
+    managed.persistentVolumeClaimRetentionPolicy = assign(retention, { whenDeleted: f.retainOnDelete, whenScaled: f.retainOnScale });
+  }
   return assign(original, {
     apiVersion: "apps/v1", kind: f.kind,
     metadata: buildMetadata(obj(original.metadata), f.name, f.namespace, f.labels, f.annotations),
@@ -385,26 +478,39 @@ export function buildWorkloadObject(f: WorkloadInput, base?: Raw): Raw {
   });
 }
 
-/** Service for a new Deployment's named/numbered TCP/UDP container ports. */
+/**
+ * Companion Service on create: a Deployment's ClusterIP/NodePort/LoadBalancer Service for its
+ * TCP/UDP container ports, or a StatefulSet's governing headless Service (clusterIP: None),
+ * which gives each Pod a stable DNS name `<pod>.<service>.<namespace>.svc`.
+ */
 export function buildService(f: WorkloadInput): Raw | null {
-  if (f.kind !== "Deployment" || f.service === "none") return null;
   const ports = f.containers.flatMap((c) => c.ports).filter((p) => p.containerPort && p.protocol !== "SCTP");
+  const servicePorts = ports.map((p) => ({ name: p.name || `p${p.containerPort}`, port: Number(p.containerPort), targetPort: p.name || Number(p.containerPort), ...(p.protocol !== "TCP" ? { protocol: p.protocol } : {}) }));
+  if (f.kind === "StatefulSet" && f.service === "Headless" && f.serviceName.trim()) {
+    return {
+      apiVersion: "v1", kind: "Service",
+      metadata: { name: f.serviceName.trim(), namespace: f.namespace, ...(f.labels.some((l) => l.key) ? { labels: kvMap(f.labels) } : {}) },
+      spec: { clusterIP: "None", selector: kvMap(f.selector), ...(servicePorts.length ? { ports: servicePorts } : {}) },
+    };
+  }
+  if (f.kind !== "Deployment" || f.service === "none" || f.service === "Headless") return null;
   if (!ports.length) return null;
   return {
     apiVersion: "v1", kind: "Service",
     metadata: { name: f.name, namespace: f.namespace, ...(f.labels.some((l) => l.key) ? { labels: kvMap(f.labels) } : {}) },
     spec: {
       type: f.service, selector: kvMap(f.selector),
-      ports: ports.map((p) => ({ name: p.name || `p${p.containerPort}`, port: Number(p.containerPort), targetPort: p.name || Number(p.containerPort), ...(p.protocol !== "TCP" ? { protocol: p.protocol } : {}) })),
+      ports: servicePorts,
     },
   };
 }
 
-/** YAML documents for review: the workload, plus an optional Service for a new Deployment. */
+/** YAML documents for review: the workload, plus an optional companion Service on create. */
 export function buildManifest(f: WorkloadInput, base?: Raw): string {
   const docs: Raw[] = [buildWorkloadObject(f, base)];
   const service = base ? null : buildService(f);
-  if (service) docs.push(service);
+  // A StatefulSet's governing Service is applied first so Pod DNS exists when Pods start.
+  if (service) { if (f.kind === "StatefulSet") docs.unshift(service); else docs.push(service); }
   return docs.map((d) => stringify(d)).join("---\n");
 }
 
@@ -445,8 +551,12 @@ export function validateWorkload(f: WorkloadInput, editing = false): string[] {
   const errors: string[] = [];
   const controller = f.kind !== "Pod";
   if (!DNS.test(f.name)) errors.push("Name: lowercase letters, digits and '-' (max 63)");
+  else if (f.kind === "StatefulSet" && f.name.length > STATEFULSET_NAME_MAX) errors.push(`StatefulSet names are limited to ${STATEFULSET_NAME_MAX} characters so Pod names and revision labels stay within 63`);
   if (!DNS.test(f.namespace)) errors.push("Namespace is required");
-  if (controller && (!Number.isInteger(f.replicas) || f.replicas < 0 || f.replicas > 1000)) errors.push("Replicas must be 0–1000");
+  if (hasReplicas(f.kind) && (!Number.isInteger(f.replicas) || f.replicas < 0 || f.replicas > 1000)) errors.push("Replicas must be 0–1000");
+  const strategies = f.kind === "Deployment" ? ["RollingUpdate", "Recreate"] : f.kind === "StatefulSet" || f.kind === "DaemonSet" ? ["RollingUpdate", "OnDelete"] : null;
+  if (strategies && !strategies.includes(f.strategy)) errors.push(`Update strategy must be ${strategies.join(" or ")}`);
+  if ((f.kind === "StatefulSet" || f.kind === "DaemonSet") && !intField(f.minReadySeconds, 0)) errors.push("Minimum ready seconds must be a whole number");
   if (f.kind === "Pod" && !["Always", "OnFailure", "Never"].includes(f.restartPolicy)) errors.push("Restart policy must be Always, OnFailure or Never");
   validateKVs("Labels", f.labels, errors, true);
   validateKVs("Annotations", f.annotations, errors, false);
@@ -459,15 +569,29 @@ export function validateWorkload(f: WorkloadInput, editing = false): string[] {
     const template = kvMap(f.templateLabels);
     if (selector.some((s) => template[s.key] !== s.value)) errors.push("Every selector label must also be a pod template label with the same value");
   }
-  if (f.kind === "Deployment" && f.strategy === "RollingUpdate") {
+  if ((f.kind === "Deployment" || f.kind === "DaemonSet") && f.strategy === "RollingUpdate") {
     if (!INT_OR_PERCENT.test(f.maxSurge) || !INT_OR_PERCENT.test(f.maxUnavailable)) errors.push("Max surge/unavailable must be a whole number or percentage");
     else if (f.maxSurge !== "" && f.maxUnavailable !== "" && /^0%?$/.test(f.maxSurge) && /^0%?$/.test(f.maxUnavailable)) errors.push("Max surge and max unavailable cannot both be zero");
+  }
+  if (f.kind === "StatefulSet") {
+    if (f.strategy === "RollingUpdate" && !intField(f.partition, 0)) errors.push("Partition must be a whole number (0 updates every ordinal)");
+    if (f.serviceName.trim() && !DNS.test(f.serviceName.trim())) errors.push("Governing Service name must be a lowercase DNS label");
+    if (!editing && f.service === "Headless" && !f.serviceName.trim()) errors.push("Name the governing Service to create it as a headless Service");
+    const claims = f.claimTemplates.filter((c) => !c.advanced);
+    const claimNames = f.claimTemplates.map((c) => c.name).filter(Boolean);
+    if (new Set(claimNames).size !== claimNames.length) errors.push("Volume claim template names must be unique");
+    if (claims.some((c) => !DNS.test(c.name))) errors.push("Each volume claim template needs a lowercase DNS-label name");
+    if (claims.some((c) => !/^[0-9]+(\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|k|M|G|T|P)?$/.test(c.size.trim()) || /^0+(\.0+)?[A-Za-z]*$/.test(c.size.trim()))) errors.push("Each volume claim template needs a storage size such as 1Gi");
+    if (claims.some((c) => c.storageClass.trim() && !SUBDOMAIN.test(c.storageClass.trim()))) errors.push("Storage class must be a valid name (leave empty for the cluster default)");
+    if (claimNames.some((n) => f.volumes.some((v) => v.name === n))) errors.push("A volume claim template and a Pod volume cannot share a name");
   }
   if (!f.containers.length) errors.push("At least one container is required");
   const containerNames = f.containers.map((c) => c.name);
   if (new Set(containerNames).size !== containerNames.length) errors.push("Container names must be unique");
-  const volumeNames = f.volumes.map((v) => v.name).filter(Boolean);
-  if (new Set(volumeNames).size !== volumeNames.length) errors.push("Volume names must be unique");
+  const podVolumeNames = f.volumes.map((v) => v.name).filter(Boolean);
+  if (new Set(podVolumeNames).size !== podVolumeNames.length) errors.push("Volume names must be unique");
+  // StatefulSet mounts may also name a volume claim template (one PVC per Pod).
+  const volumeNames = [...podVolumeNames, ...(f.kind === "StatefulSet" ? f.claimTemplates.map((c) => c.name).filter(Boolean) : [])];
   if (f.volumes.some((v) => v.type !== "advanced" && (!DNS.test(v.name) || (v.type !== "emptyDir" && !SUBDOMAIN.test(v.source))))) errors.push("Each volume needs a valid name and source object name");
   const podPortNames: string[] = [];
   for (const c of f.containers) {
@@ -524,8 +648,15 @@ export function immutableChanges(base: Raw, next: Raw): string[] {
   if ((bm.namespace ?? "") !== (nm.namespace ?? "")) changes.push("metadata.namespace");
   if (base.kind !== next.kind) changes.push("kind");
   const bs = obj(base.spec), ns = obj(next.spec);
-  if (base.kind === "Deployment" || base.kind === "ReplicaSet") {
+  if (base.kind === "Deployment" || base.kind === "ReplicaSet" || base.kind === "DaemonSet") {
     if (!same(bs.selector, ns.selector)) changes.push("spec.selector");
+    return changes;
+  }
+  if (base.kind === "StatefulSet") {
+    // The API server accepts StatefulSet spec updates only to these fields; storage
+    // templates, service identity, pod management and selector are fixed after creation.
+    const mutable = new Set(["replicas", "ordinals", "template", "updateStrategy", "revisionHistoryLimit", "persistentVolumeClaimRetentionPolicy", "minReadySeconds"]);
+    for (const key of new Set([...Object.keys(bs), ...Object.keys(ns)])) if (!mutable.has(key) && !same(bs[key], ns[key])) changes.push(`spec.${key}`);
     return changes;
   }
   if (base.kind !== "Pod") return changes;
@@ -549,4 +680,35 @@ export function immutableChanges(base: Raw, next: Raw): string[] {
 export function controllerOwner(object: Raw | null | undefined): { kind: string; name: string; uid?: string } | null {
   const owner = arr(obj(object?.metadata).ownerReferences).map(obj).find((o) => o.controller === true);
   return owner ? { kind: str(owner.kind), name: str(owner.name), uid: typeof owner.uid === "string" ? owner.uid : undefined } : null;
+}
+
+// --------------------------------------------------------------------------- scheduling preview
+
+export interface NodeInfo { name: string; labels: Record<string, string>; taints: { key: string; value: string | null; effect: string }[] }
+
+/** Tolerations the DaemonSet controller adds to every DaemonSet Pod. */
+const DAEMONSET_TOLERATIONS: Pick<TolerationRow, "key" | "operator" | "value" | "effect">[] = [
+  ...["not-ready", "unreachable"].map((k) => ({ key: `node.kubernetes.io/${k}`, operator: "Exists" as const, value: "", effect: "NoExecute" as const })),
+  ...["disk-pressure", "memory-pressure", "pid-pressure", "unschedulable"].map((k) => ({ key: `node.kubernetes.io/${k}`, operator: "Exists" as const, value: "", effect: "NoSchedule" as const })),
+];
+
+const tolerates = (t: Pick<TolerationRow, "key" | "operator" | "value" | "effect">, taint: NodeInfo["taints"][number]) =>
+  (!t.effect || t.effect === taint.effect)
+  && (t.operator === "Exists" ? !t.key || t.key === taint.key : t.key === taint.key && t.value === (taint.value ?? ""));
+
+/**
+ * Which nodes a DaemonSet's node selector and tolerations admit, from node labels and
+ * NoSchedule/NoExecute taints only. Node affinity, resources and admission are not
+ * evaluated: this is a preview, and the controller's desired count stays authoritative.
+ */
+export function daemonSetEligibility(nodes: NodeInfo[], nodeSelector: KV[], tolerations: TolerationRow[]) {
+  const selector = nodeSelector.filter((r) => r.key);
+  const all = [...tolerations.filter((t) => t.key || t.operator === "Exists"), ...DAEMONSET_TOLERATIONS];
+  const eligible: string[] = [], labelMismatch: string[] = [], tainted: string[] = [];
+  for (const node of nodes) {
+    if (selector.some((r) => node.labels[r.key] !== r.value)) { labelMismatch.push(node.name); continue; }
+    const blocking = node.taints.filter((taint) => (taint.effect === "NoSchedule" || taint.effect === "NoExecute") && !all.some((t) => tolerates(t, taint)));
+    (blocking.length ? tainted : eligible).push(node.name);
+  }
+  return { eligible, labelMismatch, tainted };
 }

@@ -44,8 +44,19 @@ export type ResourceKind =
 export type ResourceRow = Record<string, unknown> & { name: string; namespace: string | null; created: string | null; uid?: string | null; owners?: { kind: string; name: string; uid?: string; apiVersion?: string }[] };
 
 export interface Rollout {
-  state: "complete" | "progressing" | "failed" | "paused";
+  /** `waiting`: the controller did what its strategy allows on its own (OnDelete, a partition, or no eligible node). */
+  state: "complete" | "progressing" | "failed" | "paused" | "waiting";
   message: string;
+}
+
+/** Observed StatefulSet service identity and per-Pod storage (detail endpoint). */
+export interface StatefulPrerequisites {
+  service: { name: string | null; state: "headless" | "not_headless" | "selector_mismatch" | "missing" | "unspecified" | "unavailable" };
+  templates: { name: string; storage_class: string | null; default_classes: string[]; access_modes: string[]; request: string | null; class_state: "present" | "missing" | "default" | "no_default" | "unknown" }[];
+  claims: { name: string; uid?: string; template: string; ordinal: number; phase: string | null; storage_class: string | null; capacity: string | null; volume: string | null; beyond_replicas: boolean; owned_by_statefulset: boolean }[];
+  retention: { whenDeleted?: string; whenScaled?: string } | null;
+  update_strategy: string;
+  pod_management: string;
 }
 
 export interface Revision {
@@ -73,6 +84,7 @@ export interface ResourceDetail {
   containers?: string[];
   init_containers?: string[];
   jobs?: ResourceRow[];
+  stateful?: StatefulPrerequisites;
 }
 
 export interface PlanResult {

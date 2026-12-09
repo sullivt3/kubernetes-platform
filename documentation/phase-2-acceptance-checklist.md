@@ -35,7 +35,7 @@ records bounded live validation; Step 14 reconciles the final evidence matrix.
 | P2-01 Core read workspaces / all ten resource kinds | [Registry](../backend/app/modules/workloads/kinds.py), [service](../backend/app/modules/workloads/service.py), [list](../frontend/features/workloads/resource-list.tsx), [detail](../frontend/features/workloads/resource-detail.tsx); workload list/detail tests | Step 2: URL/context/UID, coverage and consistent states; backend and browser evidence |
 | P2-02 YAML and mutation contract / YAML editor + all mutation paths | [Apply](../backend/app/modules/kubernetes/apply.py), [routes](../backend/app/api/routes/workloads.py), [review UI](../frontend/features/workloads/yaml-apply.tsx); plan/apply/action tests | Step 3: server/browser guarantees, ownership policy, concurrency, sensitive diffs and multi-object outcomes |
 | P2-03 Pods, Deployments, ReplicaSets / original + forms carryover | [Shared form](../frontend/features/workloads/deployment-form.tsx), [builder/parser](../frontend/features/workloads/deployment-manifest.ts), [frontend tests](../frontend/tests/workloads.test.ts) | Step 4 (complete): shared multi-container form, direct Pod/standalone ReplicaSet, lossless edits and ownership handling |
-| P2-04 StatefulSets, DaemonSets / original + forms carryover | Registry/service/templates and restart/scale tests | Step 5: guided forms, controller/storage lifecycle; real PVC evidence required |
+| P2-04 StatefulSets, DaemonSets / original + forms carryover | [Shared form](../frontend/features/workloads/deployment-form.tsx), [builder/parser](../frontend/features/workloads/deployment-manifest.ts), [rollout/prerequisites](../backend/app/modules/workloads/service.py) | Step 5 (04a–04c complete): StatefulSet/DaemonSet forms, observed rollout and storage/service prerequisites; 04d real PVC evidence pending Step 13 |
 | P2-05 Jobs, CronJobs / original + forms carryover | Service and trigger/suspend tests | Step 6: forms, immutable templates, execution feedback and schedule support |
 | P2-06 Services / original + forms carryover | Deployment builder optional Service and resource detail | Step 7: standalone/shared form, allocated fields and actual endpoints |
 | P2-07 ConfigMaps, Secrets / original + forms carryover | Service redaction/reveal, edit cleaning, Secret tests | Step 8: common forms, explicit key intent and sensitive editing/review |
@@ -186,8 +186,8 @@ partial sources never look like a successful empty inventory.
 
 ## Measurable acceptance checklist
 
-Each group contains four criteria: **56 criteria total**. Steps 2–4 verified the twelve
-P2-01/P2-02/P2-03 criteria; **44 criteria remain pending**.
+Each group contains four criteria: **56 criteria total**. Steps 2–5 verified the twelve
+P2-01/P2-02/P2-03 criteria and P2-04a–04c; **41 criteria remain pending**.
 The matrix above assigns implementation ownership; Step 12 supplies automated
 mapping and Step 13 supplies live evidence where the gate below requires it.
 
@@ -214,10 +214,10 @@ mapping and Step 13 supplies live evidence where the gate below requires it.
 
 ### P2-04 StatefulSets and DaemonSets — Step 5
 
-- [ ] **04a:** StatefulSet form covers its declared identity/template/replica/update/PVC fields, including headless Service prerequisites and invalid immutable edits.
-- [ ] **04b:** DaemonSet form covers node targeting/update behavior; no misleading replica control; template changes preserve scheduling fields.
-- [ ] **04c:** Readiness and rollout reflect observed controller state; missing storage/service prerequisites and OnDelete behavior have actionable explanations.
-- [ ] **04d:** With a real bound disposable PVC, data survives the supported StatefulSet Pod recreation; controller deletion/retention behavior is recorded without a backup or universal CSI claim.
+- [x] **04a:** StatefulSet form covers its declared identity/template/replica/update/PVC fields, including headless Service prerequisites and invalid immutable edits.
+- [x] **04b:** DaemonSet form covers node targeting/update behavior; no misleading replica control; template changes preserve scheduling fields.
+- [x] **04c:** Readiness and rollout reflect observed controller state; missing storage/service prerequisites and OnDelete behavior have actionable explanations.
+- [ ] **04d:** With a real bound disposable PVC, data survives the supported StatefulSet Pod recreation; controller deletion/retention behavior is recorded without a backup or universal CSI claim. *(Pending: requires Step 13's live gate. Step 5 adds the retention UI and fixture/unit evidence only; emptyDir or fixtures are not persistence evidence.)*
 
 ### P2-05 Batch workloads — Step 6
 
@@ -334,10 +334,11 @@ for inspection. A maintained browser acceptance runner must label fake vs real d
 
 ## Closure boundary and next authorized work
 
-Steps 1–4 are complete: the acceptance contract, four core-workspace criteria, four
-shared-mutation criteria and four shared-container-form criteria have mapped evidence
-below. The other 44 criteria remain unchecked, including features with existing
-foundations. The next proposed step is Step 5, StatefulSet and DaemonSet forms;
+Steps 1–5 are complete: the acceptance contract, four core-workspace criteria, four
+shared-mutation criteria, four shared-container-form criteria and three StatefulSet/
+DaemonSet criteria have mapped evidence below. P2-04d (real PVC persistence) waits for
+the Step 13 live gate. The other 41 criteria remain unchecked, including features with
+existing foundations. The next proposed step is Step 6, Job and CronJob forms;
 **do not begin it without Thomas's instruction**.
 
 Phase 1 stays closed under its existing contract. Full OpenAPI/operator-specific
@@ -529,3 +530,115 @@ API, worker/beat and backup schedules were untouched. No live Fedora workload mu
 drill, access grant, dependency or migration change is included; Step 13 owns live
 qualification. Step 11 still owns controller action/HPA convergence feedback beyond
 these notices.
+
+## Step 5 completion evidence — December 9, 2026
+
+Implemented P2-04a–04c on branch `claude` (committed and pushed on instruction). The shared form
+from Step 4 was extended in place rather than duplicated: new create routes are
+`/workloads/statefulsets/new` and `/workloads/daemonsets/new` (permission
+`clusters.write`); list headers offer **New StatefulSet**/**New DaemonSet**, and existing
+objects of both kinds gain the **Edit form** tab for users who can write.
+
+**StatefulSet fields.** Everything from the shared pod template, plus replicas, the
+governing Service name (defaulting to the object name), optional creation of that
+Service as headless (`clusterIP: None`, selecting the selector labels, carrying named
+container ports) applied *before* the StatefulSet, OrderedReady/Parallel Pod
+management, RollingUpdate with partition or OnDelete, minimum ready seconds, volume
+claim templates (name, size, access mode, StorageClass chosen from the installed list
+with the default marked) mountable by name, and PVC retention on delete/scale-down.
+Names are limited to 52 characters so Pod names and revision labels stay within 63.
+Defaults the server would add (`podManagementPolicy`, `updateStrategy.type`) are written
+only when chosen or already present, so unchanged edits produce no diff.
+
+**DaemonSet fields.** No replica control (the form says one Pod per eligible node),
+RollingUpdate max unavailable/max surge or OnDelete, minimum ready seconds, and no
+spread constraint. A scheduling preview lists nodes admitted by the node selector and
+NoSchedule/NoExecute taints, including the tolerations the DaemonSet controller adds;
+it states that affinity, resources and admission are not evaluated.
+
+**Immutability.** The StatefulSet guard allows only the fields the API server accepts
+on update (`replicas`, `ordinals`, `template`, `updateStrategy`, `revisionHistoryLimit`,
+`persistentVolumeClaimRetentionPolicy`, `minReadySeconds`); service identity, Pod
+management and volume claim templates are locked in the form, and any change is
+refused with "create a new StatefulSet (existing claims and data are not migrated)".
+DaemonSet selectors are refused like other controllers'. Unrepresented StatefulSet/
+DaemonSet spec fields and advanced claim templates are listed as kept unchanged.
+
+**Observed state (backend).** StatefulSet rollout now waits for the controller to
+observe the new generation, reports OnDelete and a held partition as `waiting` (with
+the number of Pods on the current template), and otherwise reports updated/ready
+progress. DaemonSet rollout adds the generation check, `waiting` for zero eligible
+nodes and OnDelete, and misscheduled-Pod counts. Detail responses for both kinds now
+carry `rollout`; StatefulSet detail adds `stateful`: governing Service state (headless,
+not headless, selector mismatch, missing, unspecified, unavailable), each claim
+template with StorageClass state (present, missing, default, no default, unknown),
+claims matched by `<template>-<name>-<ordinal>` with phase/capacity/class and whether
+the ordinal is beyond current replicas, and the retention policy. Service, claims and
+StorageClasses are separate coverage sources, so one denied read does not hide the
+others. The list endpoints, Deployment rollout and workflow rollout waits are unchanged.
+
+**Lifecycle wording (UI).** The StatefulSet detail's *Identity and storage* panel
+explains each Service/class/claim problem with its fix, warns that non-Bound claims
+keep Pods Pending (StorageClass, provisioner, binding mode), and states retention:
+claims follow their ordinal across restarts and recreation; scale-down and delete keep
+or remove them per policy; a deleted claim's volume follows its reclaim policy; and no
+restart, recreation or deletion backs up or restores data. Restart says OnDelete
+replaces no Pod; Scale says scale-down removes the highest ordinals and what happens
+to their claims; Delete says whether claims are retained. The new `waiting` rollout
+state has its own badge.
+
+Evidence for **04a**: unit tests build a StatefulSet with a headless Service first,
+claim templates mounted by name, partition, retention and OnDelete/Parallel; validate
+name length, Service name, strategy, partition, sizes, classes and name clashes;
+round-trip a live-shaped StatefulSet with server defaults exactly; and refuse claim
+template, Service and Pod-management edits while allowing replicas/partition/retention.
+Backend regressions create a guided StatefulSet (and its headless Service in one
+two-document review) through the shared review/apply path. The browser creates one
+with a claim template and OnDelete and edits an existing one with an identity-bound
+review that keeps claim templates and security context. **04b**: unit tests build a
+DaemonSet without replicas or spread constraint, validate its update limits, edit a
+live DaemonSet keeping host network, priority class, node selector, affinity and
+tolerations, switch it to OnDelete and refuse selector changes; the eligibility preview
+is unit tested; the browser checks the absent replica field and the node preview.
+**04c**: backend tests cover every StatefulSet/DaemonSet rollout state, the
+Service/class/claim prerequisite states, claim matching that excludes another
+StatefulSet's claims, and independent partial reads; the browser checks the `waiting`
+badge, missing-Service, missing-StorageClass and Pending-claim explanations, the
+retained ordinal beyond replicas, and the OnDelete restart and retention delete text.
+**04d is not claimed**: it needs a real bound disposable PVC under the Step 13 gate.
+
+Validation observed:
+- **Backend:** the full suite against `kplatform_test` gave 1,493 passed, 0 failed
+  (2 warnings: the existing Starlette deprecation notice and a paramiko SSH thread EOF
+  in SSH tests). Ruff check, Ruff format (293 files) and Mypy (222 files) were clean.
+  Targeted runs: 84 workload/review cases, including 7 new (rollout states, two
+  prerequisite tests, DaemonSet detail, two guided kinds added to the shared-review
+  test, and a two-document StatefulSet-with-Service review).
+- **Frontend:** typecheck, lint and 93 Vitest cases across 15 files, 15 of them
+  workload builder/parser cases with 5 new. The Linux check image
+  `kplatform-test-ui:phase2-step5` passed typecheck, lint, the 93 tests and the
+  production build, which includes both new routes.
+- **Browser, temporary candidate on `127.0.0.1:3001`:** the maintained
+  mutation/form runner, extended with the Step 5 journeys, and the Step 2 workspace
+  runner passed for administrator/operator/viewer. Every API request was intercepted,
+  and writes touched only synthetic fixture memory. The candidate was then removed.
+
+**UI refresh, Help and regression (same day).** The guide source gained a
+"StatefulSets and DaemonSets" section, and its capability-map and workload text were
+updated. The PDF was re-rendered as a tagged PDF with outline, and
+`scripts/generate-help-guide.py` regenerated `guide.json` and the served PDF (23
+topics, 79 sections). After the backend suite passed, the local test UI was replaced
+with `kplatform-test-ui:phase2-step5` (same port, memory and restart settings). The
+previous container was stopped as `kplatform-test-ui-rollback-step4`, and its image
+remains available. API readiness through the UI proxy reported the database (head
+`0023`), Redis, one worker and the secret store healthy. Against `localhost:3000`:
+- the Phase 1 UI suite passed for all three roles (real OIDC sign-in with existing
+  test accounts, synthetic resource responses, browser writes blocked);
+- a fixture Help check found the new section by search for administrator and viewer;
+- the served PDF matched the repository copy.
+
+Live-drill scripts and the mutating OIDC harness were deliberately not run.
+
+API, worker/beat and backup schedules were untouched. No live Fedora workload mutation/
+drill, access grant, dependency or migration change is included. P2-04d and the real
+StatefulSet Pod-recreation evidence belong to Step 13.

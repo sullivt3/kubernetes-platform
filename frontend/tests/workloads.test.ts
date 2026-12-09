@@ -5,12 +5,14 @@ import {
   buildManifest,
   buildWorkloadObject,
   controllerOwner,
+  daemonSetEligibility,
   emptyContainer,
   emptyProbe,
   immutableChanges,
   newWorkload,
   parseWorkload,
   validateWorkload,
+  type NodeInfo,
   type WorkloadInput,
   type WorkloadKind,
 } from "@/features/workloads/deployment-manifest";
@@ -313,5 +315,172 @@ describe("lossless edits", () => {
     expect(immutableChanges(pod, buildWorkloadObject(input, pod)).join()).toContain("added, removed");
     expect(controllerOwner(pod)).toEqual({ kind: "ReplicaSet", name: "rs", uid: "u1" });
     expect(controllerOwner({ metadata: { ownerReferences: [{ kind: "X", name: "y" }] } })).toBeNull();
+  });
+});
+
+const LIVE_STS = `
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: db
+  namespace: data
+  uid: sts-uid
+  resourceVersion: "41"
+  labels: { app: db }
+spec:
+  replicas: 3
+  serviceName: db
+  podManagementPolicy: OrderedReady
+  revisionHistoryLimit: 10
+  persistentVolumeClaimRetentionPolicy: { whenDeleted: Retain, whenScaled: Retain }
+  updateStrategy: { type: RollingUpdate, rollingUpdate: { partition: 0 } }
+  selector: { matchLabels: { app: db } }
+  template:
+    metadata: { labels: { app: db } }
+    spec:
+      terminationGracePeriodSeconds: 30
+      securityContext: { fsGroup: 999 }
+      containers:
+        - name: db
+          image: postgres:17.2
+          ports: [{ name: pg, containerPort: 5432 }]
+          resources: { requests: { cpu: 250m, memory: 256Mi } }
+          volumeMounts: [{ name: data, mountPath: /var/lib/postgresql/data, subPath: pgdata }]
+  volumeClaimTemplates:
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: local-path
+        volumeMode: Filesystem
+        resources: { requests: { storage: 1Gi } }
+      status: { phase: Pending }
+`;
+
+const LIVE_DS = `
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: { name: agent, namespace: ops, uid: ds-uid, resourceVersion: "7" }
+spec:
+  revisionHistoryLimit: 10
+  selector: { matchLabels: { app: agent } }
+  updateStrategy: { type: RollingUpdate, rollingUpdate: { maxUnavailable: 1, maxSurge: 0 } }
+  template:
+    metadata: { labels: { app: agent } }
+    spec:
+      hostNetwork: true
+      priorityClassName: system-node-critical
+      nodeSelector: { kubernetes.io/os: linux }
+      affinity: { nodeAffinity: { requiredDuringSchedulingIgnoredDuringExecution: { nodeSelectorTerms: [{ matchExpressions: [{ key: node-role.kubernetes.io/edge, operator: DoesNotExist }] }] } } }
+      tolerations: [{ key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule }]
+      containers: [{ name: agent, image: agent:1.0, resources: {} }]
+`;
+
+describe("StatefulSet and DaemonSet forms", () => {
+  it("builds a StatefulSet with its headless Service first, claim templates, partition and retention", () => {
+    const f = { ...sample("StatefulSet"), serviceName: "web", service: "Headless" as const, partition: "1", minReadySeconds: "10", retainOnScale: "Delete" as const,
+      claimTemplates: [{ name: "state", storageClass: "local-path", accessMode: "ReadWriteOnce" as const, size: "2Gi" }] };
+    f.containers[0].mounts = [...f.containers[0].mounts, { volume: "state", mountPath: "/state", readOnly: false, subPath: "" }];
+    expect(validateWorkload(f)).toEqual([]);
+    const [svc, sts] = docs(buildManifest(f));
+    expect(svc).toMatchObject({ kind: "Service", metadata: { name: "web", namespace: "apps" }, spec: { clusterIP: "None", selector: { app: "web" }, ports: [{ name: "http", port: 80, targetPort: "http" }] } });
+    expect(sts.kind).toBe("StatefulSet");
+    expect(sts.spec).toMatchObject({ replicas: 3, serviceName: "web", minReadySeconds: 10, updateStrategy: { rollingUpdate: { partition: 1 } }, persistentVolumeClaimRetentionPolicy: { whenScaled: "Delete" } });
+    expect(sts.spec.podManagementPolicy).toBeUndefined();
+    expect(sts.spec.updateStrategy.type).toBeUndefined();
+    expect(sts.spec.volumeClaimTemplates).toEqual([{ metadata: { name: "state" }, spec: { accessModes: ["ReadWriteOnce"], storageClassName: "local-path", resources: { requests: { storage: "2Gi" } } } }]);
+    expect(sts.spec.template.spec.containers[0].volumeMounts.at(-1)).toEqual({ name: "state", mountPath: "/state" });
+    // OnDelete drops rolling settings; Parallel is written explicitly; no Service without a name.
+    const onDelete = buildWorkloadObject({ ...f, strategy: "OnDelete", podManagementPolicy: "Parallel" }) as { spec: Record<string, unknown> };
+    expect(onDelete.spec.updateStrategy).toEqual({ type: "OnDelete" });
+    expect(onDelete.spec.podManagementPolicy).toBe("Parallel");
+    expect(docs(buildManifest({ ...f, service: "none" }))).toHaveLength(1);
+  });
+
+  it("validates StatefulSet identity, storage and strategy rules", () => {
+    const f = { ...sample("StatefulSet"), serviceName: "web", service: "Headless" as const };
+    const errors = (patch: Partial<WorkloadInput>) => validateWorkload({ ...f, ...patch }).join(" | ");
+    expect(errors({ name: "a".repeat(53), selector: [], templateLabels: [] })).toContain("limited to 52");
+    expect(errors({ serviceName: "" })).toContain("Name the governing Service");
+    expect(errors({ serviceName: "Bad_Name" })).toContain("Governing Service name");
+    expect(errors({ strategy: "Recreate" })).toContain("RollingUpdate or OnDelete");
+    expect(errors({ partition: "-1" })).toContain("Partition");
+    expect(errors({ minReadySeconds: "x" })).toContain("Minimum ready seconds");
+    expect(errors({ claimTemplates: [{ name: "d", storageClass: "", accessMode: "ReadWriteOnce", size: "0Gi" }] })).toContain("storage size");
+    expect(errors({ claimTemplates: [{ name: "d", storageClass: "Bad Class", accessMode: "ReadWriteOnce", size: "1Gi" }] })).toContain("Storage class");
+    expect(errors({ claimTemplates: [{ name: "data", storageClass: "", accessMode: "ReadWriteOnce", size: "1Gi" }] })).toContain("cannot share a name");
+    expect(errors({ claimTemplates: [{ name: "d", storageClass: "", accessMode: "ReadWriteOnce", size: "1Gi" }, { name: "d", storageClass: "", accessMode: "ReadWriteOnce", size: "1Gi" }] })).toContain("unique");
+    // A mount may name a claim template on a StatefulSet but not on a Deployment.
+    const mount = { volume: "pg", mountPath: "/pg", readOnly: false, subPath: "" };
+    const withClaim = { ...f, claimTemplates: [{ name: "pg", storageClass: "", accessMode: "ReadWriteOnce" as const, size: "1Gi" }] };
+    withClaim.containers = [{ ...f.containers[0], mounts: [mount] }, f.containers[1]];
+    expect(validateWorkload(withClaim)).toEqual([]);
+    expect(validateWorkload({ ...withClaim, kind: "Deployment", service: "none" }).join()).toContain("declared volume");
+  });
+
+  it("round-trips a live StatefulSet and refuses immutable storage/identity edits", () => {
+    const base = parse(LIVE_STS);
+    const { input, preserved } = parseWorkload(base);
+    expect(buildWorkloadObject(input, base)).toEqual(base);
+    expect(validateWorkload(input, true)).toEqual([]);
+    expect(preserved.join(" | ")).toContain("StatefulSet spec fields: revisionHistoryLimit");
+    expect(input.claimTemplates[0]).toMatchObject({ name: "data", size: "1Gi", storageClass: "local-path", advanced: false });
+    input.containers[0].image = "postgres:17.3";
+    input.replicas = 4;
+    input.partition = "2";
+    input.retainOnDelete = "Delete";
+    const next = buildWorkloadObject(input, base) as typeof base;
+    expect(next.spec.template.spec.containers[0].image).toBe("postgres:17.3");
+    expect(next.spec.updateStrategy).toEqual({ type: "RollingUpdate", rollingUpdate: { partition: 2 } });
+    expect(next.spec.volumeClaimTemplates).toEqual(base.spec.volumeClaimTemplates);
+    expect(next.spec.template.spec.securityContext).toEqual({ fsGroup: 999 });
+    expect(immutableChanges(base, next)).toEqual([]);
+    const blocked = parseWorkload(base).input;
+    blocked.claimTemplates = [{ ...blocked.claimTemplates[0], size: "5Gi" }];
+    blocked.serviceName = "db-2";
+    blocked.podManagementPolicy = "Parallel";
+    expect(immutableChanges(base, buildWorkloadObject(blocked, base))).toEqual(expect.arrayContaining(["spec.volumeClaimTemplates", "spec.serviceName", "spec.podManagementPolicy"]));
+  });
+
+  it("builds a DaemonSet without replicas and edits it keeping scheduling fields", () => {
+    const f = { ...sample("DaemonSet"), maxUnavailable: "10%", maxSurge: "0" };
+    expect(validateWorkload(f)).toEqual([]);
+    const [ds] = docs(buildManifest(f));
+    expect(ds.kind).toBe("DaemonSet");
+    expect(ds.spec.replicas).toBeUndefined();
+    expect(ds.spec.updateStrategy).toEqual({ rollingUpdate: { maxUnavailable: "10%", maxSurge: 0 } });
+    expect(ds.spec.template.spec.topologySpreadConstraints).toBeUndefined();
+    expect(validateWorkload({ ...f, maxUnavailable: "0" }).join()).toContain("cannot both be zero");
+    const base = parse(LIVE_DS);
+    const { input } = parseWorkload(base);
+    expect(buildWorkloadObject(input, base)).toEqual(base);
+    expect(input).toMatchObject({ strategy: "RollingUpdate", maxUnavailable: "1", maxSurge: "0" });
+    input.containers[0].image = "agent:1.1";
+    input.strategy = "OnDelete";
+    const next = buildWorkloadObject(input, base) as typeof base;
+    const pod = next.spec.template.spec;
+    expect(pod.containers[0].image).toBe("agent:1.1");
+    expect(next.spec.updateStrategy).toEqual({ type: "OnDelete" });
+    for (const key of ["hostNetwork", "priorityClassName", "nodeSelector", "affinity", "tolerations"]) expect(pod[key]).toEqual(base.spec.template.spec[key]);
+    expect(next.spec.replicas).toBeUndefined();
+    expect(immutableChanges(base, next)).toEqual([]);
+    input.selector = [{ key: "app", value: "agent2" }];
+    input.templateLabels = [{ key: "app", value: "agent2" }];
+    expect(immutableChanges(base, buildWorkloadObject(input, base))).toEqual(["spec.selector"]);
+  });
+
+  it("previews DaemonSet node eligibility from labels and taints", () => {
+    const nodes: NodeInfo[] = [
+      { name: "cp", labels: { "kubernetes.io/os": "linux" }, taints: [{ key: "node-role.kubernetes.io/control-plane", value: null, effect: "NoSchedule" }] },
+      { name: "w1", labels: { "kubernetes.io/os": "linux" }, taints: [{ key: "node.kubernetes.io/unschedulable", value: null, effect: "NoSchedule" }] },
+      { name: "w2", labels: { "kubernetes.io/os": "linux", gpu: "yes" }, taints: [{ key: "gpu", value: "yes", effect: "PreferNoSchedule" }] },
+      { name: "win", labels: { "kubernetes.io/os": "windows" }, taints: [] },
+    ];
+    const linux = [{ key: "kubernetes.io/os", value: "linux" }];
+    expect(daemonSetEligibility(nodes, linux, [])).toEqual({ eligible: ["w1", "w2"], labelMismatch: ["win"], tainted: ["cp"] });
+    const cp = [{ key: "node-role.kubernetes.io/control-plane", operator: "Exists" as const, value: "", effect: "NoSchedule" as const, seconds: "" }];
+    expect(daemonSetEligibility(nodes, linux, cp).eligible).toEqual(["cp", "w1", "w2"]);
+    expect(daemonSetEligibility(nodes, [{ key: "gpu", value: "yes" }], []).eligible).toEqual(["w2"]);
   });
 });

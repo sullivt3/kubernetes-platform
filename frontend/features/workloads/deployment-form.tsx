@@ -13,19 +13,23 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { ClusterScope } from "@/features/kubernetes/shared";
-import { useClusterNamespaces } from "@/lib/api/kube";
-import type { ApplyResponse, ExpectedTarget } from "@/lib/api/workloads";
+import { useClusterNamespaces, useClusterNodes } from "@/lib/api/kube";
+import { useResources, type ApplyResponse, type ExpectedTarget } from "@/lib/api/workloads";
 import { cn } from "@/lib/utils";
 import {
   buildManifest,
   buildWorkloadObject,
+  daemonSetEligibility,
   emptyContainer,
   emptyProbe,
+  hasReplicas,
   immutableChanges,
   newWorkload,
   parseWorkload,
   QTY,
   validateWorkload,
+  type AccessMode,
+  type ClaimTemplateRow,
   type ContainerInput,
   type EnvFromRow,
   type EnvRow,
@@ -186,8 +190,92 @@ function ContainerEditor({ c, set, volumes, editingPod }: { c: ContainerInput; s
 
 const blankVolume: VolumeRow = { name: "", type: "emptyDir", source: "", readOnly: false };
 const blankToleration: TolerationRow = { key: "", operator: "Equal", value: "", effect: "NoSchedule", seconds: "" };
-const SINGULAR: Record<WorkloadKind, string> = { Pod: "Pod", Deployment: "Deployment", ReplicaSet: "ReplicaSet" };
-const ROUTE: Record<WorkloadKind, string> = { Pod: "pods", Deployment: "deployments", ReplicaSet: "replicasets" };
+const blankClaim: ClaimTemplateRow = { name: "", storageClass: "", accessMode: "ReadWriteOnce", size: "1Gi" };
+const ACCESS_MODES: [AccessMode, string][] = [["ReadWriteOnce", "ReadWriteOnce (one node)"], ["ReadWriteOncePod", "ReadWriteOncePod (one Pod)"], ["ReadOnlyMany", "ReadOnlyMany"], ["ReadWriteMany", "ReadWriteMany (needs shared storage)"]];
+const SINGULAR: Record<WorkloadKind, string> = { Pod: "Pod", Deployment: "Deployment", ReplicaSet: "ReplicaSet", StatefulSet: "StatefulSet", DaemonSet: "DaemonSet" };
+const ROUTE: Record<WorkloadKind, string> = { Pod: "pods", Deployment: "deployments", ReplicaSet: "replicasets", StatefulSet: "statefulsets", DaemonSet: "daemonsets" };
+
+/** StatefulSet identity, update behavior and per-Pod storage (reads installed StorageClasses). */
+function StatefulSetSection({ clusterId, f, set, editing }: { clusterId: string; f: WorkloadInput; set: (patch: Partial<WorkloadInput>) => void; editing: boolean }) {
+  const classes = useResources(clusterId, "storageclasses", "");
+  const rows = classes.data?.items ?? [];
+  const defaults = rows.filter((r) => r.default).map((r) => r.name);
+  const missing = (name: string) => classes.data && !classes.data.truncated && name && !rows.some((r) => r.name === name);
+  const replicas = Number.isInteger(f.replicas) ? f.replicas : 0;
+  const partition = Number(f.partition || 0);
+  return (
+    <div className="space-y-4 rounded-md border border-border/60 p-3">
+      <Label>Stable identity</Label>
+      <div className="grid gap-4 md:grid-cols-3">
+        <Field label={editing ? "Governing Service (immutable)" : "Governing Service name"}><Input aria-label="Governing Service" value={f.serviceName} disabled={editing} onChange={(e) => set({ serviceName: e.target.value })} placeholder="same as the name" className={mono} /></Field>
+        {!editing && (
+          <Field label="Headless Service">
+            <Choice label="Headless Service" value={f.service === "Headless" ? "Headless" : "none"} onChange={(v) => set({ service: v })} options={[["Headless", "Create it (clusterIP: None)"], ["none", "Use an existing Service"]]} />
+          </Field>
+        )}
+        <Field label={editing ? "Pod management (immutable)" : "Pod management"}><Choice label="Pod management" value={f.podManagementPolicy} disabled={editing} onChange={(podManagementPolicy) => set({ podManagementPolicy })} options={[["OrderedReady", "OrderedReady (one at a time)"], ["Parallel", "Parallel"]]} /></Field>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Pods are named {f.name || "name"}-0 … {f.name || "name"}-{Math.max(replicas - 1, 0)} and keep those names when recreated.
+        {f.serviceName.trim() ? ` Each gets the DNS name ${f.name || "name"}-0.${f.serviceName.trim()}.${f.namespace}.svc through the headless Service.` : " Without a governing headless Service, Pods have no stable per-Pod DNS names."}
+        {!editing && f.service !== "Headless" && f.serviceName.trim() && " The existing Service must have clusterIP: None and select the Pod template labels; the detail view checks it after creation."}
+      </p>
+      <div className="grid gap-4 md:grid-cols-3">
+        <Field label="Update strategy"><Choice label="Update strategy" value={f.strategy} onChange={(strategy) => set({ strategy })} options={[["RollingUpdate", "Rolling update (highest ordinal first)"], ["OnDelete", "OnDelete (update when you delete a Pod)"]]} /></Field>
+        {f.strategy === "RollingUpdate" && <Field label="Partition"><Input aria-label="Partition" value={f.partition} onChange={(e) => set({ partition: e.target.value })} placeholder="0 (update all)" className={mono} /></Field>}
+        <Field label="Minimum ready seconds"><Input aria-label="Minimum ready seconds" value={f.minReadySeconds} onChange={(e) => set({ minReadySeconds: e.target.value })} placeholder="0" className={mono} /></Field>
+      </div>
+      {f.strategy === "OnDelete" && <p className="text-xs text-amber-300/90">OnDelete: template changes are recorded but no Pod is replaced until you delete it. Restart does not replace Pods either.</p>}
+      {f.strategy === "RollingUpdate" && partition > 0 && <p className="text-xs text-amber-300/90">Partition {partition}: only ordinals ≥ {partition} are updated{partition >= replicas ? ", which is no current Pod" : ""}; lower ordinals keep the previous template until the partition is lowered.</p>}
+
+      <Label>Per-Pod storage (volume claim templates)</Label>
+      {editing ? (
+        <ul className="space-y-1 text-xs">
+          {f.claimTemplates.map((c) => <li key={c.name} className={mono}>{c.name}: {c.advanced ? "advanced template, kept unchanged" : `${c.size} ${c.accessMode} · ${c.storageClass || "cluster default class"}`}</li>)}
+          {!f.claimTemplates.length && <li className="text-muted-foreground">No volume claim templates.</li>}
+          <li className="text-muted-foreground">Volume claim templates are immutable. Changing size, class or access mode needs a new StatefulSet and a data migration the platform does not perform.</li>
+        </ul>
+      ) : (
+        <RowList items={f.claimTemplates} onChange={(claimTemplates) => set({ claimTemplates })} blank={blankClaim} add="Add volume claim template" label="claim template" render={(c, setC) => <>
+          <Input aria-label="Claim template name" placeholder="data" value={c.name} onChange={(e) => setC({ name: e.target.value })} className={cn(mono, "w-28")} />
+          <Input aria-label="Storage size" placeholder="1Gi" value={c.size} onChange={(e) => setC({ size: e.target.value })} className={cn(mono, "w-20")} />
+          <Choice label="Access mode" className="w-56" value={c.accessMode} onChange={(accessMode) => setC({ accessMode })} options={ACCESS_MODES} />
+          <Choice label="Storage class" className="w-56" value={c.storageClass} onChange={(storageClass) => setC({ storageClass })} options={[["", defaults.length ? `Cluster default (${defaults.join(", ")})` : "Cluster default"], ...rows.map((r) => [r.name, `${r.name} · ${String(r.provisioner ?? "")}`] as [string, string]), ...(c.storageClass && !rows.some((r) => r.name === c.storageClass) ? [[c.storageClass, `${c.storageClass} (not found)`] as [string, string]] : [])]} />
+          {missing(c.storageClass) && <span className="text-xs text-amber-300">StorageClass not found; claims would stay Pending.</span>}
+        </>} />
+      )}
+      {!editing && f.claimTemplates.length > 0 && classes.data && !rows.length && <p className="text-xs text-amber-300">No StorageClasses were returned. Claims stay Pending unless a matching PersistentVolume already exists.</p>}
+      {!editing && f.claimTemplates.length > 0 && classes.data && rows.length > 0 && !defaults.length && f.claimTemplates.some((c) => !c.storageClass) && <p className="text-xs text-amber-300">No default StorageClass is marked; choose a class or claims may stay Pending.</p>}
+      {classes.isError && <p className="text-xs text-muted-foreground">Installed StorageClasses could not be read with your access; class names are not checked here.</p>}
+      <div className="grid gap-4 md:grid-cols-2">
+        <Field label="When the StatefulSet is deleted, its PVCs are"><Choice label="PVC retention on delete" value={f.retainOnDelete} onChange={(retainOnDelete) => set({ retainOnDelete })} options={[["", "Cluster default (retained)"], ["Retain", "Retained"], ["Delete", "Deleted"]]} /></Field>
+        <Field label="When scaled down, removed Pods' PVCs are"><Choice label="PVC retention on scale-down" value={f.retainOnScale} onChange={(retainOnScale) => set({ retainOnScale })} options={[["", "Cluster default (retained)"], ["Retain", "Retained"], ["Delete", "Deleted"]]} /></Field>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Each Pod gets its own claim, named &lt;template&gt;-{f.name || "name"}-&lt;ordinal&gt;, that outlives Pod restarts and recreation. Retained claims also outlive scale-down and deletion of the StatefulSet, and are reused if it returns. Whether the volume itself is kept when a claim is deleted follows its StorageClass reclaim policy.
+        Nothing here backs up or restores data, and behavior depends on the installed CSI driver.
+      </p>
+    </div>
+  );
+}
+
+/** DaemonSet node targeting preview from node labels/taints; the controller's count stays authoritative. */
+function DaemonSetPreview({ clusterId, f }: { clusterId: string; f: WorkloadInput }) {
+  const nodes = useClusterNodes(clusterId);
+  if (nodes.isError) return <p className="text-xs text-muted-foreground">Nodes could not be read with your access; eligibility is not previewed.</p>;
+  if (!nodes.data) return null;
+  const result = daemonSetEligibility(nodes.data, f.nodeSelector, f.tolerations);
+  return (
+    <div role="status" aria-label="Node eligibility" className="space-y-1 text-xs">
+      <p className={result.eligible.length ? "text-muted-foreground" : "text-amber-300"}>
+        Preview: {result.eligible.length} of {nodes.data.length} node(s) admit this DaemonSet{result.eligible.length ? ` (${result.eligible.join(", ")})` : ", so no Pods would run"}.
+      </p>
+      {result.labelMismatch.length > 0 && <p className="text-muted-foreground">Excluded by node selector: {result.labelMismatch.join(", ")}.</p>}
+      {result.tainted.length > 0 && <p className="text-muted-foreground">Excluded by taints without a matching toleration: {result.tainted.join(", ")}.</p>}
+      <p className="text-muted-foreground">Based on node labels and NoSchedule/NoExecute taints only; node affinity, resources and admission are not evaluated. The controller&apos;s desired count after apply is authoritative.</p>
+    </div>
+  );
+}
 
 export interface WorkloadEdit {
   /** Cleaned live object returned by the detail endpoint. */
@@ -210,15 +298,17 @@ export function WorkloadForm({ clusterId, kind, edit, compact = false, onApplied
   const [accepted, setAccepted] = useState<ApplyResponse | null>(null);
   const set = (patch: Partial<WorkloadInput>) => setF((prev) => ({ ...prev, ...patch }));
   const controller = kind !== "Pod";
+  const replicas = hasReplicas(kind);
   const manifest = useMemo(() => buildManifest(f, edit?.base), [f, edit]);
   const locked = useMemo(() => (edit ? immutableChanges(edit.base, buildWorkloadObject(f, edit.base)) : []), [f, edit]);
-  const errors = [...validateWorkload(f, editing), ...locked.map((path) => `${path} cannot be changed on an existing ${SINGULAR[kind]}; ${kind === "Pod" ? "create a new Pod or edit its controller" : "create a new object"} instead (no hidden replacement)`)];
-  const volumeNames = f.volumes.map((v) => v.name).filter(Boolean);
+  const errors = [...validateWorkload(f, editing), ...locked.map((path) => `${path} cannot be changed on an existing ${SINGULAR[kind]}; ${kind === "Pod" ? "create a new Pod or edit its controller" : kind === "StatefulSet" ? "create a new StatefulSet (existing claims and data are not migrated)" : "create a new object"} instead (no hidden replacement)`)];
+  const volumeNames = [...f.volumes.map((v) => v.name), ...(kind === "StatefulSet" ? f.claimTemplates.map((c) => c.name) : [])].filter(Boolean);
   const container = f.containers[Math.min(active, f.containers.length - 1)];
 
   const setName = (name: string) => setF((prev) => {
     const relabel = (rows: KV[]) => (rows.length === 0 ? [{ key: "app", value: name }] : rows.map((r) => (r.key === "app" && r.value === prev.name ? { ...r, value: name } : r)));
-    return { ...prev, name, templateLabels: relabel(prev.templateLabels), selector: controller ? relabel(prev.selector) : prev.selector };
+    const serviceName = kind === "StatefulSet" && (prev.serviceName === "" || prev.serviceName === prev.name) ? name : prev.serviceName;
+    return { ...prev, name, serviceName, templateLabels: relabel(prev.templateLabels), selector: controller ? relabel(prev.selector) : prev.selector };
   });
 
   if (review !== null) {
@@ -249,6 +339,8 @@ export function WorkloadForm({ clusterId, kind, edit, compact = false, onApplied
           )}
           {editing && kind === "Pod" && <p className="text-xs text-amber-300/90">Most Pod fields are immutable. Image, label/annotation and added-toleration changes are allowed; anything else is refused rather than deleting and recreating the Pod.</p>}
           {editing && kind === "ReplicaSet" && <p className="text-xs text-muted-foreground">Pod template changes apply to Pods created later; existing Pods are not replaced by a ReplicaSet.</p>}
+          {editing && kind === "StatefulSet" && <p className="text-xs text-muted-foreground">Template changes roll out by ordinal according to the update strategy. Service identity, Pod management and volume claim templates are fixed after creation.</p>}
+          {editing && kind === "DaemonSet" && <p className="text-xs text-muted-foreground">Template changes roll out node by node according to the update strategy; scheduling fields not shown here are kept.</p>}
           <div className="grid gap-4 md:grid-cols-3">
             <Field label="Name"><Input aria-label="Name" value={f.name} disabled={editing} onChange={(e) => setName(e.target.value)} placeholder="web" /></Field>
             <Field label="Namespace">
@@ -259,8 +351,9 @@ export function WorkloadForm({ clusterId, kind, edit, compact = false, onApplied
                 </Select>
               )}
             </Field>
-            {controller
+            {replicas
               ? <Field label="Replicas"><Input aria-label="Replicas" type="number" min={0} value={f.replicas} onChange={(e) => set({ replicas: Number(e.target.value) })} /></Field>
+              : kind === "DaemonSet" ? <Field label="Pods"><p className="pt-2 text-xs text-muted-foreground">One per eligible node; there is no replica count.</p></Field>
               : <Field label="Restart policy"><Choice label="Restart policy" value={f.restartPolicy} disabled={editing} onChange={(restartPolicy) => set({ restartPolicy })} options={[["Always", "Always"], ["OnFailure", "OnFailure"], ["Never", "Never"]]} /></Field>}
           </div>
           {kind === "Deployment" && (
@@ -270,6 +363,18 @@ export function WorkloadForm({ clusterId, kind, edit, compact = false, onApplied
                 <Field label="Max surge"><Input aria-label="Max surge" value={f.maxSurge} onChange={(e) => set({ maxSurge: e.target.value })} placeholder="25% (default)" className={mono} /></Field>
                 <Field label="Max unavailable"><Input aria-label="Max unavailable" value={f.maxUnavailable} onChange={(e) => set({ maxUnavailable: e.target.value })} placeholder="25% (default)" className={mono} /></Field>
               </>}
+            </div>
+          )}
+          {kind === "StatefulSet" && <StatefulSetSection clusterId={clusterId} f={f} set={set} editing={editing} />}
+          {kind === "DaemonSet" && (
+            <div className="grid gap-4 md:grid-cols-4">
+              <Field label="Update strategy"><Choice label="Update strategy" value={f.strategy} onChange={(strategy) => set({ strategy })} options={[["RollingUpdate", "Rolling update"], ["OnDelete", "OnDelete (update when you delete a Pod)"]]} /></Field>
+              {f.strategy === "RollingUpdate" && <>
+                <Field label="Max unavailable"><Input aria-label="Max unavailable" value={f.maxUnavailable} onChange={(e) => set({ maxUnavailable: e.target.value })} placeholder="1 (default)" className={mono} /></Field>
+                <Field label="Max surge"><Input aria-label="Max surge" value={f.maxSurge} onChange={(e) => set({ maxSurge: e.target.value })} placeholder="0 (default)" className={mono} /></Field>
+              </>}
+              <Field label="Minimum ready seconds"><Input aria-label="Minimum ready seconds" value={f.minReadySeconds} onChange={(e) => set({ minReadySeconds: e.target.value })} placeholder="0" className={mono} /></Field>
+              {f.strategy === "OnDelete" && <p className="text-xs text-amber-300/90 md:col-span-4">OnDelete: template changes are recorded but no Pod is replaced until you delete it. Restart does not replace Pods either.</p>}
             </div>
           )}
           <div className="grid gap-4 md:grid-cols-2">
@@ -321,7 +426,7 @@ export function WorkloadForm({ clusterId, kind, edit, compact = false, onApplied
           </div>
           <div className="space-y-2">
             <Label>Scheduling</Label>
-            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.spreadAcrossNodes} onChange={(e) => set({ spreadAcrossNodes: e.target.checked })} /> Spread {controller ? "replicas" : "matching Pods"} across nodes (soft constraint)</label>
+            {kind !== "DaemonSet" && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.spreadAcrossNodes} onChange={(e) => set({ spreadAcrossNodes: e.target.checked })} /> Spread {controller ? "replicas" : "matching Pods"} across nodes (soft constraint)</label>}
             <KVEditor items={f.nodeSelector} onChange={(nodeSelector) => set({ nodeSelector })} placeholder={["node label key", "value"]} add="Require node label" />
             <RowList items={f.tolerations} onChange={(tolerations) => set({ tolerations })} blank={blankToleration} add="Add toleration" label="toleration" render={(t, setT) => <>
               <Input aria-label="Toleration key" placeholder="taint key" value={t.key} onChange={(e) => setT({ key: e.target.value })} className={cn(mono, "w-40")} />
@@ -330,6 +435,7 @@ export function WorkloadForm({ clusterId, kind, edit, compact = false, onApplied
               <Choice label="Toleration effect" className="w-40" value={t.effect} onChange={(effect) => setT({ effect })} options={[["", "Any effect"], ["NoSchedule", "NoSchedule"], ["PreferNoSchedule", "PreferNoSchedule"], ["NoExecute", "NoExecute"]]} />
               {t.effect === "NoExecute" && <Input aria-label="Toleration seconds" placeholder="seconds" value={t.seconds} onChange={(e) => setT({ seconds: e.target.value })} className="w-24 text-xs" />}
             </>} />
+            {kind === "DaemonSet" && <DaemonSetPreview clusterId={clusterId} f={f} />}
           </div>
           {errors.length > 0 && <ul role="alert" className="space-y-1 text-sm text-amber-300/90">{errors.map((e) => <li key={e}>• {e}</li>)}</ul>}
           <div className="flex items-center justify-end gap-3 border-t border-border/60 pt-4">
@@ -349,17 +455,19 @@ export function WorkloadForm({ clusterId, kind, edit, compact = false, onApplied
 }
 
 const DESCRIPTION: Record<WorkloadKind, string> = {
+  StatefulSet: "Create a StatefulSet: Pods with stable names, ordered updates and their own persistent claims. Storage depends on the installed StorageClasses; nothing here backs up data.",
+  DaemonSet: "Run one Pod on every eligible node, chosen by node selector and tolerations. There is no replica count.",
   Deployment: "Describe the application; the platform generates the Kubernetes manifests, validates them with a server dry run and applies them.",
   ReplicaSet: "Create a standalone ReplicaSet. Most applications should use a Deployment, which manages ReplicaSets and rollouts for you.",
   Pod: "Create a single unmanaged Pod. Nothing recreates it if it fails or its node is lost; use a controller for long-running services.",
 };
 
 function NewWorkloadPage({ kind }: { kind: WorkloadKind }) {
-  const title = { Pod: "New pod", Deployment: "New deployment", ReplicaSet: "New ReplicaSet" }[kind];
+  const title: Record<WorkloadKind, string> = { Pod: "New pod", Deployment: "New deployment", ReplicaSet: "New ReplicaSet", StatefulSet: "New StatefulSet", DaemonSet: "New DaemonSet" };
   return (
     <div className="space-y-6">
-      <Button asChild variant="ghost" size="sm" className="-ml-2"><Link href={`/workloads/${ROUTE[kind]}`}><ArrowLeft /> {kind === "ReplicaSet" ? "ReplicaSets" : `${SINGULAR[kind]}s`}</Link></Button>
-      <PageHeader eyebrow="Workloads" title={title} description={DESCRIPTION[kind]} />
+      <Button asChild variant="ghost" size="sm" className="-ml-2"><Link href={`/workloads/${ROUTE[kind]}`}><ArrowLeft /> {`${SINGULAR[kind]}s`}</Link></Button>
+      <PageHeader eyebrow="Workloads" title={title[kind]} description={DESCRIPTION[kind]} />
       <ClusterScope>{(id) => <WorkloadForm key={id} clusterId={id} kind={kind} />}</ClusterScope>
     </div>
   );
@@ -368,3 +476,5 @@ function NewWorkloadPage({ kind }: { kind: WorkloadKind }) {
 export function NewDeploymentPage() { return <NewWorkloadPage kind="Deployment" />; }
 export function NewPodPage() { return <NewWorkloadPage kind="Pod" />; }
 export function NewReplicaSetPage() { return <NewWorkloadPage kind="ReplicaSet" />; }
+export function NewStatefulSetPage() { return <NewWorkloadPage kind="StatefulSet" />; }
+export function NewDaemonSetPage() { return <NewWorkloadPage kind="DaemonSet" />; }

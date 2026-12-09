@@ -1,4 +1,4 @@
-"""Fixture-only browser acceptance for Phase 2 reviewed mutations and Step 4 forms.
+"""Fixture-only browser acceptance for Phase 2 reviewed mutations and Step 4/5 forms.
 
 All API requests are intercepted. Writes modify only this process's synthetic
 responses; nothing reaches FastAPI, Fedora, or saved credentials. Requires a
@@ -210,6 +210,19 @@ class Fixtures(WORKSPACES["Fixtures"]):
         if "/resources/replicasets/apps/owned-rs" in path and request.method == "GET":
             route.fulfill(json=owned_replicaset())
             return
+        if path.endswith("/resources/statefulsets/apps/db") and request.method == "GET":
+            route.fulfill(json=live_statefulset())
+            return
+        if path.endswith("/resources/storageclasses") and request.method == "GET":
+            rows = [
+                {"name": "local-path", "namespace": None, "created": None, "default": True, "provisioner": "rancher.io/local-path"},
+                {"name": "nfs", "namespace": None, "created": None, "default": False, "provisioner": "nfs.csi.k8s.io"},
+            ]
+            route.fulfill(json={"items": rows, "coverage": WORKSPACES["coverage"](), "truncated": False})
+            return
+        if path.endswith(f"/clusters/{A}/nodes") and request.method == "GET":
+            route.fulfill(json={"items": FIXTURE_NODES, "coverage": WORKSPACES["coverage"](), "truncated": False})
+            return
         if (
             path.endswith("/deployments/apps/demo/scaling-policy")
             and request.method == "DELETE"
@@ -282,6 +295,66 @@ def owned_replicaset():
     }
 
 
+FIXTURE_NODES = [
+    {"name": "cp", "labels": {"kubernetes.io/os": "linux"}, "taints": [{"key": "node-role.kubernetes.io/control-plane", "value": None, "effect": "NoSchedule"}]},
+    {"name": "w1", "labels": {"kubernetes.io/os": "linux"}, "taints": []},
+    {"name": "w2", "labels": {"kubernetes.io/os": "linux"}, "taints": []},
+]
+
+LIVE_STS = {
+    "apiVersion": "apps/v1",
+    "kind": "StatefulSet",
+    "metadata": {"name": "db", "namespace": "apps", "labels": {"app": "db"}},
+    "spec": {
+        "replicas": 2,
+        "serviceName": "db",
+        "podManagementPolicy": "OrderedReady",
+        "updateStrategy": {"type": "OnDelete"},
+        "selector": {"matchLabels": {"app": "db"}},
+        "template": {
+            "metadata": {"labels": {"app": "db"}},
+            "spec": {
+                "securityContext": {"fsGroup": 999},
+                "containers": [
+                    {"name": "db", "image": "postgres:17.2", "volumeMounts": [{"name": "data", "mountPath": "/var/lib/postgresql/data"}]}
+                ],
+            },
+        },
+        "volumeClaimTemplates": [
+            {"metadata": {"name": "data"}, "spec": {"accessModes": ["ReadWriteOnce"], "storageClassName": "fast", "resources": {"requests": {"storage": "1Gi"}}}}
+        ],
+    },
+}
+
+
+def live_statefulset():
+    live = copy.deepcopy(LIVE_STS)
+    live["metadata"].update(uid="sts-uid", resourceVersion="21")
+    claim = {"template": "data", "storage_class": "fast", "capacity": None, "volume": None, "owned_by_statefulset": False}
+    return {
+        "kind": "StatefulSet",
+        "summary": {"name": "db", "namespace": "apps", "uid": "sts-uid", "resource_version": "21", "labels": {"app": "db"}, "owners": [], "created": None, "replicas": 2, "service": "db"},
+        "object": live,
+        "yaml": yaml.safe_dump(LIVE_STS, sort_keys=False),
+        "events": [],
+        "rollout": {"state": "waiting", "message": "OnDelete: 1 of 2 pods run the current template; delete the remaining pods to replace them"},
+        "pods": [],
+        "stateful": {
+            "service": {"name": "db", "state": "missing"},
+            "templates": [{"name": "data", "storage_class": "fast", "default_classes": [], "access_modes": ["ReadWriteOnce"], "request": "1Gi", "class_state": "missing"}],
+            "claims": [
+                {**claim, "name": "data-db-0", "ordinal": 0, "phase": "Pending", "beyond_replicas": False},
+                {**claim, "name": "data-db-2", "ordinal": 2, "phase": "Bound", "capacity": "1Gi", "beyond_replicas": True},
+            ],
+            "retention": {"whenDeleted": "Retain", "whenScaled": "Retain"},
+            "update_strategy": "OnDelete",
+            "pod_management": "OrderedReady",
+        },
+        "coverage": WORKSPACES["coverage"](),
+        "capabilities": {"scale": True, "restart": True, "delete": True, "namespaced": True},
+    }
+
+
 def reviewed_docs(fixture):
     return list(yaml.safe_load_all(fixture.reviews[-1]["manifest"]))
 
@@ -296,9 +369,10 @@ def run_forms(browser, role):
     page = context.new_page()
     page.set_default_navigation_timeout(60000)
     owned = f"{BASE}/workloads/replicasets?cluster={A}&resource=owned-rs&resourceNamespace=apps&uid=rs-uid&detailTab=form"
+    stateful = f"{BASE}/workloads/statefulsets?cluster={A}&resource=db&resourceNamespace=apps&uid=sts-uid&detailTab=overview"
     try:
         if role == "viewer":
-            for kind in ("pods", "replicasets", "deployments"):
+            for kind in ("pods", "replicasets", "deployments", "statefulsets", "daemonsets"):
                 page.goto(f"{BASE}/workloads/{kind}/new", wait_until="domcontentloaded")
                 expect(page.get_by_text("Access restricted", exact=True)).to_be_visible()
             page.goto(owned, wait_until="domcontentloaded")
@@ -306,8 +380,12 @@ def run_forms(browser, role):
             expect(dialog.get_by_role("link", name="Deployment/web", exact=True)).to_be_visible()
             expect(dialog.get_by_role("tab", name="Edit form", exact=True)).to_have_count(0)
             expect(dialog.get_by_role("checkbox")).to_have_count(0)
+            page.goto(stateful, wait_until="domcontentloaded")
+            dialog = page.get_by_role("dialog", name="StatefulSet db", exact=True)
+            expect(dialog.get_by_text("was not found in this namespace", exact=False)).to_be_visible()
+            expect(dialog.get_by_role("tab", name="Edit form", exact=True)).to_have_count(0)
             assert not fixture.reviews and not fixture.executions
-            print("PASS viewer forms: create pages/edit form withheld; owner link kept; zero writes", flush=True)
+            print("PASS viewer forms: create pages/edit form withheld; owner link and StatefulSet storage panel kept; zero writes", flush=True)
             return
         # Standalone Pod with two regular containers.
         page.goto(f"{BASE}/workloads/pods/new", wait_until="domcontentloaded")
@@ -368,13 +446,91 @@ def run_forms(browser, role):
         assert template["containers"][0] == OWNED_RS["spec"]["template"]["spec"]["containers"][0]
         assert template["containers"][1]["image"] == "busybox:1.37"
         assert edited["spec"]["selector"] == OWNED_RS["spec"]["selector"]
+        run_step5_forms(page, fixture, stateful)
         print(
             f"PASS {role} forms: two-container Pod, standalone ReplicaSet, Deployment+Service, owner acknowledgement, "
-            "lossless identity-bound owned edit and accepted-vs-observed notice",
+            "lossless identity-bound owned edit and accepted-vs-observed notice; StatefulSet+headless Service with claims, "
+            "DaemonSet without replicas and node preview, StatefulSet identity/storage panel, immutable storage and OnDelete wording",
             flush=True,
         )
     finally:
         context.close()
+
+
+def run_step5_forms(page, fixture, stateful):
+    """Step 5: StatefulSet and DaemonSet create/edit journeys and lifecycle explanations."""
+    # StatefulSet with a governing headless Service and a per-Pod claim template.
+    page.goto(f"{BASE}/workloads/statefulsets/new", wait_until="domcontentloaded")
+    page.get_by_label("Name", exact=True).fill("db")
+    expect(page.get_by_label("Governing Service", exact=True)).to_have_value("db")
+    page.get_by_label("Image", exact=True).fill("postgres:17.2")
+    page.get_by_role("button", name="Add volume claim template", exact=True).click()
+    page.get_by_label("Claim template name", exact=True).fill("data")
+    page.get_by_label("Storage size", exact=True).fill("2Gi")
+    page.get_by_label("Storage class", exact=True).click()
+    page.get_by_role("option", name="nfs · nfs.csi.k8s.io", exact=True).click()
+    page.get_by_role("button", name="Add mount", exact=True).click()
+    page.get_by_label("Mounted volume", exact=True).click()
+    page.get_by_role("option", name="data", exact=True).click()
+    page.get_by_label("Mount path", exact=True).fill("/var/lib/postgresql/data")
+    expect(page.get_by_text("Pods are named db-0", exact=False)).to_be_visible()
+    expect(page.get_by_text("Nothing here backs up or restores data", exact=False)).to_be_visible()
+    page.get_by_label("Update strategy", exact=True).click()
+    page.get_by_role("option", name="OnDelete (update when you delete a Pod)", exact=True).click()
+    expect(page.get_by_text("no Pod is replaced until you delete it", exact=False)).to_be_visible()
+    page.get_by_role("button", name="Review YAML", exact=True).click()
+    dry(page)
+    svc, sts = reviewed_docs(fixture)
+    assert svc["kind"] == "Service" and svc["spec"]["clusterIP"] == "None" and svc["metadata"]["name"] == "db", svc
+    assert sts["kind"] == "StatefulSet" and sts["spec"]["serviceName"] == "db" and sts["spec"]["replicas"] == 1, sts
+    assert sts["spec"]["updateStrategy"] == {"type": "OnDelete"}
+    assert sts["spec"]["volumeClaimTemplates"] == [
+        {"metadata": {"name": "data"}, "spec": {"accessModes": ["ReadWriteOnce"], "storageClassName": "nfs", "resources": {"requests": {"storage": "2Gi"}}}}
+    ]
+    assert sts["spec"]["template"]["spec"]["containers"][0]["volumeMounts"] == [{"name": "data", "mountPath": "/var/lib/postgresql/data"}]
+    # DaemonSet: no replica control, node-eligibility preview, no spread constraint.
+    page.goto(f"{BASE}/workloads/daemonsets/new", wait_until="domcontentloaded")
+    expect(page.get_by_label("Replicas", exact=True)).to_have_count(0)
+    expect(page.get_by_text("One per eligible node; there is no replica count.", exact=True)).to_be_visible()
+    expect(page.get_by_text("Preview: 2 of 3 node(s) admit this DaemonSet (w1, w2).", exact=True)).to_be_visible()
+    expect(page.get_by_text("Excluded by taints without a matching toleration: cp.", exact=True)).to_be_visible()
+    page.get_by_label("Name", exact=True).fill("agent")
+    page.get_by_label("Image", exact=True).fill("busybox:1.36")
+    page.get_by_role("button", name="Review YAML", exact=True).click()
+    dry(page)
+    [ds] = reviewed_docs(fixture)
+    assert ds["kind"] == "DaemonSet" and "replicas" not in ds["spec"], ds
+    assert "topologySpreadConstraints" not in ds["spec"]["template"]["spec"]
+    # Existing StatefulSet: observed identity/storage panel, truthful actions, immutable storage.
+    page.goto(stateful, wait_until="domcontentloaded")
+    dialog = page.get_by_role("dialog", name="StatefulSet db", exact=True)
+    expect(dialog.get_by_text("waiting", exact=True)).to_be_visible()
+    expect(dialog.get_by_text("was not found in this namespace", exact=False)).to_be_visible()
+    expect(dialog.get_by_text("StorageClass not found", exact=False)).to_be_visible()
+    expect(dialog.get_by_text("1 claim(s) are not Bound", exact=False)).to_be_visible()
+    expect(dialog.get_by_text("2 (no current Pod)", exact=True)).to_be_visible()
+    expect(dialog.get_by_text("Restarting or recreating Pods does not back up or restore data.", exact=False)).to_be_visible()
+    dialog.get_by_role("button", name="Restart", exact=True).click()
+    restart = page.get_by_role("alertdialog", name="Restart db?", exact=True)
+    expect(restart.get_by_text("no Pod is replaced until you delete it", exact=False)).to_be_visible()
+    restart.get_by_role("button", name="Cancel", exact=True).click()
+    dialog.get_by_role("button", name="Delete", exact=True).click()
+    deletion = page.get_by_role("alertdialog", name="Delete statefulset db?", exact=True)
+    expect(deletion.get_by_text("retained with their data", exact=False)).to_be_visible()
+    deletion.get_by_role("button", name="Cancel", exact=True).click()
+    dialog.get_by_role("tab", name="Edit form", exact=True).click()
+    expect(dialog.get_by_label("Governing Service", exact=True)).to_be_disabled()
+    expect(dialog.get_by_text("Volume claim templates are immutable", exact=False)).to_be_visible()
+    dialog.get_by_label("Image", exact=True).fill("postgres:17.3")
+    dialog.get_by_role("button", name="Review YAML", exact=True).click()
+    dry(dialog)
+    assert fixture.reviews[-1]["expected_target"] == {"uid": "sts-uid", "resource_version": "21"}
+    [edited] = reviewed_docs(fixture)
+    assert edited["spec"]["volumeClaimTemplates"] == LIVE_STS["spec"]["volumeClaimTemplates"]
+    assert edited["spec"]["template"]["spec"]["securityContext"] == {"fsGroup": 999}
+    assert edited["spec"]["template"]["spec"]["containers"][0]["image"] == "postgres:17.3"
+    assert edited["spec"]["serviceName"] == "db" and edited["spec"]["updateStrategy"] == {"type": "OnDelete"}
+    assert not any(e.get("expected_target", {}).get("uid") == "sts-uid" for e in fixture.executions)
 
 
 def edit(page, text):

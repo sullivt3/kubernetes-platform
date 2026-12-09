@@ -44,7 +44,7 @@ const bindingColumns: Column[] = [
 
 export function RolloutBadge({ rollout }: { rollout?: Rollout }) {
   if (!rollout) return <>—</>;
-  const tone = { complete: "success", progressing: "info", failed: "danger", paused: "warning" } as const;
+  const tone = { complete: "success", progressing: "info", failed: "danger", paused: "warning", waiting: "warning" } as const;
   return <StatusPill tone={tone[rollout.state]}>{rollout.state}</StatusPill>;
 }
 

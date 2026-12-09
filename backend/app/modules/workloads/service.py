@@ -175,6 +175,11 @@ class WorkloadService:
             result["history"] = related("history", lambda: self._deployment_history_snapshot(api, obj))
         if key in ("deployments", "statefulsets", "daemonsets", "replicasets", "jobs"):
             result["pods"] = related("pods", lambda: self._owned_pods(api, obj))
+        if key == "statefulsets":
+            result["rollout"] = summaries.statefulset_rollout(obj)
+            result["stateful"] = self._statefulset_prerequisites(api, obj, related, sources)
+        if key == "daemonsets":
+            result["rollout"] = summaries.daemonset_rollout(obj)
         if key == "pods":
             spec = obj.get("spec") or {}
             result["containers"] = [c.get("name") for c in spec.get("containers") or []]
@@ -189,6 +194,115 @@ class WorkloadService:
             ]
         result["coverage"] = inventory.coverage(**sources)
         return result
+
+    def _statefulset_prerequisites(
+        self,
+        api: kclient.ClusterAPI,
+        obj: Obj,
+        related: Callable[[str, Callable[[], tuple[list[Obj], bool]]], list[Obj]],
+        sources: Obj,
+    ) -> Obj:
+        """Observed service identity and per-Pod storage for a StatefulSet (read-only).
+
+        Reports the governing Service, the claims created from each volume claim template
+        and whether each template's StorageClass is installed. Each read has its own
+        coverage source so an unreadable Service or StorageClass list never hides the rest.
+        """
+        meta, spec = obj.get("metadata") or {}, obj.get("spec") or {}
+        namespace, name = meta.get("namespace"), meta.get("name") or ""
+        template_labels = ((spec.get("template") or {}).get("metadata") or {}).get("labels") or {}
+        service_name = spec.get("serviceName") or ""
+        service: Obj = {"name": service_name or None, "state": "unspecified"}
+        if service_name:
+            try:
+                found = kclient.get_json(api, KINDS["services"].item(namespace, service_name))
+                found_spec = found.get("spec") or {}
+                selector = found_spec.get("selector") or {}
+                if found_spec.get("clusterIP") != "None":
+                    service["state"] = "not_headless"
+                elif not selector or any(template_labels.get(k) != v for k, v in selector.items()):
+                    service["state"] = "selector_mismatch"
+                else:
+                    service["state"] = "headless"
+                sources["service"] = inventory.source(False)
+            except kclient.NotFoundInClusterError:
+                service["state"] = "missing"
+                sources["service"] = inventory.source(False)
+            except PlatformError as exc:
+                service["state"] = "unavailable"
+                sources["service"] = {"state": "unavailable", "message": exc.message}
+
+        templates = [t for t in spec.get("volumeClaimTemplates") or [] if (t.get("metadata") or {}).get("name")]
+        claims: list[Obj] = []
+        template_rows: list[Obj] = []
+        if templates:
+            names = [t["metadata"]["name"] for t in templates]
+            pattern = re.compile(rf"^({'|'.join(re.escape(n) for n in names)})-{re.escape(name)}-(\d+)$")
+            replicas = spec.get("replicas", 1)
+            pvcs = related(
+                "claims", lambda: kclient.list_items(api, KINDS["persistentvolumeclaims"].collection(namespace))
+            )
+            for pvc in pvcs:
+                pvc_meta, pvc_spec = pvc.get("metadata") or {}, pvc.get("spec") or {}
+                pvc_status = pvc.get("status") or {}
+                match = pattern.match(pvc_meta.get("name") or "")
+                if not match:
+                    continue
+                ordinal = int(match.group(2))
+                claims.append(
+                    {
+                        "name": pvc_meta.get("name"),
+                        "uid": pvc_meta.get("uid"),
+                        "template": match.group(1),
+                        "ordinal": ordinal,
+                        "phase": pvc_status.get("phase"),
+                        "storage_class": pvc_spec.get("storageClassName"),
+                        "capacity": (pvc_status.get("capacity") or {}).get("storage"),
+                        "volume": pvc_spec.get("volumeName"),
+                        "beyond_replicas": ordinal >= replicas,
+                        "owned_by_statefulset": any(
+                            o.get("uid") == meta.get("uid") for o in pvc_meta.get("ownerReferences") or []
+                        ),
+                    }
+                )
+            claims.sort(key=lambda c: (c["template"], c["ordinal"]))
+            classes = related(
+                "storage_classes", lambda: kclient.list_items(api, KINDS["storageclasses"].collection(None))
+            )
+            class_state = sources.get("storage_classes") or {}
+            known = class_state.get("state") == "complete" and not class_state.get("truncated")
+            installed = {(c.get("metadata") or {}).get("name") for c in classes}
+            defaults = [
+                c["metadata"]["name"] for c in classes if summaries.summarize("storageclasses", c).get("default")
+            ]
+            for template in templates:
+                t_spec = template.get("spec") or {}
+                wanted = t_spec.get("storageClassName")
+                if not known:
+                    state = "unknown"
+                elif wanted:
+                    state = "present" if wanted in installed else "missing"
+                else:
+                    state = "default" if defaults else "no_default"
+                template_rows.append(
+                    {
+                        "name": template["metadata"]["name"],
+                        "storage_class": wanted,
+                        "default_classes": defaults if not wanted else [],
+                        "access_modes": t_spec.get("accessModes") or [],
+                        "request": ((t_spec.get("resources") or {}).get("requests") or {}).get("storage"),
+                        "class_state": state,
+                    }
+                )
+        retention = spec.get("persistentVolumeClaimRetentionPolicy")
+        return {
+            "service": service,
+            "templates": template_rows,
+            "claims": claims,
+            "retention": retention if isinstance(retention, dict) else None,
+            "update_strategy": (spec.get("updateStrategy") or {}).get("type") or "RollingUpdate",
+            "pod_management": spec.get("podManagementPolicy") or "OrderedReady",
+        }
 
     def _owned_pods(self, api: kclient.ClusterAPI, obj: Obj) -> tuple[list[Obj], bool]:
         meta = obj.get("metadata") or {}

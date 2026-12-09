@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 import pytest
+import yaml
 
 from app.db.session import get_session_factory
 from app.modules.cluster_lifecycle.models import Cluster
@@ -561,19 +562,28 @@ def _guided(kind: str) -> dict:
             "metadata": {"name": "guided", "labels": labels},
             "spec": {**pod_spec, "restartPolicy": "Never"},
         }
-    return {
-        "apiVersion": "apps/v1",
-        "kind": kind,
-        "metadata": {"name": "guided"},
-        "spec": {
-            "replicas": 1,
-            "selector": {"matchLabels": labels},
-            "template": {"metadata": {"labels": labels}, "spec": pod_spec},
-        },
+    spec: dict = {
+        "replicas": 1,
+        "selector": {"matchLabels": labels},
+        "template": {"metadata": {"labels": labels}, "spec": pod_spec},
     }
+    if kind == "DaemonSet":
+        del spec["replicas"]  # one Pod per eligible node
+        spec["updateStrategy"] = {"rollingUpdate": {"maxUnavailable": 1}}
+    if kind == "StatefulSet":
+        spec["serviceName"] = "guided"
+        spec["updateStrategy"] = {"rollingUpdate": {"partition": 0}}
+        spec["volumeClaimTemplates"] = [
+            {
+                "metadata": {"name": "state"},
+                "spec": {"accessModes": ["ReadWriteOnce"], "resources": {"requests": {"storage": "1Gi"}}},
+            }
+        ]
+        containers[0]["volumeMounts"].append({"name": "state", "mountPath": "/state"})
+    return {"apiVersion": "apps/v1", "kind": kind, "metadata": {"name": "guided"}, "spec": spec}
 
 
-@pytest.mark.parametrize("kind", ["Pod", "ReplicaSet", "Deployment"])
+@pytest.mark.parametrize("kind", ["Pod", "ReplicaSet", "Deployment", "StatefulSet", "DaemonSet"])
 def test_guided_form_kinds_create_through_the_shared_review(client, store, cluster_id, kind):
     obj = _guided(kind)
     data, planned = reviewed(client, cluster_id, body(obj))
@@ -608,3 +618,23 @@ def test_owned_replicaset_edit_keeps_owner_and_needs_current_identity(client, st
     assert actual["spec"]["template"]["spec"]["containers"][1]["image"] == "busybox:1.37"
     stale = client.post(f"{API}/clusters/{cluster_id}/apply", json=body(desired, expected_target=expected))
     assert stale.status_code == 409
+
+
+def test_guided_statefulset_creates_its_headless_service_first(client, store, cluster_id):
+    service = {
+        "apiVersion": "v1",
+        "kind": "Service",
+        "metadata": {"name": "guided"},
+        "spec": {"clusterIP": "None", "selector": {"app": "guided"}},
+    }
+    sts = _guided("StatefulSet")
+    manifest = yaml.safe_dump_all([service, sts], sort_keys=False)
+    data, planned = reviewed(client, cluster_id, {**body(), "manifest": manifest})
+    assert [r["kind"] for r in planned.json()["results"]] == ["Service", "StatefulSet"]
+    assert [r["action"] for r in planned.json()["results"]] == ["create", "create"]
+    result = execute(client, cluster_id, data).json()
+    assert result["ok"] and all(r["applied"] for r in result["results"])
+    saved = store.objects[store.path_for(sts)]
+    assert saved["spec"]["serviceName"] == "guided"
+    assert saved["spec"]["volumeClaimTemplates"][0]["metadata"]["name"] == "state"
+    assert store.objects[store.path_for(service)]["spec"]["clusterIP"] == "None"

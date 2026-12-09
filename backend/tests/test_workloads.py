@@ -60,6 +60,46 @@ class TestSummaries:
         assert summaries.deployment_rollout({**base, "status": failed})["state"] == "failed"
         assert summaries.deployment_rollout({**base, "spec": {"paused": True}, "status": done})["state"] == "paused"
 
+    def test_statefulset_and_daemonset_rollout_states(self) -> None:
+        def sts(status, strategy=None, replicas=3, generation=2):
+            spec = {"replicas": replicas, **({"updateStrategy": strategy} if strategy else {})}
+            return {"metadata": {"generation": generation}, "spec": spec, "status": {"observedGeneration": 2, **status}}
+
+        assert summaries.statefulset_rollout(sts({}, generation=3))["state"] == "progressing"
+        pending = {"currentRevision": "a", "updateRevision": "b", "updatedReplicas": 1, "readyReplicas": 3}
+        rolling = summaries.statefulset_rollout(sts(pending))
+        assert rolling == {"state": "progressing", "message": "1 of 3 pods updated"}
+        on_delete = summaries.statefulset_rollout(sts(pending, {"type": "OnDelete"}))
+        assert on_delete["state"] == "waiting" and "delete the remaining pods" in on_delete["message"]
+        partition = {"type": "RollingUpdate", "rollingUpdate": {"partition": 2}}
+        held = summaries.statefulset_rollout(sts(pending, partition))
+        assert held["state"] == "waiting" and "2 lower ordinal(s) keep the previous template" in held["message"]
+        assert (
+            summaries.statefulset_rollout(sts({**pending, "updatedReplicas": 0}, partition))["state"] == "progressing"
+        )
+        done = {"currentRevision": "b", "updateRevision": "b", "updatedReplicas": 3, "readyReplicas": 3}
+        assert summaries.statefulset_rollout(sts(done))["state"] == "complete"
+        assert summaries.statefulset_rollout(sts({**done, "readyReplicas": 2}))["state"] == "progressing"
+
+        def ds(status, strategy=None, generation=1):
+            spec = {"updateStrategy": strategy} if strategy else {}
+            return {"metadata": {"generation": generation}, "spec": spec, "status": {"observedGeneration": 1, **status}}
+
+        assert summaries.daemonset_rollout(ds({}, generation=2))["state"] == "progressing"
+        none = summaries.daemonset_rollout(ds({"desiredNumberScheduled": 0}))
+        assert none["state"] == "waiting" and "No node currently admits" in none["message"]
+        partial = {"desiredNumberScheduled": 3, "updatedNumberScheduled": 1, "numberAvailable": 3}
+        assert summaries.daemonset_rollout(ds(partial))["state"] == "progressing"
+        assert summaries.daemonset_rollout(ds(partial, {"type": "OnDelete"}))["state"] == "waiting"
+        ready = {
+            "desiredNumberScheduled": 2,
+            "updatedNumberScheduled": 2,
+            "numberAvailable": 2,
+            "numberMisscheduled": 1,
+        }
+        complete = summaries.daemonset_rollout(ds(ready))
+        assert complete["state"] == "complete" and "no longer match" in complete["message"]
+
     def test_rows(self) -> None:
         job = {
             "metadata": {"name": "j"},
@@ -1147,3 +1187,129 @@ class TestWorkloadApi:
         detail = client.get(f"{API}/clusters/{cluster_id}/resources/deployments/default/web").json()
         assert [p["name"] for p in detail["pods"]] == ["owned"]
         assert detail["pods"][0]["uid"]
+
+
+STATEFULSET = {
+    "apiVersion": "apps/v1",
+    "kind": "StatefulSet",
+    "metadata": {"name": "db", "namespace": "default"},
+    "spec": {
+        "replicas": 2,
+        "serviceName": "db",
+        "selector": {"matchLabels": {"app": "db"}},
+        "updateStrategy": {"type": "OnDelete"},
+        "template": {
+            "metadata": {"labels": {"app": "db"}},
+            "spec": {"containers": [{"name": "db", "image": "postgres:17.2"}]},
+        },
+        "volumeClaimTemplates": [
+            {"metadata": {"name": "data"}, "spec": {"storageClassName": "fast", "accessModes": ["ReadWriteOnce"]}},
+            {"metadata": {"name": "wal"}, "spec": {"accessModes": ["ReadWriteOnce"]}},
+        ],
+    },
+    "status": {"observedGeneration": 1, "currentRevision": "a", "updateRevision": "b", "updatedReplicas": 1},
+}
+
+
+def _claim(name: str, phase: str) -> dict[str, Any]:
+    return {
+        "apiVersion": "v1",
+        "kind": "PersistentVolumeClaim",
+        "metadata": {"name": name, "namespace": "default"},
+        "spec": {"storageClassName": "fast"},
+        "status": {"phase": phase, "capacity": {"storage": "1Gi"}},
+    }
+
+
+class TestStatefulPrerequisites:
+    def test_statefulset_detail_reports_identity_storage_and_retention(self, client, store, cluster_id):
+        store.put(STATEFULSET)  # the fake store assigns generation 1, as observed
+        url = f"{API}/clusters/{cluster_id}/resources/statefulsets/default/db"
+        detail = client.get(url).json()
+        stateful = detail["stateful"]
+        assert detail["rollout"]["state"] == "waiting" and "OnDelete" in detail["rollout"]["message"]
+        assert stateful["service"] == {"name": "db", "state": "missing"}
+        assert stateful["update_strategy"] == "OnDelete" and stateful["retention"] is None
+        assert [t["class_state"] for t in stateful["templates"]] == ["missing", "no_default"]
+        assert stateful["claims"] == []
+
+        service = {"apiVersion": "v1", "kind": "Service", "metadata": {"name": "db", "namespace": "default"}}
+        store.put({**service, "spec": {"clusterIP": "10.0.0.5", "selector": {"app": "db"}}})
+        assert client.get(url).json()["stateful"]["service"]["state"] == "not_headless"
+        store.put({**service, "spec": {"clusterIP": "None", "selector": {"app": "other"}}})
+        assert client.get(url).json()["stateful"]["service"]["state"] == "selector_mismatch"
+        store.put({**service, "spec": {"clusterIP": "None", "selector": {"app": "db"}}})
+        store.put(
+            {
+                "apiVersion": "storage.k8s.io/v1",
+                "kind": "StorageClass",
+                "metadata": {"name": "fast", "annotations": {"storageclass.kubernetes.io/is-default-class": "true"}},
+                "provisioner": "example.com/csi",
+            }
+        )
+        for name, phase in (
+            ("data-db-0", "Bound"),
+            ("data-db-3", "Bound"),
+            ("wal-db-0", "Pending"),
+            ("data-other-0", "Bound"),
+        ):
+            store.put(_claim(name, phase))
+        detail = client.get(url).json()
+        stateful = detail["stateful"]
+        assert stateful["service"]["state"] == "headless"
+        assert [(t["name"], t["class_state"], t["default_classes"]) for t in stateful["templates"]] == [
+            ("data", "present", []),
+            ("wal", "default", ["fast"]),
+        ]
+        claims = {c["name"]: c for c in stateful["claims"]}
+        assert sorted(claims) == ["data-db-0", "data-db-3", "wal-db-0"]  # unrelated StatefulSet's claim excluded
+        assert claims["data-db-3"]["beyond_replicas"] and not claims["data-db-0"]["beyond_replicas"]
+        assert claims["wal-db-0"]["phase"] == "Pending" and claims["data-db-0"]["capacity"] == "1Gi"
+        sources = detail["coverage"]["sources"]
+        assert (
+            sources["service"]["state"]
+            == sources["claims"]["state"]
+            == sources["storage_classes"]["state"]
+            == "complete"
+        )
+
+    def test_statefulset_prerequisite_reads_are_independent(self, client, store, cluster_id, monkeypatch):
+        store.put(STATEFULSET)
+        original_list, original_get = kclient.list_items, kclient.get_json
+
+        def list_items(api, path, *args, **kwargs):
+            if path.endswith("storageclasses"):
+                raise kclient.KubernetesAPIError("StorageClass access denied", http_status=403)
+            return original_list(api, path, *args, **kwargs)
+
+        def get_json(api, path, *args, **kwargs):
+            if "/services/" in path:
+                raise kclient.KubernetesAPIError("Service access denied", http_status=403)
+            return original_get(api, path, *args, **kwargs)
+
+        monkeypatch.setattr(kclient, "list_items", list_items)
+        monkeypatch.setattr(kclient, "get_json", get_json)
+        detail = client.get(f"{API}/clusters/{cluster_id}/resources/statefulsets/default/db").json()
+        sources = detail["coverage"]["sources"]
+        assert detail["coverage"]["partial"]
+        assert sources["storage_classes"]["state"] == sources["service"]["state"] == "unavailable"
+        assert sources["claims"]["state"] == "complete"
+        assert detail["stateful"]["service"]["state"] == "unavailable"
+        assert {t["class_state"] for t in detail["stateful"]["templates"]} == {"unknown"}
+
+    def test_daemonset_detail_reports_observed_rollout(self, client, store, cluster_id):
+        store.put(
+            {
+                "apiVersion": "apps/v1",
+                "kind": "DaemonSet",
+                "metadata": {"name": "agent", "namespace": "default"},
+                "spec": {
+                    "selector": {"matchLabels": {"app": "agent"}},
+                    "template": {"metadata": {"labels": {"app": "agent"}}},
+                },
+                "status": {"observedGeneration": 1, "desiredNumberScheduled": 0},
+            }
+        )
+        detail = client.get(f"{API}/clusters/{cluster_id}/resources/daemonsets/default/agent").json()
+        assert detail["rollout"]["state"] == "waiting" and "stateful" not in detail
+        assert detail["capabilities"]["scale"] is False

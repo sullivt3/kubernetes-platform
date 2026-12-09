@@ -303,7 +303,7 @@ A missing endpoint returns `404 not_found_in_cluster`; an available endpoint wit
 | Method | Path | Description |
 |---|---|---|
 | GET | `/resources/{kind}?namespace=` | Summaries with UID/version/owners, observation/coverage and `truncated`. |
-| GET | `/resources/{kind}/{namespace}/{name}` | `{kind, summary, object, yaml, events, capabilities}`, plus kind-specific fields such as deployment history and storage/network summaries. Secret values are `<redacted>`. |
+| GET | `/resources/{kind}/{namespace}/{name}` | `{kind, summary, object, yaml, events, capabilities}`, plus kind-specific fields such as deployment history and storage/network summaries. Deployments, StatefulSets and DaemonSets include `rollout` (`complete`, `progressing`, `failed`, `paused`, or `waiting` when OnDelete, a partition or zero eligible nodes leave the controller idle); StatefulSets add `stateful` (governing Service state, claim templates with StorageClass state, matching claims and retention), with `service`, `claims` and `storage_classes` coverage sources. Secret values are `<redacted>`. |
 | DELETE | `/resources/{kind}/{namespace}/{name}?confirm=<name>&expected_uid=&expected_resource_version=` | UID/version-guarded delete (204). |
 | POST | `/resources/{kind}/{namespace}/{name}/scale` | `{replicas, expected_target}` (deployments, statefulsets, replicasets). |
 | PUT | `/deployments/{namespace}/{name}/scaling-policy` | `{minimum, maximum, metric: "cpu"\|"memory", target_utilization, scale_down_stabilization_seconds?, expected_target, related_target?}` creates or updates an `autoscaling/v2` HPA; requests must exist on workload containers. |
