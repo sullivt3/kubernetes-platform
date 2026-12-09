@@ -100,6 +100,38 @@ class TestSummaries:
         complete = summaries.daemonset_rollout(ds(ready))
         assert complete["state"] == "complete" and "no longer match" in complete["message"]
 
+    def test_job_outcome_states(self) -> None:
+        def job(status=None, **spec):
+            return {"spec": {"completions": 2, "backoffLimit": 3, **spec}, "status": status or {}}
+
+        def cond(kind, reason="", message=""):
+            return {"conditions": [{"type": kind, "status": "True", "reason": reason, "message": message}]}
+
+        outcome = summaries.job_outcome
+        assert outcome(job()) == {"state": "pending", "message": "Waiting for the Job controller to start Pods"}
+        running = outcome(job({"startTime": "t", "active": 1, "succeeded": 1}))
+        assert running == {"state": "running", "message": "1 active, 1 of 2 succeeded"}
+        retrying = outcome(job({"startTime": "t", "failed": 2}))
+        assert retrying["state"] == "running" and "Waiting to retry after 2 failure(s)" in retrying["message"]
+        assert "2 of 3 retries used" in retrying["message"]
+        done = outcome(job({"startTime": "t", "succeeded": 2, **cond("Complete")}))
+        assert done == {"state": "succeeded", "message": "2 of 2 completion(s) succeeded"}
+        backoff = outcome(job({"failed": 4, **cond("Failed", "BackoffLimitExceeded")}))
+        assert backoff["state"] == "failed" and backoff["reason"] == "BackoffLimitExceeded"
+        assert backoff["message"] == "Retry limit reached: 4 failed Pod(s) with backoffLimit 3"
+        deadline = outcome(job(cond("Failed", "DeadlineExceeded"), activeDeadlineSeconds=60))
+        assert deadline["message"] == "Active deadline of 60s exceeded"
+        other = outcome(job(cond("Failed", "PodFailurePolicy", "Container exited with 42")))
+        assert other["message"] == "Container exited with 42"
+        finishing = outcome(job({"active": 1, **cond("FailureTarget", "BackoffLimitExceeded")}))
+        assert finishing["state"] == "running" and "remaining Pods are terminating" in finishing["message"]
+        assert outcome(job(cond("SuccessCriteriaMet")))["state"] == "running"
+        assert outcome(job({"startTime": "t"}, suspend=True))["state"] == "suspended"
+        assert outcome(job({"startTime": "t", **cond("Suspended")}))["state"] == "suspended"
+        # A "False" condition is not an outcome.
+        false = {"startTime": "t", "active": 1, "conditions": [{"type": "Failed", "status": "False"}]}
+        assert outcome(job(false))["state"] == "running"
+
     def test_rows(self) -> None:
         job = {
             "metadata": {"name": "j"},
@@ -1047,16 +1079,60 @@ class TestWorkloadApi:
                 }
             ),
         )
-        job = mutation(client, "POST", f"{API}/clusters/{cluster_id}/cronjobs/default/nightly/trigger").json()["job"]
+        cron_path = "/apis/batch/v1/namespaces/default/cronjobs/nightly"
+        store.objects[cron_path]["spec"]["jobTemplate"]["metadata"] = {
+            "labels": {"team": "data"},
+            "annotations": {"example.com/run": "report"},
+        }
+        triggered = mutation(client, "POST", f"{API}/clusters/{cluster_id}/cronjobs/default/nightly/trigger").json()
+        job = triggered["job"]
         created = store.objects[f"/apis/batch/v1/namespaces/default/jobs/{job}"]
+        cron_uid = store.objects[cron_path]["metadata"]["uid"]
+        assert triggered["uid"] == created["metadata"]["uid"] and triggered["namespace"] == "default"
+        assert triggered["owner"] == {"kind": "CronJob", "name": "nightly", "uid": cron_uid}
         assert created["metadata"]["ownerReferences"][0]["kind"] == "CronJob"
+        assert created["metadata"]["labels"] == {"team": "data"}
+        assert created["metadata"]["annotations"] == {
+            "example.com/run": "report",
+            "cronjob.kubernetes.io/instantiate": "manual",
+        }
         assert created["spec"]["template"]["spec"]["containers"][0]["image"] == "busybox"
+        # The new Job is pending until its controller starts it; acceptance is not success.
+        job_detail = client.get(f"{API}/clusters/{cluster_id}/resources/jobs/default/{job}").json()
+        assert job_detail["outcome"]["state"] == "pending"
         detail = client.get(f"{API}/clusters/{cluster_id}/resources/cronjobs/default/nightly").json()
         assert [j["name"] for j in detail["jobs"]] == [job]
-        mutation(
+        assert detail["jobs"][0]["outcome"]["state"] == "pending"
+        store.objects[cron_path]["status"] = {"active": [{"kind": "Job", "name": job}]}
+        suspended = mutation(
             client, "POST", f"{API}/clusters/{cluster_id}/cronjobs/default/nightly/suspend", json={"suspend": True}
+        ).json()
+        assert suspended == {"suspend": True, "active_jobs": [job]}  # running Jobs are reported, not stopped
+        assert store.objects[cron_path]["spec"]["suspend"] is True
+        assert f"/apis/batch/v1/namespaces/default/jobs/{job}" in store.objects
+        resumed = mutation(
+            client, "POST", f"{API}/clusters/{cluster_id}/cronjobs/default/nightly/suspend", json={"suspend": False}
+        ).json()
+        assert resumed["suspend"] is False and store.objects[cron_path]["spec"]["suspend"] is False
+        # Confirmed cleanup removes only the chosen run.
+        other = store.put(
+            {
+                "apiVersion": "batch/v1",
+                "kind": "Job",
+                "metadata": {
+                    "name": "nightly-28000000",
+                    "namespace": "default",
+                    "ownerReferences": [{"kind": "CronJob", "name": "nightly", "uid": cron_uid, "controller": True}],
+                },
+                "status": {"startTime": "t", "succeeded": 1, "conditions": [{"type": "Complete", "status": "True"}]},
+            }
         )
-        assert store.objects["/apis/batch/v1/namespaces/default/cronjobs/nightly"]["spec"]["suspend"] is True
+        url = f"{API}/clusters/{cluster_id}/resources/jobs/default/{job}"
+        assert mutation(client, "DELETE", url, params={"confirm": job}).status_code == 204
+        assert f"/apis/batch/v1/namespaces/default/jobs/{job}" not in store.objects
+        assert store.path_for(other) in store.objects and cron_path in store.objects
+        detail = client.get(f"{API}/clusters/{cluster_id}/resources/cronjobs/default/nightly").json()
+        assert [(j["name"], j["outcome"]["state"]) for j in detail["jobs"]] == [("nightly-28000000", "succeeded")]
 
     def test_logs(self, client: TestClient, store: FakeStore, cluster_id: str) -> None:
         store.logs["/api/v1/namespaces/default/pods/web-1/log"] = "line one\nline two\n"

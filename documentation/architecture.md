@@ -329,7 +329,7 @@ All node changes are audited (`node.cordon`, `node.labels`, `node.taints`, `node
   add-ons) stays in the orchestration engine.
   * Scale uses the `scale` subresource; restart patches `kubectl.kubernetes.io/restartedAt` on the pod template
     (as `kubectl rollout restart` does); rollback copies the pod template of the chosen revision's ReplicaSet back
-    onto the Deployment with a JSON patch; CronJob trigger creates a Job from `jobTemplate` with an owner reference.
+    onto the Deployment with a JSON patch; CronJob trigger creates a Job from `jobTemplate` with an owner reference and returns its identity and owner; suspend reports still-running Jobs, because it affects only future runs. Job outcome is derived from observed conditions/counts (`summaries.job_outcome`), not from the create response.
   * Deployment scaling policies create an `autoscaling/v2` HPA for CPU or memory utilization, with explicit replica
     bounds and scale-down stabilization. The Deployment detail view reads and edits the associated HPA.
   * Delete requires `confirm=<name>` (428 otherwise), as everywhere else.

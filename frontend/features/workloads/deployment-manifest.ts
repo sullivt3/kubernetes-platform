@@ -1,11 +1,11 @@
 // Pure manifest generation, parsing and validation for the shared Pod, Deployment,
-// ReplicaSet, StatefulSet and DaemonSet forms (unit tested). Edits start from the server's
+// ReplicaSet, StatefulSet, DaemonSet, Job and CronJob forms (unit tested). Edits start from the server's
 // cleaned object and change only declared form fields; every unrepresented field is
 // carried through unchanged.
 
 import { parse, stringify } from "yaml";
 
-export type WorkloadKind = "Pod" | "Deployment" | "ReplicaSet" | "StatefulSet" | "DaemonSet";
+export type WorkloadKind = "Pod" | "Deployment" | "ReplicaSet" | "StatefulSet" | "DaemonSet" | "Job" | "CronJob";
 type Raw = Record<string, unknown>;
 
 const DNS = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
@@ -81,11 +81,32 @@ export interface WorkloadInput {
   nodeSelector: KV[];
   tolerations: TolerationRow[];
   spreadAcrossNodes: boolean;
+  /** Job (or CronJob jobTemplate) run settings; "" leaves the Kubernetes default. */
+  completions: string;
+  parallelism: string;
+  backoffLimit: string;
+  activeDeadlineSeconds: string;
+  ttlSecondsAfterFinished: string;
+  completionMode: "NonIndexed" | "Indexed";
+  /** CronJob schedule settings. */
+  schedule: string;
+  timeZone: string;
+  concurrencyPolicy: "Allow" | "Forbid" | "Replace";
+  startingDeadlineSeconds: string;
+  successfulJobsHistoryLimit: string;
+  failedJobsHistoryLimit: string;
+  suspend: boolean;
   /** Optional companion Service on create: Deployment ClusterIP/NodePort/LoadBalancer; StatefulSet Headless. */
   service: "none" | "ClusterIP" | "NodePort" | "LoadBalancer" | "Headless";
 }
 
-export const API_VERSION: Record<WorkloadKind, string> = { Pod: "v1", Deployment: "apps/v1", ReplicaSet: "apps/v1", StatefulSet: "apps/v1", DaemonSet: "apps/v1" };
+export const API_VERSION: Record<WorkloadKind, string> = { Pod: "v1", Deployment: "apps/v1", ReplicaSet: "apps/v1", StatefulSet: "apps/v1", DaemonSet: "apps/v1", Job: "batch/v1", CronJob: "batch/v1" };
+/** Run-to-completion kinds: their Pods restart OnFailure or Never and the Job controller owns the selector. */
+export const isBatch = (kind: WorkloadKind) => kind === "Job" || kind === "CronJob";
+/** Controllers whose selector the form edits. */
+export const hasSelector = (kind: WorkloadKind) => kind === "Deployment" || kind === "ReplicaSet" || kind === "StatefulSet" || kind === "DaemonSet";
+/** CronJob timeZone is served from Kubernetes 1.25 (beta, on by default) and GA in 1.27. */
+export const TIME_ZONE_MIN_MINOR = 25;
 /** Kinds with a replica count (DaemonSets follow eligible nodes instead). */
 export const hasReplicas = (kind: WorkloadKind) => kind === "Deployment" || kind === "ReplicaSet" || kind === "StatefulSet";
 /** Pod names are `<name>-<ordinal>` and revision labels `<name>-<hash>`, both ≤63 characters. */
@@ -115,7 +136,9 @@ export function newWorkload(kind: WorkloadKind, namespace = "default"): Workload
     kind, name: "", namespace, labels: [], annotations: [], selector: [], templateLabels: [], templateAnnotations: [],
     replicas: kind === "Pod" || kind === "StatefulSet" ? 1 : 2, strategy: "RollingUpdate", maxSurge: "", maxUnavailable: "",
     partition: "", minReadySeconds: "", serviceName: "", podManagementPolicy: "OrderedReady", claimTemplates: [], retainOnDelete: "", retainOnScale: "",
-    restartPolicy: "Always", containers: [container], volumes: [], pullSecrets: "", serviceAccountName: "",
+    completions: "", parallelism: "", backoffLimit: "", activeDeadlineSeconds: "", ttlSecondsAfterFinished: "", completionMode: "NonIndexed",
+    schedule: "", timeZone: "", concurrencyPolicy: "Allow", startingDeadlineSeconds: "", successfulJobsHistoryLimit: "", failedJobsHistoryLimit: "", suspend: false,
+    restartPolicy: isBatch(kind) ? "Never" : "Always", containers: [container], volumes: [], pullSecrets: "", serviceAccountName: "",
     nodeSelector: [], tolerations: [], spreadAcrossNodes: kind === "Deployment" || kind === "ReplicaSet" || kind === "StatefulSet",
     service: kind === "Deployment" ? "ClusterIP" : kind === "StatefulSet" ? "Headless" : "none",
   };
@@ -236,7 +259,10 @@ function isSpreadConstraint(value: unknown): boolean {
     && Object.keys(selector).length === 1 && isObj(selector.matchLabels);
 }
 
+const JOB_MANAGED = ["completions", "parallelism", "backoffLimit", "activeDeadlineSeconds", "ttlSecondsAfterFinished", "completionMode", "template", "selector"];
 const SPEC_MANAGED: Partial<Record<WorkloadKind, string[]>> = {
+  Job: JOB_MANAGED,
+  CronJob: ["schedule", "timeZone", "concurrencyPolicy", "startingDeadlineSeconds", "successfulJobsHistoryLimit", "failedJobsHistoryLimit", "suspend", "jobTemplate"],
   StatefulSet: ["replicas", "selector", "template", "serviceName", "podManagementPolicy", "updateStrategy", "minReadySeconds", "volumeClaimTemplates", "persistentVolumeClaimRetentionPolicy"],
   DaemonSet: ["selector", "template", "updateStrategy", "minReadySeconds"],
 };
@@ -246,7 +272,8 @@ export function parseWorkload(object: Raw): { input: WorkloadInput; preserved: s
   const kind = object.kind as WorkloadKind;
   const meta = obj(object.metadata);
   const spec = obj(object.spec);
-  const template = kind === "Pod" ? object : obj(spec.template);
+  const jobSpec = kind === "Job" ? spec : kind === "CronJob" ? obj(obj(spec.jobTemplate).spec) : {};
+  const template = kind === "Pod" ? object : isBatch(kind) ? obj(jobSpec.template) : obj(spec.template);
   const podMeta = obj(template.metadata);
   const podSpec = obj((template as Raw).spec);
   const strategy = obj(kind === "StatefulSet" || kind === "DaemonSet" ? spec.updateStrategy : spec.strategy);
@@ -267,7 +294,16 @@ export function parseWorkload(object: Raw): { input: WorkloadInput; preserved: s
     claimTemplates: arr(spec.volumeClaimTemplates).map(parseClaim),
     retainOnDelete: (str(retention.whenDeleted) || "") as WorkloadInput["retainOnDelete"],
     retainOnScale: (str(retention.whenScaled) || "") as WorkloadInput["retainOnScale"],
-    restartPolicy: (str(podSpec.restartPolicy) || "Always") as WorkloadInput["restartPolicy"],
+    restartPolicy: (str(podSpec.restartPolicy) || (isBatch(kind) ? "Never" : "Always")) as WorkloadInput["restartPolicy"],
+    completions: str(jobSpec.completions), parallelism: str(jobSpec.parallelism), backoffLimit: str(jobSpec.backoffLimit),
+    activeDeadlineSeconds: str(jobSpec.activeDeadlineSeconds), ttlSecondsAfterFinished: str(jobSpec.ttlSecondsAfterFinished),
+    completionMode: jobSpec.completionMode === "Indexed" ? "Indexed" : "NonIndexed",
+    schedule: kind === "CronJob" ? str(spec.schedule) : "", timeZone: kind === "CronJob" ? str(spec.timeZone) : "",
+    concurrencyPolicy: spec.concurrencyPolicy === "Forbid" || spec.concurrencyPolicy === "Replace" ? spec.concurrencyPolicy : "Allow",
+    startingDeadlineSeconds: kind === "CronJob" ? str(spec.startingDeadlineSeconds) : "",
+    successfulJobsHistoryLimit: kind === "CronJob" ? str(spec.successfulJobsHistoryLimit) : "",
+    failedJobsHistoryLimit: kind === "CronJob" ? str(spec.failedJobsHistoryLimit) : "",
+    suspend: kind === "CronJob" && spec.suspend === true,
     containers: arr(podSpec.containers).map(parseContainer),
     volumes: arr(podSpec.volumes).map(parseVolume),
     pullSecrets: arr(podSpec.imagePullSecrets).map((s) => str(obj(s).name)).filter(Boolean).join(", "),
@@ -279,7 +315,7 @@ export function parseWorkload(object: Raw): { input: WorkloadInput; preserved: s
   };
   const preserved: string[] = [];
   const note = (count: number, text: string) => count && preserved.push(`${count} ${text}`);
-  const podManaged = new Set(["containers", "volumes", "imagePullSecrets", "serviceAccountName", "serviceAccount", "nodeSelector", "tolerations", "topologySpreadConstraints", ...(kind === "Pod" ? ["restartPolicy"] : [])]);
+  const podManaged = new Set(["containers", "volumes", "imagePullSecrets", "serviceAccountName", "serviceAccount", "nodeSelector", "tolerations", "topologySpreadConstraints", ...(kind === "Pod" || isBatch(kind) ? ["restartPolicy"] : [])]);
   const containerManaged = new Set(["name", "image", "imagePullPolicy", "command", "args", "ports", "env", "envFrom", "resources", "startupProbe", "readinessProbe", "livenessProbe", "volumeMounts"]);
   const advancedPod = Object.keys(podSpec).filter((k) => !podManaged.has(k));
   if (advancedPod.length) preserved.push(`Pod spec fields: ${advancedPod.join(", ")}`);
@@ -289,6 +325,10 @@ export function parseWorkload(object: Raw): { input: WorkloadInput; preserved: s
   const specManaged = SPEC_MANAGED[kind];
   const advancedSpec = specManaged ? Object.keys(spec).filter((k) => !specManaged.includes(k)) : [];
   if (advancedSpec.length) preserved.push(`${kind} spec fields: ${advancedSpec.join(", ")}`);
+  if (kind === "CronJob") {
+    const extra = Object.keys(jobSpec).filter((k) => !JOB_MANAGED.includes(k));
+    if (extra.length) preserved.push(`Job template fields: ${extra.join(", ")}`);
+  }
   if (kind === "StatefulSet") {
     const rollingExtra = Object.keys(rolling).filter((k) => k !== "partition");
     if (rollingExtra.length) preserved.push(`rolling update settings: ${rollingExtra.join(", ")}`);
@@ -405,7 +445,7 @@ function buildPodSpec(f: WorkloadInput, base: Raw | undefined, spreadLabels: Rec
   const volumes = f.volumes.filter((v) => v.name).map(buildVolume);
   return assign(raw, {
     containers: f.containers.map(buildContainer),
-    restartPolicy: f.kind === "Pod" ? f.restartPolicy : raw.restartPolicy,
+    restartPolicy: f.kind === "Pod" || isBatch(f.kind) ? f.restartPolicy : raw.restartPolicy,
     volumes,
     imagePullSecrets: pullSecrets.map((name) => oldPull.find((s) => s.name === name) ?? { name }),
     serviceAccountName: f.serviceAccountName.trim(),
@@ -433,6 +473,7 @@ export function buildWorkloadObject(f: WorkloadInput, base?: Raw): Raw {
       spec: buildPodSpec(f, obj(original.spec), labels),
     });
   }
+  if (isBatch(f.kind)) return buildBatch(f, original);
   const spec = obj(original.spec);
   const template = obj(spec.template);
   const selector = assign(obj(spec.selector), { matchLabels: kvMap(f.selector) });
@@ -475,6 +516,40 @@ export function buildWorkloadObject(f: WorkloadInput, base?: Raw): Raw {
     apiVersion: "apps/v1", kind: f.kind,
     metadata: buildMetadata(obj(original.metadata), f.name, f.namespace, f.labels, f.annotations),
     spec: assign(spec, managed),
+  });
+}
+
+/** Job, or CronJob with its jobTemplate; the Job controller generates the selector. */
+function buildBatch(f: WorkloadInput, original: Raw): Raw {
+  const spec = obj(original.spec);
+  const jobBase = f.kind === "Job" ? spec : obj(obj(spec.jobTemplate).spec);
+  const template = obj(jobBase.template);
+  const jobSpec = assign(jobBase, {
+    completions: num(f.completions),
+    parallelism: num(f.parallelism),
+    backoffLimit: num(f.backoffLimit),
+    activeDeadlineSeconds: num(f.activeDeadlineSeconds),
+    ttlSecondsAfterFinished: num(f.ttlSecondsAfterFinished),
+    completionMode: keepDefault(f.completionMode, "NonIndexed", jobBase.completionMode),
+    template: assign(template, {
+      metadata: assign(obj(template.metadata), { labels: kvMap(f.templateLabels), annotations: kvMap(f.templateAnnotations) }),
+      spec: buildPodSpec(f, obj(template.spec), {}),
+    }),
+  });
+  const metadata = buildMetadata(obj(original.metadata), f.name, f.namespace, f.labels, f.annotations);
+  if (f.kind === "Job") return assign(original, { apiVersion: "batch/v1", kind: "Job", metadata, spec: jobSpec });
+  return assign(original, {
+    apiVersion: "batch/v1", kind: "CronJob", metadata,
+    spec: assign(spec, {
+      schedule: f.schedule.trim(),
+      timeZone: f.timeZone.trim(),
+      concurrencyPolicy: keepDefault(f.concurrencyPolicy, "Allow", spec.concurrencyPolicy),
+      startingDeadlineSeconds: num(f.startingDeadlineSeconds),
+      successfulJobsHistoryLimit: num(f.successfulJobsHistoryLimit),
+      failedJobsHistoryLimit: num(f.failedJobsHistoryLimit),
+      suspend: keepDefault(f.suspend, false, spec.suspend),
+      jobTemplate: assign(obj(spec.jobTemplate), { spec: jobSpec }),
+    }),
   });
 }
 
@@ -547,7 +622,47 @@ function validateKVs(label: string, rows: KV[], errors: string[], labels: boolea
   if (labels && rows.some((r) => r.key && !LABEL_VALUE.test(r.value))) errors.push(`${label}: values must be ≤63 alphanumeric characters, '-', '_' or '.'`);
 }
 
-export function validateWorkload(f: WorkloadInput, editing = false): string[] {
+const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+const DAYS = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+const CRON_MACROS = ["@yearly", "@annually", "@monthly", "@weekly", "@daily", "@midnight", "@hourly"];
+const CRON_FIELDS: [string, number, number, string[] | null, number][] = [
+  ["minute", 0, 59, null, 0], ["hour", 0, 23, null, 0], ["day of month", 1, 31, null, 0], ["month", 1, 12, MONTHS, 1], ["day of week", 0, 7, DAYS, 0],
+];
+
+function cronFieldValid(text: string, min: number, max: number, names: string[] | null, offset: number, wildcard: boolean): boolean {
+  const value = (v: string) => { const i = names ? names.indexOf(v.toUpperCase()) : -1; return i >= 0 ? i + offset : /^\d+$/.test(v) ? Number(v) : NaN; };
+  return text.split(",").every((part) => {
+    const [range, step, ...rest] = part.split("/");
+    if (rest.length || (step !== undefined && (!/^\d+$/.test(step) || Number(step) === 0))) return false;
+    if (range === "*" || (wildcard && range === "?")) return true;
+    const [a, b, ...more] = range.split("-");
+    if (more.length || a === "") return false;
+    const lo = value(a), hi = b === undefined ? lo : value(b);
+    return Number.isInteger(lo) && Number.isInteger(hi) && lo >= min && hi <= max && lo <= hi;
+  });
+}
+
+/** A CronJob schedule error, or null: five cron fields (names allowed for month/day) or a supported macro. */
+export function cronScheduleError(schedule: string): string | null {
+  const text = schedule.trim();
+  if (!text) return "Schedule is required (five cron fields, e.g. 0 3 * * *)";
+  if (/^(CRON_)?TZ=/i.test(text)) return "Put the time zone in the Time zone field; TZ= or CRON_TZ= in the schedule is not supported";
+  if (text.startsWith("@")) return CRON_MACROS.includes(text) ? null : `Unsupported schedule macro; use one of ${CRON_MACROS.join(", ")}`;
+  const fields = text.split(/\s+/);
+  if (fields.length !== 5) return `A schedule has five fields (minute hour day-of-month month day-of-week); found ${fields.length}`;
+  const bad = fields.map((field, i) => (cronFieldValid(field, CRON_FIELDS[i][1], CRON_FIELDS[i][2], CRON_FIELDS[i][3], CRON_FIELDS[i][4], i === 2 || i === 4) ? null : CRON_FIELDS[i][0])).filter(Boolean);
+  return bad.length ? `Invalid ${bad.join(", ")} in schedule` : null;
+}
+
+/** Major/minor from a reported Kubernetes version such as v1.31.4, or null. */
+export function kubernetesMinor(version: string | null | undefined): number | null {
+  const match = /^v?(\d+)\.(\d+)/.exec(version ?? "");
+  return match && match[1] === "1" ? Number(match[2]) : null;
+}
+
+export interface ValidationContext { kubernetesVersion?: string | null }
+
+export function validateWorkload(f: WorkloadInput, editing = false, context: ValidationContext = {}): string[] {
   const errors: string[] = [];
   const controller = f.kind !== "Pod";
   if (!DNS.test(f.name)) errors.push("Name: lowercase letters, digits and '-' (max 63)");
@@ -558,11 +673,30 @@ export function validateWorkload(f: WorkloadInput, editing = false): string[] {
   if (strategies && !strategies.includes(f.strategy)) errors.push(`Update strategy must be ${strategies.join(" or ")}`);
   if ((f.kind === "StatefulSet" || f.kind === "DaemonSet") && !intField(f.minReadySeconds, 0)) errors.push("Minimum ready seconds must be a whole number");
   if (f.kind === "Pod" && !["Always", "OnFailure", "Never"].includes(f.restartPolicy)) errors.push("Restart policy must be Always, OnFailure or Never");
+  if (isBatch(f.kind)) {
+    if (!["OnFailure", "Never"].includes(f.restartPolicy)) errors.push("Job Pods restart OnFailure or Never (Always is not allowed)");
+    if (!intField(f.completions, 1) || !intField(f.parallelism, 0) || !intField(f.backoffLimit, 0) || !intField(f.activeDeadlineSeconds, 1) || !intField(f.ttlSecondsAfterFinished, 0)) {
+      errors.push("Completions (≥1), parallelism, retry limit and TTL (≥0) and active deadline (≥1 s) must be whole numbers");
+    }
+    if (f.completionMode === "Indexed" && !f.completions) errors.push("Indexed completion mode needs a completions count");
+  }
+  if (f.kind === "CronJob") {
+    const scheduleError = cronScheduleError(f.schedule);
+    if (scheduleError) errors.push(scheduleError);
+    const zone = f.timeZone.trim();
+    if (zone) {
+      const minor = kubernetesMinor(context.kubernetesVersion);
+      if (zone === "Local" || !/^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+)*$/.test(zone)) errors.push("Time zone must be an IANA name such as Etc/UTC or Europe/Berlin");
+      else if (minor !== null && minor < TIME_ZONE_MIN_MINOR) errors.push(`Time zone needs Kubernetes 1.${TIME_ZONE_MIN_MINOR} or later; this cluster reports ${context.kubernetesVersion}. Leave it empty to use the controller's time zone`);
+    }
+    if (!intField(f.startingDeadlineSeconds, 0) || !intField(f.successfulJobsHistoryLimit, 0) || !intField(f.failedJobsHistoryLimit, 0)) errors.push("Starting deadline and history limits must be whole numbers");
+    if (!["Allow", "Forbid", "Replace"].includes(f.concurrencyPolicy)) errors.push("Concurrency policy must be Allow, Forbid or Replace");
+  }
   validateKVs("Labels", f.labels, errors, true);
   validateKVs("Annotations", f.annotations, errors, false);
   validateKVs(controller ? "Pod template labels" : "Pod labels", f.templateLabels, errors, true);
   validateKVs(controller ? "Pod template annotations" : "Pod annotations", f.templateAnnotations, errors, false);
-  if (controller) {
+  if (hasSelector(f.kind)) {
     validateKVs("Selector", f.selector, errors, true);
     const selector = f.selector.filter((s) => s.key);
     if (!selector.length && !editing) errors.push("Selector needs at least one label");
@@ -650,6 +784,15 @@ export function immutableChanges(base: Raw, next: Raw): string[] {
   const bs = obj(base.spec), ns = obj(next.spec);
   if (base.kind === "Deployment" || base.kind === "ReplicaSet" || base.kind === "DaemonSet") {
     if (!same(bs.selector, ns.selector)) changes.push("spec.selector");
+    return changes;
+  }
+  if (base.kind === "CronJob") return changes; // every CronJob spec field can change; existing Jobs keep theirs
+  if (base.kind === "Job") {
+    // Job selectors, Pod templates and completion settings are fixed once created; only
+    // parallelism, deadlines, retry limit, TTL and suspension can change.
+    for (const key of ["selector", "manualSelector", "template", "completionMode", "podFailurePolicy", "backoffLimitPerIndex", "managedBy", "successPolicy"]) if (!same(bs[key], ns[key])) changes.push(`spec.${key}`);
+    const elastic = ns.completionMode === "Indexed" && ns.completions === ns.parallelism;
+    if (!same(bs.completions, ns.completions) && !elastic) changes.push("spec.completions");
     return changes;
   }
   if (base.kind === "StatefulSet") {

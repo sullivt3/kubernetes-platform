@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 
 import { StatusPill } from "@/components/common/status";
 import { PodStatusBadge } from "@/features/kubernetes/shared";
-import type { ResourceKind, ResourceRow, Rollout } from "@/lib/api/workloads";
+import type { JobOutcome, ResourceKind, ResourceRow, Rollout } from "@/lib/api/workloads";
 import { formatAge } from "@/lib/format";
 
 export interface Column {
@@ -41,6 +41,11 @@ const bindingColumns: Column[] = [
   { header: "Subjects", cell: (r) => s(r.subject_count) },
   age,
 ];
+
+const OUTCOME_TONE = { succeeded: "success", failed: "danger", running: "info", pending: "neutral", suspended: "warning" } as const;
+export function JobOutcomeBadge({ outcome }: { outcome: JobOutcome }) {
+  return <StatusPill tone={OUTCOME_TONE[outcome.state] ?? "neutral"}>{outcome.state}</StatusPill>;
+}
 
 export function RolloutBadge({ rollout }: { rollout?: Rollout }) {
   if (!rollout) return <>—</>;
@@ -111,7 +116,7 @@ export const KIND_CONFIG: Record<ResourceKind, KindConfig> = {
     kind: "jobs", title: "Jobs", singular: "Job", eyebrow: "Workloads",
     description: "Run-to-completion workloads.",
     columns: [
-      { header: "Status", cell: (r) => <StatusPill tone={r.status === "Complete" ? "success" : r.status === "Failed" ? "danger" : "info"}>{s(r.status)}</StatusPill> },
+      { header: "Outcome", cell: (r) => r.outcome ? <JobOutcomeBadge outcome={r.outcome as JobOutcome} /> : <StatusPill tone={r.status === "Complete" ? "success" : r.status === "Failed" ? "danger" : "info"}>{s(r.status)}</StatusPill> },
       { header: "Completions", cell: (r) => s(r.completions) },
       { header: "Owner", cell: (r) => mono(r.owner) },
       age,

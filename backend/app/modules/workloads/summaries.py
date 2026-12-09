@@ -134,6 +134,54 @@ def daemonset_rollout(ds: Obj) -> Obj:
     return {"state": "complete", "message": f"{available} of {desired} pods available{suffix}"}
 
 
+def job_outcome(job: Obj) -> Obj:
+    """Observed Job outcome. Accepting a Job is not success: only Kubernetes conditions are.
+
+    ``pending`` covers the delay before the Job controller records a start; ``running``
+    includes retries between attempts and a decided-but-finishing outcome.
+    """
+    spec, status = job.get("spec") or {}, job.get("status") or {}
+    conditions = {c.get("type"): c for c in status.get("conditions") or [] if c.get("status") == "True"}
+    succeeded, failed, active = status.get("succeeded", 0), status.get("failed", 0), status.get("active", 0)
+    completions = spec.get("completions", 1)
+    backoff = spec.get("backoffLimit", 6)
+    if "Complete" in conditions:
+        return {"state": "succeeded", "message": f"{succeeded} of {completions} completion(s) succeeded"}
+    if "Failed" in conditions:
+        condition = conditions["Failed"]
+        reason = condition.get("reason") or "Failed"
+        if reason == "BackoffLimitExceeded":
+            message = f"Retry limit reached: {failed} failed Pod(s) with backoffLimit {backoff}"
+        elif reason == "DeadlineExceeded":
+            message = f"Active deadline of {spec.get('activeDeadlineSeconds')}s exceeded"
+        else:
+            message = condition.get("message") or reason
+        return {"state": "failed", "reason": reason, "message": message}
+    if "FailureTarget" in conditions:
+        reason = conditions["FailureTarget"].get("reason") or "Failed"
+        return {
+            "state": "running",
+            "reason": reason,
+            "message": f"Failure decided ({reason}); remaining Pods are terminating",
+        }
+    if "SuccessCriteriaMet" in conditions:
+        return {"state": "running", "message": "Success criteria met; remaining Pods are finishing"}
+    if spec.get("suspend") or "Suspended" in conditions:
+        return {
+            "state": "suspended",
+            "message": f"Suspended: {active} active, {succeeded} succeeded; no new Pods start",
+        }
+    if not status.get("startTime") and not active:
+        return {"state": "pending", "message": "Waiting for the Job controller to start Pods"}
+    retries = f"; {failed} of {backoff} retries used" if failed else ""
+    if not active and failed:
+        return {"state": "running", "message": f"Waiting to retry after {failed} failure(s) (backoff){retries}"}
+    return {
+        "state": "running",
+        "message": f"{active} active, {succeeded} of {completions} succeeded{retries}",
+    }
+
+
 # --------------------------------------------------------------------------- rows
 
 
@@ -200,6 +248,7 @@ def summarize(key: str, obj: Obj) -> Obj:
             finished=status.get("completionTime"),
             owner=_owner(obj),
             images=_images(spec.get("template") or {}),
+            outcome=job_outcome(obj),
         )
     elif key == "cronjobs":
         row.update(
@@ -209,6 +258,7 @@ def summarize(key: str, obj: Obj) -> Obj:
             active=len(status.get("active") or []),
             last_schedule=status.get("lastScheduleTime"),
             last_success=status.get("lastSuccessfulTime"),
+            concurrency=spec.get("concurrencyPolicy", "Allow"),
             images=_images(((spec.get("jobTemplate") or {}).get("spec") or {}).get("template")),
         )
     elif key == "services":

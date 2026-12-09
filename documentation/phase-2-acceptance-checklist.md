@@ -7,7 +7,9 @@ in `53cb885`, the Step 2 implementation baseline.
 **Step 2: complete — core resource workspace consistency and bounded validation recorded below.**
 **Step 3: complete — server-bound reviews, guarded direct mutations and bounded validation recorded below.**
 **Step 4: complete — shared Pod/Deployment/ReplicaSet forms, lossless edits and owner acknowledgement recorded below.**
-**Steps 5–14: unstarted. Phase 2 functional acceptance remains open.**
+**Step 5: complete — StatefulSet/DaemonSet forms and observed rollout recorded below (04d pending Step 13).**
+**Step 6: complete — Job/CronJob forms, run feedback and observed outcomes recorded below.**
+**Steps 7–14: unstarted. Phase 2 functional acceptance remains open.**
 
 Thomas authorized establishing this checklist. This step inspected source and
 existing tests; it did not implement application behavior, execute those tests,
@@ -36,7 +38,7 @@ records bounded live validation; Step 14 reconciles the final evidence matrix.
 | P2-02 YAML and mutation contract / YAML editor + all mutation paths | [Apply](../backend/app/modules/kubernetes/apply.py), [routes](../backend/app/api/routes/workloads.py), [review UI](../frontend/features/workloads/yaml-apply.tsx); plan/apply/action tests | Step 3: server/browser guarantees, ownership policy, concurrency, sensitive diffs and multi-object outcomes |
 | P2-03 Pods, Deployments, ReplicaSets / original + forms carryover | [Shared form](../frontend/features/workloads/deployment-form.tsx), [builder/parser](../frontend/features/workloads/deployment-manifest.ts), [frontend tests](../frontend/tests/workloads.test.ts) | Step 4 (complete): shared multi-container form, direct Pod/standalone ReplicaSet, lossless edits and ownership handling |
 | P2-04 StatefulSets, DaemonSets / original + forms carryover | [Shared form](../frontend/features/workloads/deployment-form.tsx), [builder/parser](../frontend/features/workloads/deployment-manifest.ts), [rollout/prerequisites](../backend/app/modules/workloads/service.py) | Step 5 (04a–04c complete): StatefulSet/DaemonSet forms, observed rollout and storage/service prerequisites; 04d real PVC evidence pending Step 13 |
-| P2-05 Jobs, CronJobs / original + forms carryover | Service and trigger/suspend tests | Step 6: forms, immutable templates, execution feedback and schedule support |
+| P2-05 Jobs, CronJobs / original + forms carryover | [Shared form](../frontend/features/workloads/deployment-form.tsx), [builder/schedule validation](../frontend/features/workloads/deployment-manifest.ts), [outcome/trigger/suspend](../backend/app/modules/workloads/service.py) | Step 6 (05a–05d complete): Job/CronJob forms, schedule/timeZone validation, trigger identity, suspend scope, observed outcomes and template immutability |
 | P2-06 Services / original + forms carryover | Deployment builder optional Service and resource detail | Step 7: standalone/shared form, allocated fields and actual endpoints |
 | P2-07 ConfigMaps, Secrets / original + forms carryover | Service redaction/reveal, edit cleaning, Secret tests | Step 8: common forms, explicit key intent and sensitive editing/review |
 | P2-08 Explorer backend / generic API carryover | Apply discovery; [CRD service](../backend/app/modules/kubernetes/custom_resources.py), [CRD tests](../backend/tests/test_custom_resources.py) | Step 9: served catalog, bounded access and policy parity; discovery resolution alone is insufficient |
@@ -221,10 +223,10 @@ mapping and Step 13 supplies live evidence where the gate below requires it.
 
 ### P2-05 Batch workloads — Step 6
 
-- [ ] **05a:** Job/CronJob forms generate all required common/batch fields; invalid schedules, policies and unsupported timeZone fail clearly.
-- [ ] **05b:** Trigger-now returns the created Job identity/owner; suspend/resume affects future scheduling and cannot imply an existing Job was stopped.
-- [ ] **05c:** Running, succeeded, failed, retry/deadline and delayed observation states are tested; API success alone is not Job success.
-- [ ] **05d:** Existing Job template immutability, CronJob future-template edits and confirmed cleanup preserve unrelated runs/resources.
+- [x] **05a:** Job/CronJob forms generate all required common/batch fields; invalid schedules, policies and unsupported timeZone fail clearly.
+- [x] **05b:** Trigger-now returns the created Job identity/owner; suspend/resume affects future scheduling and cannot imply an existing Job was stopped.
+- [x] **05c:** Running, succeeded, failed, retry/deadline and delayed observation states are tested; API success alone is not Job success.
+- [x] **05d:** Existing Job template immutability, CronJob future-template edits and confirmed cleanup preserve unrelated runs/resources.
 
 ### P2-06 Services — Step 7
 
@@ -334,19 +336,19 @@ for inspection. A maintained browser acceptance runner must label fake vs real d
 
 ## Closure boundary and next authorized work
 
-Steps 1–5 are complete: the acceptance contract, four core-workspace criteria, four
-shared-mutation criteria, four shared-container-form criteria and three StatefulSet/
-DaemonSet criteria have mapped evidence below. P2-04d (real PVC persistence) waits for
-the Step 13 live gate. The other 41 criteria remain unchecked, including features with
-existing foundations. The next proposed step is Step 6, Job and CronJob forms;
-**do not begin it without Thomas's instruction**.
+Steps 1–6 are complete: the acceptance contract, four core-workspace criteria, four
+shared-mutation criteria, four shared-container-form criteria, three StatefulSet/
+DaemonSet criteria and four batch-workload criteria have mapped evidence below. P2-04d
+(real PVC persistence) waits for the Step 13 live gate. The other 37 criteria remain
+unchecked, including features with existing foundations. The next proposed step is
+Step 7, Service forms; **do not begin it without Thomas's instruction**.
 
 Phase 1 stays closed under its existing contract. Full OpenAPI/operator-specific
 wizards, arbitrary auth plugins, new infrastructure/providers/controllers, writable
 Command Center profiles, storage migration/Velero restore qualification, notifications,
 physical HA certification and production release gates are separate. Independent
 backup replication remains deferred and validated backup schedules remain paused.
-No commit or push is included in Step 4.
+Step 6 was committed and pushed to branch `claude` on instruction; it is not merged.
 
 ## Step 2 completion evidence — December 8, 2026
 
@@ -642,3 +644,109 @@ Live-drill scripts and the mutating OIDC harness were deliberately not run.
 API, worker/beat and backup schedules were untouched. No live Fedora workload mutation/
 drill, access grant, dependency or migration change is included. P2-04d and the real
 StatefulSet Pod-recreation evidence belong to Step 13.
+
+## Step 6 completion evidence — December 9, 2026
+
+Implemented P2-05a–05d on branch `claude` (committed and pushed on instruction). The shared form was extended
+in place: new create routes are `/workloads/jobs/new` and `/workloads/cronjobs/new`
+(permission `clusters.write`); list headers offer **New Job**/**New CronJob**, and
+existing objects of both kinds gain the **Edit form** tab for users who can write.
+
+**Job fields.** The shared Pod template with restart policy Never (default) or
+OnFailure (Always is refused), completions, parallelism, NonIndexed/Indexed completion
+(Indexed needs completions), retry limit (`backoffLimit`), active deadline and TTL after
+finished, with text that a run succeeds only when the stated completions succeed and
+that TTL deletion removes the Job, its Pods and their logs. The controller-generated
+selector is not asked for. **CronJob fields.** The same Job template under
+`jobTemplate`, plus schedule, time zone, concurrency (Allow/Forbid/Replace), starting
+deadline (with a warning below 10 s), successful/failed history limits and suspend;
+the form says CronJob schedules are separate from platform workflow schedules. Defaults
+the server adds (`completionMode`, `concurrencyPolicy`, `suspend`) are written only when
+chosen or already present, so unchanged edits produce no diff.
+
+**Schedule validation.** Five fields with ranges, non-zero steps, lists, month/day
+names and `?` in the day fields, or one of the supported macros; unsupported macros
+and `TZ=`/`CRON_TZ=` prefixes are refused with the failing field named. `timeZone` must
+be an IANA name (not `Local`); it is refused below Kubernetes 1.25 when the cluster
+version is known, and left to the strict server dry run when it is not, which the form
+states.
+
+**Immutability.** Job edits may change parallelism, active deadline, retry limit, TTL,
+suspend and metadata; the selector, Pod template, completion mode, Pod failure/success
+policies, per-index retry limit, `managedBy` and completions (except an elastic Indexed
+Job keeping completions equal to parallelism) are refused with "create a new Job (to
+change future scheduled runs, edit the CronJob)", never recreated. Every CronJob spec
+field is mutable; the edit note says changes apply to runs created afterwards and
+existing Jobs keep their template.
+
+**Observed outcome (backend).** `summaries.job_outcome` derives `pending`, `running`
+(including retry back-off and `FailureTarget`/`SuccessCriteriaMet` while Pods finish),
+`succeeded`, `failed` (retry limit with failed count and `backoffLimit`, active
+deadline, or the condition reason) and `suspended` from True conditions and counts. The
+Jobs list row and Job detail carry `outcome`; CronJob rows add `concurrency`. Run now
+copies the template's labels and annotations, adds `cronjob.kubernetes.io/instantiate:
+manual`, and returns the created Job's name, namespace, UID and CronJob owner. Suspend
+and resume return `active_jobs`, the runs that keep going.
+
+**UI wording.** Applying a Job or CronJob says Kubernetes accepted it and that this is
+not a successful run. The Job panel shows the outcome with its message, Pod counts,
+retries used against the limit, deadline, start/finish/duration, automatic cleanup and
+a hint while pending. The CronJob panel shows schedule, concurrency, last scheduled/
+successful time, running Jobs and history, and states that suspending never stops a
+running Job. Run now links to the created Job with its owner; the suspend toast names
+any Jobs that continue. The CronJob Jobs tab shows each run's outcome badge. Delete
+text says a Job's Pods and logs go but other runs stay, and that a CronJob's Jobs and
+their Pods are garbage-collected.
+
+Evidence for **05a**: unit tests build a Job and a CronJob with every batch field,
+validate restart policy, integers, Indexed completions, schedules (valid ranges,
+names, macros; invalid fields, zero steps, unknown macros, `TZ=` prefixes), time zones
+and the version gate, and round-trip live-shaped objects exactly. Backend regressions
+create a guided Job and CronJob through the shared review/apply path. The browser
+creates both and checks the schedule and time-zone errors. **05b**: the backend test
+checks Run now returns the Job identity and CronJob owner with copied annotations and a
+`pending` outcome, and that suspend returns `active_jobs` and resume works; the browser
+checks the linked Run now notice, the identity-bound request and the suspend toast
+naming the continuing Job. **05c**: backend tests cover every outcome state, including
+retry back-off, deadline, failure/success targets, suspension and an unstarted Job; the
+browser checks the failed Job's retry-limit outcome and the CronJob Jobs-tab badges,
+and the accepted-not-successful notice. **05d**: unit tests refuse Job template,
+completions and completion-mode edits while allowing parallelism/deadline/TTL, allow
+elastic Indexed completions, and allow every CronJob field; the backend test confirms a
+confirmed delete of one run leaves the other; the browser checks the locked Job edit and
+the delete wording. All Job/CronJob browser evidence uses fixtures; no real Job ran.
+
+Validation observed:
+- **Backend:** the full suite against `kplatform_test` gave 1,496 passed, 0 failed
+  (1 warning: the existing Starlette deprecation notice), in 31m35s. Ruff check, Ruff
+  format (293 files) and Mypy (222 files) were clean. Targeted runs: 87 workload/review
+  cases, 3 of them new (outcome states and two guided kinds in the shared-review test),
+  plus the extended trigger/suspend test.
+- **Frontend:** typecheck, lint and 98 Vitest cases across 15 files, 5 of them new
+  Job/CronJob cases. The Linux check image `kplatform-test-ui:phase2-step6` passed
+  typecheck, lint, the 98 tests and the production build, which includes both new routes.
+- **Browser, temporary candidate on `127.0.0.1:3001`:** the maintained mutation/form
+  runner, extended with the Step 6 journeys, and the Step 2 workspace runner passed for
+  administrator/operator/viewer (the viewer sees no create pages, edit form or Run
+  now). Every API request was intercepted, and writes touched only synthetic fixture
+  memory. The candidate was then removed.
+
+**UI refresh, Help and regression (same day).** The guide source gained a "Jobs and
+CronJobs" section, and its capability-map and workload text were updated. The PDF was
+re-rendered as a tagged PDF with outline, and `scripts/generate-help-guide.py`
+regenerated `guide.json` and the served PDF (23 topics, 80 sections). After the backend
+suite passed, the local test UI was replaced with `kplatform-test-ui:phase2-step6`
+(same port, memory and restart settings). The previous container was stopped as
+`kplatform-test-ui-rollback-step5`, and its image remains available. API readiness
+through the UI proxy reported the database (head `0023`), Redis, one worker and the
+secret store healthy. Against `localhost:3000`:
+- the Phase 1 UI suite passed for all three roles (real OIDC sign-in with existing
+  test accounts, synthetic resource responses, browser writes blocked);
+- a fixture Help check found the StatefulSet and the Jobs/CronJobs sections by search
+  for administrator and viewer;
+- the served PDF matched the repository copy.
+
+Live-drill scripts and the mutating OIDC harness were deliberately not run.
+
+API, worker/beat and backup schedules were untouched. No live Fedora workload mutation/
+drill, access grant, dependency or migration change is included.

@@ -1,4 +1,4 @@
-"""Fixture-only browser acceptance for Phase 2 reviewed mutations and Step 4/5 forms.
+"""Fixture-only browser acceptance for Phase 2 reviewed mutations and Step 4-6 forms.
 
 All API requests are intercepted. Writes modify only this process's synthetic
 responses; nothing reaches FastAPI, Fedora, or saved credentials. Requires a
@@ -45,6 +45,7 @@ class Fixtures(WORKSPACES["Fixtures"]):
         self.expired = False
         self.partial = False
         self.deleted = False
+        self.cron_suspended = False
         self.policy = {
             "metadata": {
                 "name": "kplatform-demo",
@@ -213,6 +214,24 @@ class Fixtures(WORKSPACES["Fixtures"]):
         if path.endswith("/resources/statefulsets/apps/db") and request.method == "GET":
             route.fulfill(json=live_statefulset())
             return
+        if path.endswith("/resources/jobs/apps/migrate") and request.method == "GET":
+            route.fulfill(json=live_job())
+            return
+        if path.endswith("/resources/cronjobs/apps/nightly") and request.method == "GET":
+            route.fulfill(json=live_cronjob(self.cron_suspended))
+            return
+        if path.endswith("/cronjobs/apps/nightly/trigger") and request.method == "POST":
+            assert self.role != "viewer", "Viewer attempted trigger"
+            assert request.post_data_json["expected_target"] == {"uid": "cron-uid", "resource_version": "5"}
+            self.actions.append("trigger")
+            route.fulfill(json={"job": "nightly-manual-1", "namespace": "apps", "uid": "manual-uid", "owner": {"kind": "CronJob", "name": "nightly", "uid": "cron-uid"}})
+            return
+        if path.endswith("/cronjobs/apps/nightly/suspend") and request.method == "POST":
+            assert self.role != "viewer", "Viewer attempted suspend"
+            self.cron_suspended = request.post_data_json["suspend"]
+            self.actions.append("suspend" if self.cron_suspended else "resume")
+            route.fulfill(json={"suspend": self.cron_suspended, "active_jobs": ["nightly-28900000"]})
+            return
         if path.endswith("/resources/storageclasses") and request.method == "GET":
             rows = [
                 {"name": "local-path", "namespace": None, "created": None, "default": True, "provisioner": "rancher.io/local-path"},
@@ -355,6 +374,73 @@ def live_statefulset():
     }
 
 
+LIVE_JOB = {
+    "apiVersion": "batch/v1",
+    "kind": "Job",
+    "metadata": {"name": "migrate", "namespace": "apps", "labels": {"app": "migrate"}},
+    "spec": {
+        "completions": 1,
+        "parallelism": 1,
+        "backoffLimit": 2,
+        "completionMode": "NonIndexed",
+        "selector": {"matchLabels": {"batch.kubernetes.io/controller-uid": "job-uid"}},
+        "template": {
+            "metadata": {"labels": {"app": "migrate", "batch.kubernetes.io/controller-uid": "job-uid"}},
+            "spec": {"restartPolicy": "Never", "containers": [{"name": "migrate", "image": "migrate:1.0"}]},
+        },
+    },
+}
+
+
+def _detail(kind, live, uid, version, **extra):
+    obj = copy.deepcopy(live)
+    obj["metadata"].update(uid=uid, resourceVersion=version)
+    return {
+        "kind": kind,
+        "summary": {"name": live["metadata"]["name"], "namespace": "apps", "uid": uid, "resource_version": version, "labels": live["metadata"].get("labels", {}), "owners": [], "created": None},
+        "object": obj,
+        "yaml": yaml.safe_dump(live, sort_keys=False),
+        "events": [],
+        "coverage": WORKSPACES["coverage"](),
+        **extra,
+    }
+
+
+def live_job():
+    live = copy.deepcopy(LIVE_JOB)
+    live["status"] = {"startTime": "2026-12-09T10:00:00Z", "failed": 3, "conditions": [{"type": "Failed", "status": "True", "reason": "BackoffLimitExceeded"}]}
+    detail = _detail("Job", live, "job-uid", "9", pods=[], capabilities={"scale": False, "restart": False, "delete": True, "namespaced": True})
+    detail["yaml"] = yaml.safe_dump(LIVE_JOB, sort_keys=False)
+    detail["outcome"] = {"state": "failed", "reason": "BackoffLimitExceeded", "message": "Retry limit reached: 3 failed Pod(s) with backoffLimit 2"}
+    return detail
+
+
+LIVE_CRON = {
+    "apiVersion": "batch/v1",
+    "kind": "CronJob",
+    "metadata": {"name": "nightly", "namespace": "apps"},
+    "spec": {
+        "schedule": "0 3 * * *",
+        "concurrencyPolicy": "Forbid",
+        "suspend": False,
+        "jobTemplate": {"spec": {"template": {"spec": {"restartPolicy": "Never", "containers": [{"name": "report", "image": "report:2.0"}]}}}},
+    },
+}
+
+
+def live_cronjob(suspended):
+    live = copy.deepcopy(LIVE_CRON)
+    live["spec"]["suspend"] = suspended
+    live["status"] = {"active": [{"name": "nightly-28900000"}], "lastScheduleTime": "2026-12-09T03:00:00Z"}
+    jobs = [
+        {"name": "nightly-28900000", "namespace": "apps", "uid": "run-1", "created": None, "status": "Running", "outcome": {"state": "running", "message": "1 active, 0 of 1 succeeded"}},
+        {"name": "nightly-28800000", "namespace": "apps", "uid": "run-0", "created": None, "status": "Failed", "outcome": {"state": "failed", "message": "Active deadline of 600s exceeded"}},
+    ]
+    detail = _detail("CronJob", live, "cron-uid", "5", jobs=jobs, capabilities={"scale": False, "restart": False, "delete": True, "namespaced": True})
+    detail["summary"]["suspend"] = suspended
+    return detail
+
+
 def reviewed_docs(fixture):
     return list(yaml.safe_load_all(fixture.reviews[-1]["manifest"]))
 
@@ -372,7 +458,7 @@ def run_forms(browser, role):
     stateful = f"{BASE}/workloads/statefulsets?cluster={A}&resource=db&resourceNamespace=apps&uid=sts-uid&detailTab=overview"
     try:
         if role == "viewer":
-            for kind in ("pods", "replicasets", "deployments", "statefulsets", "daemonsets"):
+            for kind in ("pods", "replicasets", "deployments", "statefulsets", "daemonsets", "jobs", "cronjobs"):
                 page.goto(f"{BASE}/workloads/{kind}/new", wait_until="domcontentloaded")
                 expect(page.get_by_text("Access restricted", exact=True)).to_be_visible()
             page.goto(owned, wait_until="domcontentloaded")
@@ -384,8 +470,12 @@ def run_forms(browser, role):
             dialog = page.get_by_role("dialog", name="StatefulSet db", exact=True)
             expect(dialog.get_by_text("was not found in this namespace", exact=False)).to_be_visible()
             expect(dialog.get_by_role("tab", name="Edit form", exact=True)).to_have_count(0)
-            assert not fixture.reviews and not fixture.executions
-            print("PASS viewer forms: create pages/edit form withheld; owner link and StatefulSet storage panel kept; zero writes", flush=True)
+            page.goto(f"{BASE}/workloads/cronjobs?cluster={A}&resource=nightly&resourceNamespace=apps&uid=cron-uid", wait_until="domcontentloaded")
+            dialog = page.get_by_role("dialog", name="CronJob nightly", exact=True)
+            expect(dialog.get_by_text("Suspending never stops a Job that is already running", exact=False)).to_be_visible()
+            expect(dialog.get_by_role("button", name="Run now", exact=True)).to_have_count(0)
+            assert not fixture.reviews and not fixture.executions and not fixture.actions
+            print("PASS viewer forms: create pages/edit form/Run now withheld; owner link, StatefulSet and CronJob panels kept; zero writes", flush=True)
             return
         # Standalone Pod with two regular containers.
         page.goto(f"{BASE}/workloads/pods/new", wait_until="domcontentloaded")
@@ -447,10 +537,12 @@ def run_forms(browser, role):
         assert template["containers"][1]["image"] == "busybox:1.37"
         assert edited["spec"]["selector"] == OWNED_RS["spec"]["selector"]
         run_step5_forms(page, fixture, stateful)
+        run_step6_forms(page, fixture)
         print(
             f"PASS {role} forms: two-container Pod, standalone ReplicaSet, Deployment+Service, owner acknowledgement, "
             "lossless identity-bound owned edit and accepted-vs-observed notice; StatefulSet+headless Service with claims, "
-            "DaemonSet without replicas and node preview, StatefulSet identity/storage panel, immutable storage and OnDelete wording",
+            "DaemonSet without replicas and node preview, StatefulSet identity/storage panel, immutable storage and OnDelete wording; "
+            "Job/CronJob forms, schedule validation, outcomes, linked Run now, truthful suspend and immutable Job template",
             flush=True,
         )
     finally:
@@ -531,6 +623,85 @@ def run_step5_forms(page, fixture, stateful):
     assert edited["spec"]["template"]["spec"]["containers"][0]["image"] == "postgres:17.3"
     assert edited["spec"]["serviceName"] == "db" and edited["spec"]["updateStrategy"] == {"type": "OnDelete"}
     assert not any(e.get("expected_target", {}).get("uid") == "sts-uid" for e in fixture.executions)
+
+
+def run_step6_forms(page, fixture):
+    """Step 6: Job and CronJob forms, execution outcomes, Run now and suspend feedback."""
+    # Job: run settings, no selector, accepted is not success.
+    page.goto(f"{BASE}/workloads/jobs/new", wait_until="domcontentloaded")
+    expect(page.get_by_text("Selector labels", exact=True)).to_have_count(0)
+    page.get_by_label("Name", exact=True).fill("report")
+    page.get_by_label("Image", exact=True).fill("report:2.0")
+    page.get_by_label("Completions", exact=True).fill("3")
+    page.get_by_label("Parallelism", exact=True).fill("2")
+    page.get_by_label("Retry limit", exact=True).fill("1")
+    page.get_by_label("TTL after finished", exact=True).fill("300")
+    expect(page.get_by_text("A run succeeds only when 3 Pod completion(s) succeed", exact=False)).to_be_visible()
+    expect(page.get_by_text("including their logs, are deleted 300 s after it finishes", exact=False)).to_be_visible()
+    page.get_by_role("button", name="Review YAML", exact=True).click()
+    dry(page)
+    [job] = reviewed_docs(fixture)
+    assert job["kind"] == "Job" and "selector" not in job["spec"], job
+    assert {k: job["spec"][k] for k in ("completions", "parallelism", "backoffLimit", "ttlSecondsAfterFinished")} == {"completions": 3, "parallelism": 2, "backoffLimit": 1, "ttlSecondsAfterFinished": 300}
+    assert job["spec"]["template"]["spec"]["restartPolicy"] == "Never"
+    confirm_apply(page)
+    expect(page.get_by_text("Kubernetes accepted the Job. That is not a successful run", exact=False)).to_be_visible()
+    # CronJob: schedule validation blocks review; unknown cluster version defers time zone to the dry run.
+    page.goto(f"{BASE}/workloads/cronjobs/new", wait_until="domcontentloaded")
+    page.get_by_label("Name", exact=True).fill("nightly-report")
+    page.get_by_label("Image", exact=True).fill("report:2.0")
+    page.get_by_label("Schedule", exact=True).fill("61 3 * * *")
+    expect(page.get_by_text("Invalid minute in schedule", exact=False).first).to_be_visible()
+    expect(page.get_by_role("button", name="Review YAML", exact=True)).to_be_disabled()
+    page.get_by_label("Schedule", exact=True).fill("0 3 * * MON-FRI")
+    page.get_by_label("Time zone", exact=True).fill("Europe/Berlin")
+    expect(page.get_by_text("version is unknown here; a time zone is checked by the server dry run", exact=False)).to_be_visible()
+    expect(page.get_by_text("separate from platform workflow schedules", exact=False)).to_be_visible()
+    page.get_by_label("Concurrency", exact=True).click()
+    page.get_by_role("option", name="Forbid (skip while one runs)", exact=True).click()
+    page.get_by_role("button", name="Review YAML", exact=True).click()
+    dry(page)
+    [cron] = reviewed_docs(fixture)
+    assert cron["kind"] == "CronJob" and cron["spec"]["schedule"] == "0 3 * * MON-FRI" and cron["spec"]["timeZone"] == "Europe/Berlin", cron
+    assert cron["spec"]["concurrencyPolicy"] == "Forbid"
+    assert cron["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["image"] == "report:2.0"
+    # Existing CronJob: outcomes, linked Run now, suspend that reports running Jobs, cleanup wording.
+    page.goto(f"{BASE}/workloads/cronjobs?cluster={A}&resource=nightly&resourceNamespace=apps&uid=cron-uid", wait_until="domcontentloaded")
+    dialog = page.get_by_role("dialog", name="CronJob nightly", exact=True)
+    expect(dialog.get_by_text("Suspending never stops a Job that is already running", exact=False)).to_be_visible()
+    expect(dialog.get_by_text("nightly-28900000", exact=True).first).to_be_visible()
+    dialog.get_by_role("button", name="Run now", exact=True).click()
+    notice = dialog.get_by_role("status").filter(has_text="Created Job")
+    expect(notice.get_by_role("link", name="nightly-manual-1", exact=True)).to_be_visible()
+    expect(notice).to_contain_text("owned by CronJob/nightly. That is not a successful run")
+    dialog.get_by_role("button", name="Suspend", exact=True).click()
+    expect(page.get_by_text("1 running Job(s) continue: nightly-28900000", exact=False)).to_be_visible()
+    expect(dialog.get_by_role("button", name="Resume", exact=True)).to_be_visible()
+    assert fixture.actions[-2:] == ["trigger", "suspend"]
+    dialog.get_by_role("tab", name="Jobs (2)", exact=True).click()
+    expect(dialog.get_by_text("Active deadline of 600s exceeded", exact=True)).to_be_visible()
+    dialog.get_by_role("button", name="Delete", exact=True).click()
+    deletion = page.get_by_role("alertdialog", name="Delete cronjob nightly?", exact=True)
+    expect(deletion.get_by_text("Jobs it created and their Pods are garbage-collected", exact=False)).to_be_visible()
+    deletion.get_by_role("button", name="Cancel", exact=True).click()
+    # Existing Job: failure outcome; run limits editable, Pod template refused.
+    page.goto(f"{BASE}/workloads/jobs?cluster={A}&resource=migrate&resourceNamespace=apps&uid=job-uid", wait_until="domcontentloaded")
+    dialog = page.get_by_role("dialog", name="Job migrate", exact=True)
+    expect(dialog.get_by_text("Retry limit reached: 3 failed Pod(s) with backoffLimit 2", exact=True)).to_be_visible()
+    expect(dialog.get_by_text("3 of 2", exact=True)).to_be_visible()
+    dialog.get_by_role("tab", name="Edit form", exact=True).click()
+    expect(dialog.get_by_text("Pod template, completions and completion mode are fixed", exact=False)).to_be_visible()
+    dialog.get_by_label("Retry limit", exact=True).fill("5")
+    dialog.get_by_role("button", name="Review YAML", exact=True).click()
+    dry(dialog)
+    assert fixture.reviews[-1]["expected_target"] == {"uid": "job-uid", "resource_version": "9"}
+    [edited] = reviewed_docs(fixture)
+    assert edited["spec"]["backoffLimit"] == 5 and edited["spec"]["template"] == LIVE_JOB["spec"]["template"]
+    assert edited["spec"]["selector"] == LIVE_JOB["spec"]["selector"]
+    dialog.get_by_role("button", name="Back to the form", exact=True).click()
+    dialog.get_by_label("Image", exact=True).fill("migrate:1.1")
+    expect(dialog.get_by_text("spec.template cannot be changed on an existing Job; create a new Job", exact=False)).to_be_visible()
+    expect(dialog.get_by_role("button", name="Review YAML", exact=True)).to_be_disabled()
 
 
 def edit(page, text):

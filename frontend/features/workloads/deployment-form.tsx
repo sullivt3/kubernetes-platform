@@ -13,20 +13,26 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { ClusterScope } from "@/features/kubernetes/shared";
+import { useCluster } from "@/lib/api/hooks";
 import { useClusterNamespaces, useClusterNodes } from "@/lib/api/kube";
 import { useResources, type ApplyResponse, type ExpectedTarget } from "@/lib/api/workloads";
 import { cn } from "@/lib/utils";
 import {
   buildManifest,
   buildWorkloadObject,
+  cronScheduleError,
   daemonSetEligibility,
   emptyContainer,
   emptyProbe,
   hasReplicas,
+  hasSelector,
   immutableChanges,
+  isBatch,
+  kubernetesMinor,
   newWorkload,
   parseWorkload,
   QTY,
+  TIME_ZONE_MIN_MINOR,
   validateWorkload,
   type AccessMode,
   type ClaimTemplateRow,
@@ -192,8 +198,65 @@ const blankVolume: VolumeRow = { name: "", type: "emptyDir", source: "", readOnl
 const blankToleration: TolerationRow = { key: "", operator: "Equal", value: "", effect: "NoSchedule", seconds: "" };
 const blankClaim: ClaimTemplateRow = { name: "", storageClass: "", accessMode: "ReadWriteOnce", size: "1Gi" };
 const ACCESS_MODES: [AccessMode, string][] = [["ReadWriteOnce", "ReadWriteOnce (one node)"], ["ReadWriteOncePod", "ReadWriteOncePod (one Pod)"], ["ReadOnlyMany", "ReadOnlyMany"], ["ReadWriteMany", "ReadWriteMany (needs shared storage)"]];
-const SINGULAR: Record<WorkloadKind, string> = { Pod: "Pod", Deployment: "Deployment", ReplicaSet: "ReplicaSet", StatefulSet: "StatefulSet", DaemonSet: "DaemonSet" };
-const ROUTE: Record<WorkloadKind, string> = { Pod: "pods", Deployment: "deployments", ReplicaSet: "replicasets", StatefulSet: "statefulsets", DaemonSet: "daemonsets" };
+const SINGULAR: Record<WorkloadKind, string> = { Pod: "Pod", Deployment: "Deployment", ReplicaSet: "ReplicaSet", StatefulSet: "StatefulSet", DaemonSet: "DaemonSet", Job: "Job", CronJob: "CronJob" };
+const ROUTE: Record<WorkloadKind, string> = { Pod: "pods", Deployment: "deployments", ReplicaSet: "replicasets", StatefulSet: "statefulsets", DaemonSet: "daemonsets", Job: "jobs", CronJob: "cronjobs" };
+
+/** Job run settings, shared by Jobs and a CronJob's Job template. */
+function JobSection({ f, set, cron }: { f: WorkloadInput; set: (patch: Partial<WorkloadInput>) => void; cron: boolean }) {
+  const ttl = Number(f.ttlSecondsAfterFinished);
+  return (
+    <div className="space-y-3 rounded-md border border-border/60 p-3">
+      <Label>{cron ? "Each run (Job template)" : "Run settings"}</Label>
+      <div className="grid gap-4 md:grid-cols-3">
+        <Field label="Completions"><Input aria-label="Completions" value={f.completions} onChange={(e) => set({ completions: e.target.value })} placeholder="1 (default)" className={mono} /></Field>
+        <Field label="Parallelism"><Input aria-label="Parallelism" value={f.parallelism} onChange={(e) => set({ parallelism: e.target.value })} placeholder="1 (default)" className={mono} /></Field>
+        <Field label="Completion mode"><Choice label="Completion mode" value={f.completionMode} onChange={(completionMode) => set({ completionMode })} options={[["NonIndexed", "Any Pods (non-indexed)"], ["Indexed", "Indexed (one per index)"]]} /></Field>
+        <Field label="Retry limit (backoffLimit)"><Input aria-label="Retry limit" value={f.backoffLimit} onChange={(e) => set({ backoffLimit: e.target.value })} placeholder="6 (default)" className={mono} /></Field>
+        <Field label="Active deadline (seconds)"><Input aria-label="Active deadline" value={f.activeDeadlineSeconds} onChange={(e) => set({ activeDeadlineSeconds: e.target.value })} placeholder="none" className={mono} /></Field>
+        <Field label="Delete after finishing (TTL seconds)"><Input aria-label="TTL after finished" value={f.ttlSecondsAfterFinished} onChange={(e) => set({ ttlSecondsAfterFinished: e.target.value })} placeholder="keep" className={mono} /></Field>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        A run succeeds only when {f.completions || "1"} Pod completion(s) succeed; it fails after {f.backoffLimit || "6"} failed retries{f.activeDeadlineSeconds ? ` or ${f.activeDeadlineSeconds} s of running` : ""}. Applying it only submits it: the outcome appears on the detail view.
+        {f.ttlSecondsAfterFinished !== "" && Number.isFinite(ttl) && ` The finished Job and its Pods, including their logs, are deleted ${ttl} s after it finishes.`}
+      </p>
+    </div>
+  );
+}
+
+/** CronJob schedule, time zone (only when the cluster serves it) and history settings. */
+function CronJobSection({ clusterId, f, set }: { clusterId: string; f: WorkloadInput; set: (patch: Partial<WorkloadInput>) => void }) {
+  const cluster = useCluster(clusterId);
+  const version = cluster.data?.kubernetes_version ?? null;
+  const minor = kubernetesMinor(version);
+  const zoneServed = minor === null ? null : minor >= TIME_ZONE_MIN_MINOR;
+  const scheduleError = f.schedule ? cronScheduleError(f.schedule) : null;
+  const deadline = Number(f.startingDeadlineSeconds);
+  return (
+    <div className="space-y-3 rounded-md border border-border/60 p-3">
+      <Label>Schedule</Label>
+      <div className="grid gap-4 md:grid-cols-3">
+        <Field label="Schedule (cron)"><Input aria-label="Schedule" value={f.schedule} onChange={(e) => set({ schedule: e.target.value })} placeholder="0 3 * * *" className={cn(mono, scheduleError && "border-red-500/60")} /></Field>
+        <Field label="Time zone">
+          <Input aria-label="Time zone" value={f.timeZone} disabled={zoneServed === false && !f.timeZone} onChange={(e) => set({ timeZone: e.target.value })} placeholder={zoneServed === false ? "not served by this cluster" : "controller time zone (usually UTC)"} className={mono} />
+        </Field>
+        <Field label="Concurrency"><Choice label="Concurrency" value={f.concurrencyPolicy} onChange={(concurrencyPolicy) => set({ concurrencyPolicy })} options={[["Allow", "Allow overlapping runs"], ["Forbid", "Forbid (skip while one runs)"], ["Replace", "Replace the running Job"]]} /></Field>
+        <Field label="Starting deadline (seconds)"><Input aria-label="Starting deadline" value={f.startingDeadlineSeconds} onChange={(e) => set({ startingDeadlineSeconds: e.target.value })} placeholder="none" className={mono} /></Field>
+        <Field label="Successful runs kept"><Input aria-label="Successful runs kept" value={f.successfulJobsHistoryLimit} onChange={(e) => set({ successfulJobsHistoryLimit: e.target.value })} placeholder="3 (default)" className={mono} /></Field>
+        <Field label="Failed runs kept"><Input aria-label="Failed runs kept" value={f.failedJobsHistoryLimit} onChange={(e) => set({ failedJobsHistoryLimit: e.target.value })} placeholder="1 (default)" className={mono} /></Field>
+      </div>
+      {scheduleError && <p className="text-xs text-amber-300">{scheduleError}</p>}
+      <p className="text-xs text-muted-foreground">
+        {zoneServed === true && `This cluster reports ${version}, which serves CronJob time zones. `}
+        {zoneServed === false && `This cluster reports ${version}; CronJob time zones need Kubernetes 1.${TIME_ZONE_MIN_MINOR} or later, so schedules use the controller's time zone. `}
+        {zoneServed === null && "The cluster's Kubernetes version is unknown here; a time zone is checked by the server dry run, which rejects it where it is not served. "}
+        Without a time zone, the schedule follows the kube-controller-manager&apos;s time zone.
+      </p>
+      {f.startingDeadlineSeconds !== "" && Number.isFinite(deadline) && deadline < 10 && <p className="text-xs text-amber-300">A starting deadline under 10 seconds can cause runs to be skipped, because the controller checks schedules about every 10 seconds.</p>}
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.suspend} onChange={(e) => set({ suspend: e.target.checked })} /> Suspended (no runs start until resumed; running Jobs are not stopped)</label>
+      <p className="text-xs text-muted-foreground">This is a Kubernetes CronJob, run by the cluster&apos;s controller. It is separate from platform workflow schedules under Operations → Workflows.</p>
+    </div>
+  );
+}
 
 /** StatefulSet identity, update behavior and per-Pod storage (reads installed StorageClasses). */
 function StatefulSetSection({ clusterId, f, set, editing }: { clusterId: string; f: WorkloadInput; set: (patch: Partial<WorkloadInput>) => void; editing: boolean }) {
@@ -299,9 +362,11 @@ export function WorkloadForm({ clusterId, kind, edit, compact = false, onApplied
   const set = (patch: Partial<WorkloadInput>) => setF((prev) => ({ ...prev, ...patch }));
   const controller = kind !== "Pod";
   const replicas = hasReplicas(kind);
+  const batch = isBatch(kind);
+  const cluster = useCluster(clusterId);
   const manifest = useMemo(() => buildManifest(f, edit?.base), [f, edit]);
   const locked = useMemo(() => (edit ? immutableChanges(edit.base, buildWorkloadObject(f, edit.base)) : []), [f, edit]);
-  const errors = [...validateWorkload(f, editing), ...locked.map((path) => `${path} cannot be changed on an existing ${SINGULAR[kind]}; ${kind === "Pod" ? "create a new Pod or edit its controller" : kind === "StatefulSet" ? "create a new StatefulSet (existing claims and data are not migrated)" : "create a new object"} instead (no hidden replacement)`)];
+  const errors = [...validateWorkload(f, editing, { kubernetesVersion: cluster.data?.kubernetes_version ?? null }), ...locked.map((path) => `${path} cannot be changed on an existing ${SINGULAR[kind]}; ${kind === "Pod" ? "create a new Pod or edit its controller" : kind === "StatefulSet" ? "create a new StatefulSet (existing claims and data are not migrated)" : kind === "Job" ? "create a new Job (to change future scheduled runs, edit the CronJob)" : "create a new object"} instead (no hidden replacement)`)];
   const volumeNames = [...f.volumes.map((v) => v.name), ...(kind === "StatefulSet" ? f.claimTemplates.map((c) => c.name) : [])].filter(Boolean);
   const container = f.containers[Math.min(active, f.containers.length - 1)];
 
@@ -318,7 +383,9 @@ export function WorkloadForm({ clusterId, kind, edit, compact = false, onApplied
         <Button variant="ghost" size="sm" className="-ml-2" onClick={() => { setReview(null); setAccepted(null); }}><ArrowLeft /> Back to the form</Button>
         {accepted?.ok && (
           <p role="status" className="rounded border border-emerald-500/30 bg-emerald-500/5 p-2 text-sm">
-            Kubernetes accepted the desired state. That is not a completed rollout: readiness, replicas and events are observed separately{" "}
+            {kind === "Job" ? "Kubernetes accepted the Job. That is not a successful run: its outcome (running, succeeded or failed) is observed separately"
+              : kind === "CronJob" ? "Kubernetes accepted the CronJob. Nothing has run yet: Jobs start at the next scheduled time (or with Run now), and their outcomes are observed separately"
+              : "Kubernetes accepted the desired state. That is not a completed rollout: readiness, replicas and events are observed separately"}{" "}
             {!editing && objectHref ? <Link className="underline" href={objectHref}>on the {SINGULAR[kind]}&apos;s detail view</Link> : "on the Overview, Pods and Events tabs"}.
           </p>
         )}
@@ -341,6 +408,8 @@ export function WorkloadForm({ clusterId, kind, edit, compact = false, onApplied
           {editing && kind === "ReplicaSet" && <p className="text-xs text-muted-foreground">Pod template changes apply to Pods created later; existing Pods are not replaced by a ReplicaSet.</p>}
           {editing && kind === "StatefulSet" && <p className="text-xs text-muted-foreground">Template changes roll out by ordinal according to the update strategy. Service identity, Pod management and volume claim templates are fixed after creation.</p>}
           {editing && kind === "DaemonSet" && <p className="text-xs text-muted-foreground">Template changes roll out node by node according to the update strategy; scheduling fields not shown here are kept.</p>}
+          {editing && kind === "Job" && <p className="text-xs text-amber-300/90">An existing Job&apos;s Pod template, completions and completion mode are fixed. Parallelism, active deadline, retry limit, TTL and labels can change; anything else is refused rather than recreating the Job.</p>}
+          {editing && kind === "CronJob" && <p className="text-xs text-muted-foreground">Changes apply to Jobs created after this edit. Jobs that already exist, including running ones, keep the template they started with.</p>}
           <div className="grid gap-4 md:grid-cols-3">
             <Field label="Name"><Input aria-label="Name" value={f.name} disabled={editing} onChange={(e) => setName(e.target.value)} placeholder="web" /></Field>
             <Field label="Namespace">
@@ -354,7 +423,7 @@ export function WorkloadForm({ clusterId, kind, edit, compact = false, onApplied
             {replicas
               ? <Field label="Replicas"><Input aria-label="Replicas" type="number" min={0} value={f.replicas} onChange={(e) => set({ replicas: Number(e.target.value) })} /></Field>
               : kind === "DaemonSet" ? <Field label="Pods"><p className="pt-2 text-xs text-muted-foreground">One per eligible node; there is no replica count.</p></Field>
-              : <Field label="Restart policy"><Choice label="Restart policy" value={f.restartPolicy} disabled={editing} onChange={(restartPolicy) => set({ restartPolicy })} options={[["Always", "Always"], ["OnFailure", "OnFailure"], ["Never", "Never"]]} /></Field>}
+              : <Field label="Restart policy"><Choice label="Restart policy" value={f.restartPolicy} disabled={editing && kind !== "CronJob"} onChange={(restartPolicy) => set({ restartPolicy })} options={batch ? [["Never", "Never (retry with a new Pod)"], ["OnFailure", "OnFailure (restart in place)"]] : [["Always", "Always"], ["OnFailure", "OnFailure"], ["Never", "Never"]]} /></Field>}
           </div>
           {kind === "Deployment" && (
             <div className="grid gap-4 md:grid-cols-3">
@@ -366,6 +435,8 @@ export function WorkloadForm({ clusterId, kind, edit, compact = false, onApplied
             </div>
           )}
           {kind === "StatefulSet" && <StatefulSetSection clusterId={clusterId} f={f} set={set} editing={editing} />}
+          {kind === "CronJob" && <CronJobSection clusterId={clusterId} f={f} set={set} />}
+          {batch && <JobSection f={f} set={set} cron={kind === "CronJob"} />}
           {kind === "DaemonSet" && (
             <div className="grid gap-4 md:grid-cols-4">
               <Field label="Update strategy"><Choice label="Update strategy" value={f.strategy} onChange={(strategy) => set({ strategy })} options={[["RollingUpdate", "Rolling update"], ["OnDelete", "OnDelete (update when you delete a Pod)"]]} /></Field>
@@ -378,7 +449,7 @@ export function WorkloadForm({ clusterId, kind, edit, compact = false, onApplied
             </div>
           )}
           <div className="grid gap-4 md:grid-cols-2">
-            {controller && <Field label={editing ? "Selector (immutable)" : "Selector labels"}><KVEditor items={f.selector} disabled={editing} onChange={(selector) => set({ selector })} placeholder={["label", "value"]} add="Add selector label" /></Field>}
+            {hasSelector(kind) && <Field label={editing ? "Selector (immutable)" : "Selector labels"}><KVEditor items={f.selector} disabled={editing} onChange={(selector) => set({ selector })} placeholder={["label", "value"]} add="Add selector label" /></Field>}
             <Field label={controller ? "Pod template labels" : "Labels"}><KVEditor items={f.templateLabels} onChange={(templateLabels) => set({ templateLabels })} placeholder={["label", "value"]} add="Add label" /></Field>
             {controller && <Field label={`${SINGULAR[kind]} labels`}><KVEditor items={f.labels} onChange={(labels) => set({ labels })} placeholder={["label", "value"]} add="Add label" /></Field>}
             {controller && <Field label={`${SINGULAR[kind]} annotations`}><KVEditor items={f.annotations} onChange={(annotations) => set({ annotations })} placeholder={["annotation", "value"]} add="Add annotation" /></Field>}
@@ -426,7 +497,7 @@ export function WorkloadForm({ clusterId, kind, edit, compact = false, onApplied
           </div>
           <div className="space-y-2">
             <Label>Scheduling</Label>
-            {kind !== "DaemonSet" && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.spreadAcrossNodes} onChange={(e) => set({ spreadAcrossNodes: e.target.checked })} /> Spread {controller ? "replicas" : "matching Pods"} across nodes (soft constraint)</label>}
+            {kind !== "DaemonSet" && !batch && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.spreadAcrossNodes} onChange={(e) => set({ spreadAcrossNodes: e.target.checked })} /> Spread {controller ? "replicas" : "matching Pods"} across nodes (soft constraint)</label>}
             <KVEditor items={f.nodeSelector} onChange={(nodeSelector) => set({ nodeSelector })} placeholder={["node label key", "value"]} add="Require node label" />
             <RowList items={f.tolerations} onChange={(tolerations) => set({ tolerations })} blank={blankToleration} add="Add toleration" label="toleration" render={(t, setT) => <>
               <Input aria-label="Toleration key" placeholder="taint key" value={t.key} onChange={(e) => setT({ key: e.target.value })} className={cn(mono, "w-40")} />
@@ -455,6 +526,8 @@ export function WorkloadForm({ clusterId, kind, edit, compact = false, onApplied
 }
 
 const DESCRIPTION: Record<WorkloadKind, string> = {
+  Job: "Run Pods to completion. Applying a Job submits it; whether it succeeds or fails is observed on its detail view.",
+  CronJob: "Create Jobs on a schedule with the cluster's CronJob controller. Edits affect future runs only. Platform workflow schedules are separate.",
   StatefulSet: "Create a StatefulSet: Pods with stable names, ordered updates and their own persistent claims. Storage depends on the installed StorageClasses; nothing here backs up data.",
   DaemonSet: "Run one Pod on every eligible node, chosen by node selector and tolerations. There is no replica count.",
   Deployment: "Describe the application; the platform generates the Kubernetes manifests, validates them with a server dry run and applies them.",
@@ -463,7 +536,7 @@ const DESCRIPTION: Record<WorkloadKind, string> = {
 };
 
 function NewWorkloadPage({ kind }: { kind: WorkloadKind }) {
-  const title: Record<WorkloadKind, string> = { Pod: "New pod", Deployment: "New deployment", ReplicaSet: "New ReplicaSet", StatefulSet: "New StatefulSet", DaemonSet: "New DaemonSet" };
+  const title: Record<WorkloadKind, string> = { Pod: "New pod", Deployment: "New deployment", ReplicaSet: "New ReplicaSet", StatefulSet: "New StatefulSet", DaemonSet: "New DaemonSet", Job: "New Job", CronJob: "New CronJob" };
   return (
     <div className="space-y-6">
       <Button asChild variant="ghost" size="sm" className="-ml-2"><Link href={`/workloads/${ROUTE[kind]}`}><ArrowLeft /> {`${SINGULAR[kind]}s`}</Link></Button>
@@ -478,3 +551,5 @@ export function NewPodPage() { return <NewWorkloadPage kind="Pod" />; }
 export function NewReplicaSetPage() { return <NewWorkloadPage kind="ReplicaSet" />; }
 export function NewStatefulSetPage() { return <NewWorkloadPage kind="StatefulSet" />; }
 export function NewDaemonSetPage() { return <NewWorkloadPage kind="DaemonSet" />; }
+export function NewJobPage() { return <NewWorkloadPage kind="Job" />; }
+export function NewCronJobPage() { return <NewWorkloadPage kind="CronJob" />; }

@@ -36,16 +36,18 @@ import {
   useSetScalingPolicy,
   type ResourceDetail,
   type ResourceKind,
+  type JobOutcome,
   type StatefulPrerequisites,
+  type TriggerResult,
 } from "@/lib/api/workloads";
 import { formatAge, formatDateTime } from "@/lib/format";
-import { KIND_CONFIG, RolloutBadge } from "./kinds";
+import { JobOutcomeBadge, KIND_CONFIG, RolloutBadge } from "./kinds";
 import { PodLogs, PodTerminal } from "./pod-io";
 import { YamlApplyPanel } from "./yaml-apply";
 import { WorkloadForm } from "./deployment-form";
 import { controllerOwner, editBase, type WorkloadKind } from "./deployment-manifest";
 
-const FORM_KIND: Partial<Record<ResourceKind, WorkloadKind>> = { pods: "Pod", deployments: "Deployment", replicasets: "ReplicaSet", statefulsets: "StatefulSet", daemonsets: "DaemonSet" };
+const FORM_KIND: Partial<Record<ResourceKind, WorkloadKind>> = { pods: "Pod", deployments: "Deployment", replicasets: "ReplicaSet", statefulsets: "StatefulSet", daemonsets: "DaemonSet", jobs: "Job", cronjobs: "CronJob" };
 
 function Events({ detail }: { detail: ResourceDetail }) {
   if (detail.coverage?.sources.events?.state === "unavailable") return <p className="text-sm text-amber-300">Events could not be read; see coverage above.</p>;
@@ -227,6 +229,52 @@ function StatefulPanel({ clusterId, detail }: { clusterId: string; detail: Resou
   );
 }
 
+const seconds = (from?: string, to?: string) => (from && to ? Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 1000)) : null);
+
+/** Observed Job outcome and run settings; API acceptance is never presented as success. */
+function JobPanel({ detail }: { detail: ResourceDetail }) {
+  const outcome = detail.outcome;
+  if (!outcome) return null;
+  const spec = (detail.object.spec ?? {}) as { completions?: number; parallelism?: number; backoffLimit?: number; activeDeadlineSeconds?: number; ttlSecondsAfterFinished?: number; completionMode?: string };
+  const status = (detail.object.status ?? {}) as { active?: number; succeeded?: number; failed?: number; startTime?: string; completionTime?: string };
+  const duration = seconds(status.startTime, status.completionTime);
+  return (
+    <section aria-label="Job outcome" className="space-y-2 rounded-md border border-border/60 p-3">
+      <p className="flex items-center gap-2 font-medium">Outcome <JobOutcomeBadge outcome={outcome} /></p>
+      <p className={outcome.state === "failed" ? "text-red-300" : "text-muted-foreground"}>{outcome.message}</p>
+      <dl className="grid grid-cols-[12rem_1fr] gap-x-3 gap-y-1 text-xs">
+        <dt className="text-muted-foreground">Pods active / succeeded / failed</dt><dd>{status.active ?? 0} / {status.succeeded ?? 0} / {status.failed ?? 0}</dd>
+        <dt className="text-muted-foreground">Completions needed</dt><dd>{spec.completions ?? 1}{spec.completionMode === "Indexed" ? " (indexed)" : ""}, parallelism {spec.parallelism ?? 1}</dd>
+        <dt className="text-muted-foreground">Retries used</dt><dd>{status.failed ?? 0} of {spec.backoffLimit ?? 6}</dd>
+        <dt className="text-muted-foreground">Active deadline</dt><dd>{spec.activeDeadlineSeconds ? `${spec.activeDeadlineSeconds} s` : "none"}</dd>
+        <dt className="text-muted-foreground">Started / finished</dt><dd>{status.startTime ? formatDateTime(status.startTime) : "not started"} / {status.completionTime ? `${formatDateTime(status.completionTime)}${duration !== null ? ` (${duration} s)` : ""}` : "—"}</dd>
+        <dt className="text-muted-foreground">Automatic cleanup</dt><dd>{spec.ttlSecondsAfterFinished !== undefined ? `Deleted with its Pods and logs ${spec.ttlSecondsAfterFinished} s after finishing` : "Kept until deleted (or pruned by its CronJob's history limit)"}</dd>
+      </dl>
+      {outcome.state === "pending" && <p className="text-xs text-muted-foreground">The Job controller has not recorded a start yet. This is normal for a few seconds; if it persists, check Events for quota, admission or scheduling problems.</p>}
+    </section>
+  );
+}
+
+/** CronJob schedule state; suspension never stops Jobs that are already running. */
+function CronJobPanel({ detail }: { detail: ResourceDetail }) {
+  const spec = (detail.object.spec ?? {}) as { schedule?: string; timeZone?: string; suspend?: boolean; concurrencyPolicy?: string; startingDeadlineSeconds?: number; successfulJobsHistoryLimit?: number; failedJobsHistoryLimit?: number };
+  const status = (detail.object.status ?? {}) as { active?: { name?: string }[]; lastScheduleTime?: string; lastSuccessfulTime?: string };
+  const active = (status.active ?? []).map((a) => a.name).filter(Boolean);
+  return (
+    <section aria-label="Schedule" className="space-y-2 rounded-md border border-border/60 p-3">
+      <p className="font-medium">Schedule {spec.suspend && <StatusPill tone="warning">suspended</StatusPill>}</p>
+      <dl className="grid grid-cols-[12rem_1fr] gap-x-3 gap-y-1 text-xs">
+        <dt className="text-muted-foreground">Schedule</dt><dd className="font-mono">{spec.schedule} {spec.timeZone ? `(${spec.timeZone})` : "(controller time zone)"}</dd>
+        <dt className="text-muted-foreground">Concurrency</dt><dd>{spec.concurrencyPolicy ?? "Allow"}{spec.startingDeadlineSeconds !== undefined ? `; runs missed by more than ${spec.startingDeadlineSeconds} s are skipped` : ""}</dd>
+        <dt className="text-muted-foreground">Last scheduled / last success</dt><dd>{status.lastScheduleTime ? formatDateTime(status.lastScheduleTime) : "never"} / {status.lastSuccessfulTime ? formatDateTime(status.lastSuccessfulTime) : "never"}</dd>
+        <dt className="text-muted-foreground">Running now</dt><dd>{active.length ? active.join(", ") : "none"}</dd>
+        <dt className="text-muted-foreground">History kept</dt><dd>{spec.successfulJobsHistoryLimit ?? 3} successful, {spec.failedJobsHistoryLimit ?? 1} failed run(s); older Jobs and their Pods are deleted</dd>
+      </dl>
+      <p className="text-xs text-muted-foreground">{spec.suspend ? "Suspended: no new runs start until resumed." : "Runs start on schedule."} Suspending never stops a Job that is already running. Edits change future runs only. This is a Kubernetes CronJob, not a platform workflow schedule.</p>
+    </section>
+  );
+}
+
 function Overview({ detail }: { detail: ResourceDetail }) {
   const skip = new Set(["name", "namespace", "labels", "rollout", "problem", "owners"]);
   const entries = Object.entries(detail.summary).filter(([k, v]) => !skip.has(k) && v !== null && v !== undefined && !(typeof v === "object" && !Array.isArray(v)));
@@ -340,6 +388,7 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
   const [localTab, setLocalTab] = useState(kind === "pods" ? "logs" : "overview");
   const [ownerAck, setOwnerAck] = useState(false);
   const [formNotice, setFormNotice] = useState<string | null>(null);
+  const [runNotice, setRunNotice] = useState<TriggerResult | null>(null);
   const actualUid = (detail.data?.object.metadata as { uid?: unknown } | undefined)?.uid;
   if (!pinnedUid && detail.isFetchedAfterMount && !detail.isError && typeof actualUid === "string") setPinnedUid(actualUid);
   const replaced = Boolean(detail.data && (typeof actualUid !== "string" || !sameResource(pinnedUid, actualUid)));
@@ -392,14 +441,26 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
               {canWrite && d.capabilities.restart && <Button size="sm" variant="outline" onClick={() => setRestarting(true)}><RotateCw /> Restart</Button>}
               {canWrite && kind === "cronjobs" && (
                 <>
-                  <Button size="sm" variant="outline" disabled={trigger.isPending} onClick={() => trigger.mutate(target, { onSuccess: (r) => toast.success(`Started job ${r.job}`), onError: (e) => toast.error("Could not start job", { description: e.message }) })}><Zap /> Run now</Button>
-                  <Button size="sm" variant="outline" disabled={suspend.isPending} onClick={() => suspend.mutate({ ...target, suspend: !d.summary.suspend }, { onError: (e) => toast.error("Failed", { description: e.message }) })}>
+                  <Button size="sm" variant="outline" disabled={trigger.isPending} onClick={() => trigger.mutate(target, { onSuccess: (r) => { setRunNotice(r); toast.success(`Created Job ${r.job}`, { description: "Its outcome is observed separately in the Jobs tab." }); }, onError: (e) => toast.error("Could not start job", { description: e.message }) })}><Zap /> Run now</Button>
+                  <Button size="sm" variant="outline" disabled={suspend.isPending} onClick={() => suspend.mutate({ ...target, suspend: !d.summary.suspend }, {
+                    onSuccess: (r) => r.suspend
+                      ? toast.success("Suspended: no new runs will start", { description: r.active_jobs?.length ? `${r.active_jobs.length} running Job(s) continue: ${r.active_jobs.join(", ")}` : "No Job is running now; suspension does not stop running Jobs." })
+                      : toast.success("Resumed: future runs follow the schedule", { description: "Missed runs start only if they are within the starting deadline." }),
+                    onError: (e) => toast.error("Failed", { description: e.message }),
+                  })}>
                     {d.summary.suspend ? <><Play /> Resume</> : <><Pause /> Suspend</>}
                   </Button>
                 </>
               )}
               {canWrite && d.capabilities.delete && <Button size="sm" variant="outline" className="ml-auto" disabled={ownerGate} title={ownerGate ? "Acknowledge the owner notice first" : undefined} onClick={() => setDeleting(true)}><Trash2 className="text-red-400" /> Delete</Button>}
             </div>
+            {runNotice && kind === "cronjobs" && (
+              <p role="status" className="rounded border border-emerald-500/30 bg-emerald-500/5 p-2 text-sm">
+                Created Job{" "}
+                <Link className="font-mono underline" href={workloadHref(clusterId, "Job", { namespace: runNotice.namespace ?? target.namespace, name: runNotice.job, uid: runNotice.uid ?? undefined })!}>{runNotice.job}</Link>
+                {runNotice.owner ? `, owned by ${runNotice.owner.kind}/${runNotice.owner.name}` : ""}. That is not a successful run: follow its outcome there or in the Jobs tab.
+              </p>
+            )}
             <Tabs value={tab} onValueChange={(tab) => { setLocalTab(tab); onTabChange?.(tab); }}>
               <TabsList className="flex-wrap">
                 <TabsTrigger value="overview">Overview</TabsTrigger>
@@ -417,6 +478,8 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
                 {config.inspectOnly && <SecurityResourceOverview detail={d} />}
                 <Overview detail={d} />
                 {kind === "statefulsets" && <StatefulPanel clusterId={clusterId} detail={d} />}
+                {kind === "jobs" && <JobPanel detail={d} />}
+                {kind === "cronjobs" && <CronJobPanel detail={d} />}
               </TabsContent>
               {isPod && <TabsContent value="logs" className="pt-4"><PodLogs clusterId={clusterId} namespace={target.namespace} pod={target.name} containers={containers} /></TabsContent>}
               {canExec && isPod && <TabsContent value="terminal" className="pt-4"><PodTerminal clusterId={clusterId} namespace={target.namespace} pod={target.name} containers={d.containers ?? []} /></TabsContent>}
@@ -425,7 +488,7 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
               {d.jobs && (
                 <TabsContent value="jobs" className="pt-4">
                   <ul className="space-y-1 text-sm">
-                    {d.jobs.map((j) => <li key={j.name} className="flex gap-2"><Link className="font-mono text-xs underline" href={workloadHref(clusterId, "Job", { namespace: j.namespace ?? target.namespace, name: j.name, uid: j.uid })!}>{j.name}</Link><StatusPill tone={j.status === "Complete" ? "success" : j.status === "Failed" ? "danger" : "info"}>{String(j.status)}</StatusPill><span className="text-muted-foreground">{formatAge(j.created)}</span></li>)}
+                    {d.jobs.map((j) => <li key={j.name} className="flex gap-2"><Link className="font-mono text-xs underline" href={workloadHref(clusterId, "Job", { namespace: j.namespace ?? target.namespace, name: j.name, uid: j.uid })!}>{j.name}</Link>{j.outcome ? <><JobOutcomeBadge outcome={j.outcome as JobOutcome} /><span className="text-xs text-muted-foreground">{(j.outcome as JobOutcome).message}</span></> : <StatusPill tone={j.status === "Complete" ? "success" : j.status === "Failed" ? "danger" : "info"}>{String(j.status)}</StatusPill>}<span className="text-muted-foreground">{formatAge(j.created)}</span></li>)}
                     {!d.jobs.length && <li className="text-muted-foreground">{d.coverage?.sources.jobs?.state === "unavailable" ? "Jobs could not be read; see coverage above." : "No Jobs returned."}</li>}
                   </ul>
                 </TabsContent>
@@ -473,6 +536,8 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
                 {config.scope === "cluster" ? "This cluster-scoped object will be deleted." : `The object is deleted from namespace ${target.namespace}.`}{" "}
                 {kind === "statefulsets" ? `Its Pods are deleted. Claims from volume claim templates are ${d.stateful?.retention?.whenDeleted === "Delete" ? "deleted with it, and their volumes follow the StorageClass reclaim policy" : "retained with their data and reused if a StatefulSet with the same name returns"}. Deleting is not a backup.`
                   : kind === "daemonsets" ? "Its Pods on every node are deleted."
+                  : kind === "jobs" ? `Its Pods and their logs are deleted${controllerOwner(d.object) ? `; ${controllerOwner(d.object)!.kind}/${controllerOwner(d.object)!.name} and its other runs are not affected` : ""}. Other Jobs are untouched. Deleting a running Job stops its work.`
+                  : kind === "cronjobs" ? "Jobs it created and their Pods are garbage-collected, including any running now. Jobs it does not own are untouched."
                   : kind === "pods" ? (owner ? `${owner.kind}/${owner.name} will normally create a replacement Pod.` : "This Pod has no controller; nothing recreates it.") : kind === "replicasets" && owner ? `${owner.kind}/${owner.name} may recreate or replace it; its Pods are garbage-collected.` : kind === "persistentvolumeclaims" ? "The backing volume may be deleted depending on its reclaim policy; verify the PersistentVolume and StorageClass first." : kind === "persistentvolumes" ? "The backing storage behavior follows its reclaim policy; verify it before deleting." : "Dependent objects are garbage-collected."}
               </p>}
               confirmText={target.name}

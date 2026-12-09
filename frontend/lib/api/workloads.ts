@@ -49,6 +49,10 @@ export interface Rollout {
   message: string;
 }
 
+/** Observed Job outcome; an accepted Job is not a successful one. */
+export interface JobOutcome { state: "pending" | "running" | "succeeded" | "failed" | "suspended"; message: string; reason?: string }
+export interface TriggerResult { job: string; namespace?: string; uid?: string | null; owner?: { kind: string; name: string; uid?: string | null } }
+
 /** Observed StatefulSet service identity and per-Pod storage (detail endpoint). */
 export interface StatefulPrerequisites {
   service: { name: string | null; state: "headless" | "not_headless" | "selector_mismatch" | "missing" | "unspecified" | "unavailable" };
@@ -85,6 +89,7 @@ export interface ResourceDetail {
   init_containers?: string[];
   jobs?: ResourceRow[];
   stateful?: StatefulPrerequisites;
+  outcome?: JobOutcome;
 }
 
 export interface PlanResult {
@@ -204,7 +209,7 @@ export function useCronJobTrigger(clusterId: string, expected?: ExpectedTarget) 
   const invalidate = useInvalidate(clusterId);
   return useMutation({
     mutationFn: ({ namespace, name }: { namespace: string; name: string }) =>
-      api.post<{ job: string }>(`${base(clusterId)}/cronjobs/${namespace}/${name}/trigger`, { expected_target: expected }),
+      api.post<TriggerResult>(`${base(clusterId)}/cronjobs/${namespace}/${name}/trigger`, { expected_target: expected }),
     onSuccess: invalidate,
   });
 }
@@ -213,7 +218,7 @@ export function useCronJobSuspend(clusterId: string, expected?: ExpectedTarget) 
   const invalidate = useInvalidate(clusterId);
   return useMutation({
     mutationFn: ({ namespace, name, suspend }: { namespace: string; name: string; suspend: boolean }) =>
-      api.post<{ suspend: boolean }>(`${base(clusterId)}/cronjobs/${namespace}/${name}/suspend`, { suspend, expected_target: expected }),
+      api.post<{ suspend: boolean; active_jobs?: string[] }>(`${base(clusterId)}/cronjobs/${namespace}/${name}/suspend`, { suspend, expected_target: expected }),
     onSuccess: invalidate,
   });
 }

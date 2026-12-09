@@ -580,10 +580,24 @@ def _guided(kind: str) -> dict:
             }
         ]
         containers[0]["volumeMounts"].append({"name": "state", "mountPath": "/state"})
+    if kind in ("Job", "CronJob"):
+        job = {
+            "backoffLimit": 2,
+            "ttlSecondsAfterFinished": 600,
+            "template": {"metadata": {"labels": labels}, "spec": {**pod_spec, "restartPolicy": "Never"}},
+        }
+        if kind == "Job":
+            return {"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": "guided"}, "spec": job}
+        return {
+            "apiVersion": "batch/v1",
+            "kind": "CronJob",
+            "metadata": {"name": "guided"},
+            "spec": {"schedule": "0 3 * * *", "concurrencyPolicy": "Forbid", "jobTemplate": {"spec": job}},
+        }
     return {"apiVersion": "apps/v1", "kind": kind, "metadata": {"name": "guided"}, "spec": spec}
 
 
-@pytest.mark.parametrize("kind", ["Pod", "ReplicaSet", "Deployment", "StatefulSet", "DaemonSet"])
+@pytest.mark.parametrize("kind", ["Pod", "ReplicaSet", "Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob"])
 def test_guided_form_kinds_create_through_the_shared_review(client, store, cluster_id, kind):
     obj = _guided(kind)
     data, planned = reviewed(client, cluster_id, body(obj))
@@ -592,7 +606,13 @@ def test_guided_form_kinds_create_through_the_shared_review(client, store, clust
     result = execute(client, cluster_id, data)
     assert result.status_code == 200 and result.json()["results"][0]["applied"]
     saved = store.objects[store.path_for(obj)]
-    spec = saved["spec"] if kind == "Pod" else saved["spec"]["template"]["spec"]
+    spec = (
+        saved["spec"]
+        if kind == "Pod"
+        else saved["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+        if kind == "CronJob"
+        else saved["spec"]["template"]["spec"]
+    )
     assert [c["name"] for c in spec["containers"]] == ["web", "sidecar"]
     assert spec["containers"][0]["env"][0]["valueFrom"]["configMapKeyRef"] == {
         "name": "web",

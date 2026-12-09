@@ -184,6 +184,8 @@ class WorkloadService:
             spec = obj.get("spec") or {}
             result["containers"] = [c.get("name") for c in spec.get("containers") or []]
             result["init_containers"] = [c.get("name") for c in spec.get("initContainers") or []]
+        if key == "jobs":
+            result["outcome"] = summaries.job_outcome(obj)
         if key == "cronjobs":
             jobs = related("jobs", lambda: kclient.list_items(api, KINDS["jobs"].collection(namespace)))
             uid = (obj.get("metadata") or {}).get("uid")
@@ -593,14 +595,18 @@ class WorkloadService:
         meta = cronjob.get("metadata") or {}
         job_template = (cronjob.get("spec") or {}).get("jobTemplate") or {}
         job_name = f"{name}-manual-{datetime.now(UTC):%Y%m%d%H%M%S}"[:63].rstrip("-")
+        template_meta = job_template.get("metadata") or {}
         job = {
             "apiVersion": "batch/v1",
             "kind": "Job",
             "metadata": {
                 "name": job_name,
                 "namespace": namespace,
-                "labels": (job_template.get("metadata") or {}).get("labels") or {},
-                "annotations": {"cronjob.kubernetes.io/instantiate": "manual"},
+                "labels": template_meta.get("labels") or {},
+                "annotations": {
+                    **(template_meta.get("annotations") or {}),
+                    "cronjob.kubernetes.io/instantiate": "manual",
+                },
                 "ownerReferences": [
                     {
                         "apiVersion": "batch/v1",
@@ -613,9 +619,15 @@ class WorkloadService:
             },
             "spec": job_template.get("spec") or {},
         }
-        kclient.send_json(api, "POST", KINDS["jobs"].collection(namespace), job)
+        created = kclient.send_json(api, "POST", KINDS["jobs"].collection(namespace), job) or {}
         self._audit(principal, cluster, "cronjob.trigger", "CronJob", namespace, name, job=job_name)
-        return {"job": job_name}
+        # The created Job's identity lets the UI link to it; its outcome is observed separately.
+        return {
+            "job": job_name,
+            "namespace": namespace,
+            "uid": (created.get("metadata") or {}).get("uid"),
+            "owner": {"kind": "CronJob", "name": name, "uid": meta.get("uid")},
+        }
 
     def cronjob_suspend(
         self, principal: Principal, cluster_id: uuid.UUID, namespace: str, name: str, suspend: bool
@@ -623,15 +635,20 @@ class WorkloadService:
         _check_name(namespace, "namespace")
         _check_name(name, "name")
         cluster, api = self._api(principal, cluster_id)
-        kclient.send_json(
-            api,
-            "PATCH",
-            KINDS["cronjobs"].item(namespace, name),
-            {"spec": {"suspend": suspend}},
-            content_type=kclient.MERGE_PATCH,
+        updated = (
+            kclient.send_json(
+                api,
+                "PATCH",
+                KINDS["cronjobs"].item(namespace, name),
+                {"spec": {"suspend": suspend}},
+                content_type=kclient.MERGE_PATCH,
+            )
+            or {}
         )
         self._audit(principal, cluster, "cronjob.suspend" if suspend else "cronjob.resume", "CronJob", namespace, name)
-        return {"suspend": suspend}
+        # Suspension only stops future schedules; Jobs already running are not stopped.
+        active = [a.get("name") for a in (updated.get("status") or {}).get("active") or [] if a.get("name")]
+        return {"suspend": suspend, "active_jobs": active}
 
     # ------------------------------------------------------------------ YAML plan / apply
 

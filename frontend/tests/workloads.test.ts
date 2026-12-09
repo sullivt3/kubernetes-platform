@@ -5,10 +5,12 @@ import {
   buildManifest,
   buildWorkloadObject,
   controllerOwner,
+  cronScheduleError,
   daemonSetEligibility,
   emptyContainer,
   emptyProbe,
   immutableChanges,
+  kubernetesMinor,
   newWorkload,
   parseWorkload,
   validateWorkload,
@@ -482,5 +484,159 @@ describe("StatefulSet and DaemonSet forms", () => {
     const cp = [{ key: "node-role.kubernetes.io/control-plane", operator: "Exists" as const, value: "", effect: "NoSchedule" as const, seconds: "" }];
     expect(daemonSetEligibility(nodes, linux, cp).eligible).toEqual(["cp", "w1", "w2"]);
     expect(daemonSetEligibility(nodes, [{ key: "gpu", value: "yes" }], []).eligible).toEqual(["w2"]);
+  });
+});
+
+const LIVE_JOB = `
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+  namespace: apps
+  uid: job-uid
+  resourceVersion: "9"
+  labels: { app: migrate }
+spec:
+  completions: 1
+  parallelism: 1
+  backoffLimit: 4
+  completionMode: NonIndexed
+  suspend: false
+  podReplacementPolicy: TerminatingOrFailed
+  manualSelector: false
+  selector: { matchLabels: { batch.kubernetes.io/controller-uid: job-uid } }
+  template:
+    metadata:
+      labels: { app: migrate, batch.kubernetes.io/controller-uid: job-uid, batch.kubernetes.io/job-name: migrate, controller-uid: job-uid, job-name: migrate }
+    spec:
+      restartPolicy: Never
+      containers: [{ name: migrate, image: migrate:1.0, resources: {} }]
+`;
+
+const LIVE_CRON = `
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: nightly, namespace: apps, uid: cron-uid, resourceVersion: "5" }
+spec:
+  schedule: "0 3 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  suspend: false
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    metadata: { labels: { team: data } }
+    spec:
+      backoffLimit: 2
+      podFailurePolicy: { rules: [{ action: FailJob, onExitCodes: { operator: In, values: [42] } }] }
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers: [{ name: report, image: report:2.0, resources: {} }]
+`;
+
+describe("Job and CronJob forms", () => {
+  const batch = (kind: "Job" | "CronJob") => ({
+    ...newWorkload(kind, "apps"), name: "report", templateLabels: [{ key: "app", value: "report" }],
+    containers: [{ ...emptyContainer("report"), image: "report:2.0" }],
+  });
+
+  it("builds a Job with run settings and no controller selector, replicas or spread", () => {
+    const f = { ...batch("Job"), completions: "5", parallelism: "2", completionMode: "Indexed" as const, backoffLimit: "3", activeDeadlineSeconds: "600", ttlSecondsAfterFinished: "3600", restartPolicy: "OnFailure" as const };
+    expect(validateWorkload(f)).toEqual([]);
+    const [job] = docs(buildManifest(f));
+    expect(job).toMatchObject({ apiVersion: "batch/v1", kind: "Job", metadata: { name: "report", namespace: "apps" } });
+    expect(job.spec).toMatchObject({ completions: 5, parallelism: 2, completionMode: "Indexed", backoffLimit: 3, activeDeadlineSeconds: 600, ttlSecondsAfterFinished: 3600 });
+    for (const key of ["selector", "replicas", "strategy"]) expect(job.spec[key]).toBeUndefined();
+    expect(job.spec.template.metadata.labels).toEqual({ app: "report" });
+    expect(job.spec.template.spec.restartPolicy).toBe("OnFailure");
+    expect(job.spec.template.spec.topologySpreadConstraints).toBeUndefined();
+    // Defaults are left to Kubernetes when the fields are empty.
+    const [plain] = docs(buildManifest(batch("Job")));
+    expect(Object.keys(plain.spec)).toEqual(["template"]);
+    expect(plain.spec.template.spec.restartPolicy).toBe("Never");
+  });
+
+  it("builds a CronJob with schedule, time zone, concurrency, history and a Job template", () => {
+    const f = { ...batch("CronJob"), schedule: "*/15 2-4 * JAN-MAR MON-FRI", timeZone: "Europe/Berlin", concurrencyPolicy: "Forbid" as const, startingDeadlineSeconds: "120", successfulJobsHistoryLimit: "5", failedJobsHistoryLimit: "2", suspend: true, backoffLimit: "1" };
+    expect(validateWorkload(f, false, { kubernetesVersion: "v1.31.4" })).toEqual([]);
+    const [cron] = docs(buildManifest(f));
+    expect(cron.kind).toBe("CronJob");
+    expect(cron.spec).toMatchObject({ schedule: "*/15 2-4 * JAN-MAR MON-FRI", timeZone: "Europe/Berlin", concurrencyPolicy: "Forbid", startingDeadlineSeconds: 120, successfulJobsHistoryLimit: 5, failedJobsHistoryLimit: 2, suspend: true });
+    expect(cron.spec.jobTemplate.spec).toMatchObject({ backoffLimit: 1, template: { metadata: { labels: { app: "report" } }, spec: { restartPolicy: "Never" } } });
+    const [plain] = docs(buildManifest({ ...batch("CronJob"), schedule: "@daily" }));
+    expect(Object.keys(plain.spec)).toEqual(["schedule", "jobTemplate"]);
+  });
+
+  it("validates schedules, unsupported time zones and batch policies clearly", () => {
+    for (const ok of ["0 3 * * *", "@hourly", "5,35 */2 1-15/2 * 0", "0 0 ? * SUN", "0 12 1 DEC 7"]) expect(cronScheduleError(ok)).toBeNull();
+    expect(cronScheduleError("")).toContain("required");
+    expect(cronScheduleError("0 3 * *")).toContain("five fields");
+    expect(cronScheduleError("60 3 * * *")).toContain("minute");
+    expect(cronScheduleError("0 3 32 * *")).toContain("day of month");
+    expect(cronScheduleError("0 3 * 13 *")).toContain("month");
+    expect(cronScheduleError("0 3 * * MON-SUNDAY")).toContain("day of week");
+    expect(cronScheduleError("*/0 * * * *")).toContain("minute");
+    expect(cronScheduleError("TZ=UTC 0 3 * * *")).toContain("Time zone field");
+    expect(cronScheduleError("@every 1h")).toContain("Unsupported schedule macro");
+    expect(kubernetesMinor("v1.24.17+k3s1")).toBe(24);
+    expect(kubernetesMinor(null)).toBeNull();
+    const f = { ...batch("CronJob"), schedule: "0 3 * * *", timeZone: "Europe/Berlin" };
+    expect(validateWorkload(f, false, { kubernetesVersion: "v1.24.17" }).join()).toContain("needs Kubernetes 1.25");
+    expect(validateWorkload(f, false, { kubernetesVersion: null })).toEqual([]); // left to the strict server dry run
+    expect(validateWorkload({ ...f, timeZone: "Local" }).join()).toContain("IANA name");
+    expect(validateWorkload({ ...f, startingDeadlineSeconds: "-5" }).join()).toContain("Starting deadline");
+    const job = batch("Job");
+    expect(validateWorkload({ ...job, restartPolicy: "Always" }).join()).toContain("Always is not allowed");
+    expect(validateWorkload({ ...job, completionMode: "Indexed" }).join()).toContain("needs a completions count");
+    expect(validateWorkload({ ...job, completions: "0" }).join()).toContain("Completions");
+    expect(validateWorkload({ ...job, backoffLimit: "x" }).join()).toContain("retry limit");
+    expect(validateWorkload({ ...job, selector: [] })).toEqual([]); // the Job controller owns the selector
+  });
+
+  it("round-trips a live Job and refuses template/completion changes but allows run limits", () => {
+    const base = parse(LIVE_JOB);
+    const { input, preserved } = parseWorkload(base);
+    expect(buildWorkloadObject(input, base)).toEqual(base);
+    expect(validateWorkload(input, true)).toEqual([]);
+    expect(preserved.join(" | ")).toContain("Job spec fields: suspend, podReplacementPolicy, manualSelector");
+    input.parallelism = "3";
+    input.ttlSecondsAfterFinished = "600";
+    input.activeDeadlineSeconds = "900";
+    input.backoffLimit = "8";
+    input.labels = [...input.labels, { key: "run", value: "manual" }];
+    const allowed = buildWorkloadObject(input, base) as typeof base;
+    expect(allowed.spec).toMatchObject({ parallelism: 3, ttlSecondsAfterFinished: 600, activeDeadlineSeconds: 900, backoffLimit: 8 });
+    expect(allowed.spec.template).toEqual(base.spec.template);
+    expect(allowed.spec.selector).toEqual(base.spec.selector);
+    expect(immutableChanges(base, allowed)).toEqual([]);
+    const image = parseWorkload(base).input;
+    image.containers[0].image = "migrate:1.1";
+    image.completions = "2";
+    expect(immutableChanges(base, buildWorkloadObject(image, base))).toEqual(["spec.template", "spec.completions"]);
+    // Elastic Indexed Jobs may change completions together with parallelism.
+    const indexed = { ...base, spec: { ...base.spec, completionMode: "Indexed", completions: 4, parallelism: 4 } };
+    const elastic = parseWorkload(indexed).input;
+    elastic.completions = "6";
+    elastic.parallelism = "6";
+    expect(immutableChanges(indexed, buildWorkloadObject(elastic, indexed))).toEqual([]);
+  });
+
+  it("round-trips a live CronJob and lets template edits apply to future runs", () => {
+    const base = parse(LIVE_CRON);
+    const { input, preserved } = parseWorkload(base);
+    expect(buildWorkloadObject(input, base)).toEqual(base);
+    expect(validateWorkload(input, true, { kubernetesVersion: "v1.30.2" })).toEqual([]);
+    expect(input).toMatchObject({ schedule: "0 3 * * *", timeZone: "Etc/UTC", concurrencyPolicy: "Forbid", restartPolicy: "OnFailure", backoffLimit: "2", successfulJobsHistoryLimit: "3" });
+    expect(preserved.join(" | ")).toContain("Job template fields: podFailurePolicy");
+    input.containers[0].image = "report:2.1";
+    input.schedule = "30 4 * * *";
+    input.suspend = true;
+    const next = buildWorkloadObject(input, base) as typeof base;
+    expect(next.spec.jobTemplate.spec.template.spec.containers[0].image).toBe("report:2.1");
+    expect(next.spec.jobTemplate.spec.podFailurePolicy).toEqual(base.spec.jobTemplate.spec.podFailurePolicy);
+    expect(next.spec.jobTemplate.metadata).toEqual({ labels: { team: "data" } });
+    expect(next.spec).toMatchObject({ schedule: "30 4 * * *", suspend: true });
+    expect(immutableChanges(base, next)).toEqual([]);
   });
 });
