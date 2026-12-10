@@ -46,6 +46,8 @@ import { JobOutcomeBadge, KIND_CONFIG, RolloutBadge } from "./kinds";
 import { PodLogs, PodTerminal } from "./pod-io";
 import { YamlApplyPanel } from "./yaml-apply";
 import { WorkloadForm } from "./deployment-form";
+import { ConfigMapForm, SecretForm } from "./config-form";
+import { base64Size } from "./config-manifest";
 import { ServiceForm } from "./service-form";
 import { controllerOwner, editBase, type WorkloadKind } from "./deployment-manifest";
 
@@ -139,6 +141,7 @@ function DataView({ clusterId, detail }: { clusterId: string; detail: ResourceDe
   const reveal = useRevealSecret(clusterId);
   const isSecret = detail.kind === "Secret";
   const data = (detail.object.data ?? {}) as Record<string, string>;
+  const binary = (isSecret ? {} : detail.object.binaryData ?? {}) as Record<string, string>;
   const revealed = canReveal ? reveal.data?.values : undefined;
   return (
     <div className="space-y-3">
@@ -157,7 +160,17 @@ function DataView({ clusterId, detail }: { clusterId: string; detail: ResourceDe
           </div>
         ))}
       </dl>
-      {!Object.keys(data).length && <p className="text-sm text-muted-foreground">No data.</p>}
+      {Object.keys(binary).length > 0 && (
+        <dl className="space-y-2" aria-label="Binary data">
+          {Object.keys(binary).sort().map((key) => (
+            <div key={key} className="rounded-md border border-border p-2">
+              <dt className="font-mono text-xs text-muted-foreground">{key}</dt>
+              <dd className="text-xs text-muted-foreground">binary, {base64Size(binary[key]).toLocaleString()} bytes (binaryData)</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {!Object.keys(data).length && !Object.keys(binary).length && <p className="text-sm text-muted-foreground">No data.</p>}
     </div>
   );
 }
@@ -461,12 +474,13 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
   const ownerGate = Boolean(canWrite && owner && !ownerAck);
   const formKind = canWrite && !config.inspectOnly ? FORM_KIND[kind] : undefined;
   const serviceForm = canWrite && !config.inspectOnly && kind === "services";
-  const base = d && (formKind || serviceForm) ? editBase(d.yaml) : null;
+  const configForm = canWrite && !config.inspectOnly && (kind === "configmaps" || kind === "secrets");
+  const base = d && (formKind || serviceForm || configForm) ? editBase(d.yaml) : null;
   const gateNotice = owner && <p role="status" className="text-sm text-amber-300">Acknowledge the {owner.kind}/{owner.name} ownership notice above before changing this object directly.</p>;
   const availableTabs = ["overview", "yaml", ...(!config.inspectOnly ? ["events"] : []),
     ...(isPod ? ["logs", ...(canExec ? ["terminal"] : [])] : []),
     ...(d?.pods ? ["pods"] : []), ...(d?.history ? ["history"] : []), ...(d?.jobs ? ["jobs"] : []),
-    ...(["configmaps", "secrets"].includes(kind) ? ["data"] : []), ...(formKind || serviceForm ? ["form"] : [])];
+    ...(["configmaps", "secrets"].includes(kind) ? ["data"] : []), ...(formKind || serviceForm || configForm ? ["form"] : [])];
   const requestedTab = target?.tab ?? localTab;
   const tab = availableTabs.includes(requestedTab) ? requestedTab : "overview";
 
@@ -524,7 +538,7 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
                 {d.history && <TabsTrigger value="history">History</TabsTrigger>}
                 {d.jobs && <TabsTrigger value="jobs">Jobs ({d.jobs.length})</TabsTrigger>}
                 {(kind === "configmaps" || kind === "secrets") && <TabsTrigger value="data">Data</TabsTrigger>}
-                {(formKind || serviceForm) && <TabsTrigger value="form">Edit form</TabsTrigger>}
+                {(formKind || serviceForm || configForm) && <TabsTrigger value="form">Edit form</TabsTrigger>}
                 <TabsTrigger value="yaml">YAML</TabsTrigger>
                 {!config.inspectOnly && <TabsTrigger value="events">Events ({d.events.length})</TabsTrigger>}
               </TabsList>
@@ -573,6 +587,17 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
                   {base ? (
                     <ServiceForm key={`${expected?.uid}:${expected?.resource_version}`} clusterId={clusterId} compact edit={{ base, expectedTarget: expected }}
                       onApplied={(response) => response.ok && setFormNotice("Kubernetes accepted the reviewed change; the form reloads from the new object version. Selected Pods, endpoints and addresses are observed on the Overview tab.")} />
+                  ) : <p role="alert" className="text-sm text-red-300">The current object could not be read into the form; use the YAML tab.</p>}
+                </TabsContent>
+              )}
+              {configForm && (
+                <TabsContent value="form" className="space-y-3 pt-4">
+                  {formNotice && <p role="status" className="rounded border border-emerald-500/30 bg-emerald-500/5 p-2 text-sm">{formNotice}</p>}
+                  {base ? (kind === "secrets"
+                    ? <SecretForm key={`${expected?.uid}:${expected?.resource_version}`} clusterId={clusterId} compact edit={{ base, expectedTarget: expected }}
+                        onApplied={(response) => response.ok && setFormNotice("Kubernetes accepted the reviewed Secret; the form reloads from the new object version. Pods that read it as environment variables see new values only after they restart.")} />
+                    : <ConfigMapForm key={`${expected?.uid}:${expected?.resource_version}`} clusterId={clusterId} compact edit={{ base, expectedTarget: expected }}
+                        onApplied={(response) => response.ok && setFormNotice("Kubernetes accepted the reviewed ConfigMap; the form reloads from the new object version. Pods that read it as environment variables see new values only after they restart.")} />
                   ) : <p role="alert" className="text-sm text-red-300">The current object could not be read into the form; use the YAML tab.</p>}
                 </TabsContent>
               )}

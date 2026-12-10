@@ -29,6 +29,10 @@ import {
   type WorkloadInput,
   type WorkloadKind,
 } from "@/features/workloads/deployment-manifest";
+import {
+  buildConfigMap, buildSecret, DATA_LIMIT, dockerConfigJson, newConfigMap, newRow, newSecret, parseConfigMap, parseSecret, utf8ToBase64,
+  validateConfigMap, validateSecret, type ConfigMapInput,
+} from "@/features/workloads/config-manifest";
 
 function sample(kind: WorkloadKind): WorkloadInput {
   const f = newWorkload(kind, "apps");
@@ -773,5 +777,96 @@ describe("Service form", () => {
     const prefill = servicePrefill(new URLSearchParams({ name: "web", namespace: "apps", selector: "app=web,tier=front", ports: "http:8080:http/TCP;p53:53:53/UDP" }));
     expect(prefill.selector).toEqual([{ key: "app", value: "web" }, { key: "tier", value: "front" }]);
     expect(prefill.ports).toEqual([{ name: "http", port: "8080", targetPort: "http", protocol: "TCP", nodePort: "" }, { name: "p53", port: "53", targetPort: "53", protocol: "UDP", nodePort: "" }]);
+  });
+});
+
+describe("ConfigMap and Secret forms", () => {
+  const PEM_CERT = "-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUZ\n-----END CERTIFICATE-----\n";
+  const PEM_KEY = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49\n-----END PRIVATE KEY-----\n";
+  const LIVE_CONFIG = {
+    apiVersion: "v1", kind: "ConfigMap",
+    metadata: { name: "app", namespace: "apps", labels: { app: "web" }, annotations: { "example.com/owner": "team" } },
+    data: { "app.properties": "mode=prod\n", level: "info" },
+    binaryData: { "logo.png": "iVBORw0K" },
+  };
+  const LIVE_SECRET = {
+    apiVersion: "v1", kind: "Secret", type: "Opaque",
+    metadata: { name: "creds", namespace: "apps", labels: { app: "web" } },
+    data: { password: "<redacted>", token: "<redacted>", old: "<redacted>" },
+  };
+  const decode = (b64: string) => new TextDecoder().decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
+
+  it("builds ConfigMaps with text and binary data, and edits them losslessly", () => {
+    const created = buildConfigMap({ ...newConfigMap("apps"), name: "app", immutable: true, rows: [
+      { ...newRow("level"), value: "debug" },
+      { ...newRow("logo.png"), value: "iVBO Rw0K", binary: true },
+    ] });
+    expect(created).toEqual({ apiVersion: "v1", kind: "ConfigMap", metadata: { name: "app", namespace: "apps" }, immutable: true, data: { level: "debug" }, binaryData: { "logo.png": "iVBORw0K" } });
+    const { input } = parseConfigMap(LIVE_CONFIG);
+    expect(buildConfigMap(input, LIVE_CONFIG)).toEqual(LIVE_CONFIG);
+    const rows = input.rows.map((r) => r.key === "level" ? { ...r, mode: "replace" as const, value: "warn" } : r.key === "logo.png" ? { ...r, mode: "delete" as const } : r);
+    const edited = buildConfigMap({ ...input, rows }, LIVE_CONFIG);
+    expect(edited.data).toEqual({ "app.properties": "mode=prod\n", level: "warn" });
+    expect(edited.binaryData).toBeUndefined();
+    expect((edited.metadata as Record<string, unknown>).annotations).toEqual({ "example.com/owner": "team" });
+  });
+
+  it("validates ConfigMap keys, sizes, encodings and immutability", () => {
+    const errors = (patch: Partial<ConfigMapInput>, editing = false, locked = false) => validateConfigMap({ ...newConfigMap("apps"), name: "app", ...patch }, editing, locked).join("\n");
+    expect(errors({ rows: [{ ...newRow("ok.key"), value: "x" }] })).toBe("");
+    expect(errors({ rows: [{ ...newRow("bad/key"), value: "x" }] })).toMatch(/Data keys may contain/);
+    expect(errors({ rows: [{ ...newRow(".."), value: "x" }] })).toMatch(/not '\.' or '\.\.'/);
+    expect(errors({ rows: [{ ...newRow("a"), value: "x" }, { ...newRow("a"), value: "y" }] })).toMatch(/choose Replace/);
+    expect(errors({ rows: [{ ...newRow("big"), value: "x".repeat(DATA_LIMIT + 1) }] })).toMatch(/1 MiB/);
+    expect(errors({ rows: [{ ...newRow("bin"), value: "not base64!", binary: true }] })).toMatch(/must be base64/);
+    expect(errors({ name: "Bad_Name" })).toMatch(/DNS subdomain/);
+    const { input, locked } = parseConfigMap({ ...LIVE_CONFIG, immutable: true });
+    expect(locked).toBe(true);
+    expect(validateConfigMap({ ...input, labels: [{ key: "tier", value: "api" }] }, true, true)).toEqual([]);
+    expect(validateConfigMap({ ...input, rows: input.rows.map((r, i) => i ? r : { ...r, mode: "delete" as const }) }, true, true).join("\n")).toMatch(/immutable/);
+  });
+
+  it("creates Secrets as base64 data with a preview that hides every value", () => {
+    const built = buildSecret({ ...newSecret("apps"), name: "creds", rows: [{ ...newRow("password"), value: "pässwörd-3821" }] });
+    expect(built.object).toEqual({ apiVersion: "v1", kind: "Secret", metadata: { name: "creds", namespace: "apps" }, type: "Opaque", data: { password: utf8ToBase64("pässwörd-3821") } });
+    expect(decode((built.object.data as Record<string, string>).password)).toBe("pässwörd-3821");
+    expect(built.secretKeys).toBeNull();
+    const preview = JSON.stringify(built.preview);
+    expect(preview).not.toContain("pässwörd");
+    expect(preview).not.toContain(utf8ToBase64("pässwörd-3821"));
+    expect(preview).toMatch(/hidden: 15 bytes/);
+  });
+
+  it("edits Secrets with explicit keep, replace and delete choices and never submits markers", () => {
+    const { input, unsupported } = parseSecret(LIVE_SECRET);
+    expect(unsupported).toBeNull();
+    expect(input.rows.every((r) => r.mode === "keep" && r.value === "")).toBe(true);
+    const rows = input.rows.map((r) => r.key === "token" ? { ...r, mode: "replace" as const, value: "new-token" } : r.key === "old" ? { ...r, mode: "delete" as const } : r);
+    const built = buildSecret({ ...input, rows, labels: [...input.labels, { key: "tier", value: "api" }] }, LIVE_SECRET);
+    expect(built.object.data).toEqual({ token: utf8ToBase64("new-token") });
+    expect(built.secretKeys).toEqual({ keep: ["password"], remove: ["old"] });
+    expect(JSON.stringify(built.object)).not.toContain("<redacted>");
+    expect((built.object.metadata as Record<string, unknown>).labels).toEqual({ app: "web", tier: "api" });
+    // Keeping everything submits no values at all.
+    expect(buildSecret(input, LIVE_SECRET).object.data).toBeUndefined();
+    const placeholder = validateSecret({ ...input, rows: rows.map((r) => r.key === "token" ? { ...r, value: "<redacted>" } : r) }, true, false, LIVE_SECRET).join("\n");
+    expect(placeholder).toMatch(/only stands for a withheld value/);
+    expect(validateSecret({ ...input, type: "kubernetes.io/tls" }, true, false, LIVE_SECRET).join("\n")).toMatch(/type cannot be changed/);
+    expect(parseSecret({ ...LIVE_SECRET, type: "kubernetes.io/basic-auth" }).unsupported).toMatch(/YAML/);
+  });
+
+  it("validates TLS Secrets and builds registry credentials", () => {
+    const tls = { ...newSecret("apps", "kubernetes.io/tls"), name: "site-tls" };
+    expect(tls.rows.map((r) => r.key)).toEqual(["tls.crt", "tls.key"]);
+    expect(validateSecret(tls).join("\n")).toMatch(/tls\.crt must be a PEM certificate[\s\S]*tls\.key must be a PEM private key/);
+    const filled = { ...tls, rows: [{ ...tls.rows[0], value: PEM_CERT }, { ...tls.rows[1], value: PEM_KEY }] };
+    expect(validateSecret(filled)).toEqual([]);
+    expect(validateSecret({ ...filled, rows: [filled.rows[0], { ...filled.rows[1], mode: "delete" as const }] }).join("\n")).toMatch(/tls\.key is required/);
+    const registry = { ...newSecret("apps", "kubernetes.io/dockerconfigjson"), name: "pull", registry: { server: "registry.example.com", username: "robot", password: "s3cret", email: "" } };
+    expect(validateSecret(registry)).toEqual([]);
+    expect(validateSecret({ ...registry, registry: { ...registry.registry, password: "" } }).join("\n")).toMatch(/password or token is required/);
+    const config = JSON.parse(decode((buildSecret(registry).object.data as Record<string, string>)[".dockerconfigjson"]));
+    expect(config).toEqual({ auths: { "registry.example.com": { username: "robot", password: "s3cret", auth: btoa("robot:s3cret") } } });
+    expect(dockerConfigJson(registry.registry)).not.toContain("email");
   });
 });

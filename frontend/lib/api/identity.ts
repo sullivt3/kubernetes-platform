@@ -41,7 +41,7 @@ export function pagePermission(path: string): string {
   if (path.startsWith("/administration")) return "system.read";
   if (["/kubernetes/create", "/kubernetes/import", "/kubernetes/apply", "/kubernetes/upgrades"].includes(path)) return "clusters.write";
   if (["/infrastructure/provisioning", "/infrastructure/discovery"].includes(path)) return "infrastructure.write";
-  if (["/workloads/deployments/new", "/workloads/pods/new", "/workloads/replicasets/new", "/workloads/statefulsets/new", "/workloads/daemonsets/new", "/workloads/jobs/new", "/workloads/cronjobs/new", "/networking/services/new"].includes(path)) return "clusters.write";
+  if (["/workloads/deployments/new", "/workloads/pods/new", "/workloads/replicasets/new", "/workloads/statefulsets/new", "/workloads/daemonsets/new", "/workloads/jobs/new", "/workloads/cronjobs/new", "/networking/services/new", "/configuration/configmaps/new", "/configuration/secrets/new"].includes(path)) return "clusters.write";
   if (path.startsWith("/infrastructure")) return "infrastructure.read";
   if (path.startsWith("/security/credentials")) return "credentials.read";
   if (["/security/rbac", "/security/service-accounts", "/security/policies", "/security/auditing"].includes(path)) return "clusters.read";

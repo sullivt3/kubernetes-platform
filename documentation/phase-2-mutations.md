@@ -158,6 +158,13 @@ Raw Secret export is disabled, including nested Lists and unclassifiable malform
 YAML. Placeholder Secret values cannot be applied. Other supported YAML exports
 are explicitly user-requested drafts, not automatic Secret downloads.
 
+The Step 8 Secret form never loads existing values. On edit it sends new or
+replaced values in `data` and `secret_keys` `{keep, remove}` for every other existing
+key; the server copies kept values from the live Secret into the sealed review and
+refuses undecided keys, vanished keys, and removals that SSA would not perform
+because another field manager owns the key. Its review shows a preview with every
+value hidden, with no editable YAML or export.
+
 Execution stops later objects on failure and does not roll back earlier success.
 `applied: true` means a successful write response, `false` a non-write/rejection,
 `null` an uncertain outcome. Skipped objects have `action: "skipped"`. A consumed

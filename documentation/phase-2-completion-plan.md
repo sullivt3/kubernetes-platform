@@ -1,21 +1,22 @@
 # Phase 2 completion plan
 
 Recorded December 8, 2026, against baseline `2b484ea`.
-**Status: Steps 1–7 complete (live criteria P2-04d and P2-06d wait for Step 13); Steps 8–14 unstarted.**
+**Status: Steps 1–8 complete (live criteria P2-04d, P2-06d and P2-07d wait for Step 13); Steps 9–14 unstarted.**
 Thomas authorized establishing the [acceptance checklist](phase-2-acceptance-checklist.md).
-It defines 56 acceptance criteria (22 verified in Steps 2–7; 34 pending), per-kind
+It defines 56 acceptance criteria (25 verified in Steps 2–8; 31 pending), per-kind
 actions/common fields, explorer/schema limits, evidence ownership and environmental
 gates. No application
 implementation or live validation was performed in Step 1. Phase 1 remains closed
 within its [documented contract](phase-1-closure.md). Do not restart the project,
-replace its resource-management architecture or begin Step 8 automatically.
+replace its resource-management architecture or begin Step 9 automatically.
 Step 2 implementation and bounded evidence are recorded in
 [core resource workspaces](phase-2-workspaces.md); Step 3 is recorded in
-[reviewed mutations](phase-2-mutations.md); Step 4–7 evidence is in the
+[reviewed mutations](phase-2-mutations.md); Step 4–8 evidence is in the
 [acceptance checklist](phase-2-acceptance-checklist.md#step-4-completion-evidence--december-9-2026)
 ([Step 5](phase-2-acceptance-checklist.md#step-5-completion-evidence--december-9-2026),
 [Step 6](phase-2-acceptance-checklist.md#step-6-completion-evidence--december-9-2026),
-[Step 7](phase-2-acceptance-checklist.md#step-7-completion-evidence--december-9-2026)).
+[Step 7](phase-2-acceptance-checklist.md#step-7-completion-evidence--december-9-2026),
+[Step 8](phase-2-acceptance-checklist.md#step-8-completion-evidence--december-9-2026)).
 
 The plan has **14 focused steps to finish Phase 2 completely**. Much of its backend
 and daily-operation UI already exists. The main additions are broader guided
@@ -255,7 +256,19 @@ Primary source anchors:
    **Done when:** standalone and Deployment-associated Services use one consistent
    review path and accurately report selector/endpoint/address outcomes.
 
-8. **Add ConfigMap and Secret forms with safe editing**
+8. **Add ConfigMap and Secret forms with safe editing — complete (live consumers pending)**
+
+   Completed December 9, 2026: P2-07a–07c verified through builder/validation unit tests,
+   backend per-key review regressions and fixture browser journeys for three roles.
+   ConfigMaps and Secrets have create pages and an Edit form tab (`config-form.tsx`, on the
+   pure `config-manifest.ts`). ConfigMaps take text and binary keys. Secrets cover Opaque,
+   registry credentials and TLS, and other types stay in YAML. Every existing key needs an
+   explicit keep, replace or delete. A Secret edit never loads values: the review endpoint
+   accepts `secret_keys`, copies kept values from the live Secret inside the sealed review,
+   and refuses undecided keys, vanished keys and deletions that server-side apply would not
+   perform. The Secret review shows a preview with every value hidden, with no editable YAML
+   or export, and entered values are cleared once applied. Immutable objects lock their data
+   and type changes are refused. P2-07d needs live consumers and stays pending until Step 13.
 
    Cover key/value and supported binary data, name/namespace, labels, immutable
    objects and clear key add/update/remove intent. Define common Secret-type fields
@@ -425,4 +438,4 @@ No existing production-readiness finding is closed by Phase 2 functionality.
 Independent backup replication stays deferred and the validated monitoring backup
 schedule stays paused. Thomas subsequently authorized Step 2 implementation and validation. It changed
 shared read workspaces and reloaded the local test UI/idle API; it did not authorize
-managed workload/host/access changes, a live drill, commit or push. Step 4 was subsequently authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 5 was authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 6 was authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 7 was authorized and completed, then verified by an authorized Level 1 live dry run (Steps 2–7, nothing applied) and committed to branch `claude` on instruction (P2-06d live connectivity waits for Step 13). Await Thomas's instruction before starting Step 8.
+managed workload/host/access changes, a live drill, commit or push. Step 4 was subsequently authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 5 was authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 6 was authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 7 was authorized and completed, then verified by an authorized Level 1 live dry run (Steps 2–7, nothing applied) and committed to branch `claude` on instruction (P2-06d live connectivity waits for Step 13). Step 8 was authorized and completed without a live drill, then committed to branch `claude` on instruction (P2-07d live consumers wait for Step 13). Await Thomas's instruction before starting Step 9.

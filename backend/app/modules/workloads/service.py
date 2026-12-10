@@ -708,6 +708,7 @@ class WorkloadService:
         force_conflicts: bool = False,
         force_confirmation: str = "",
         expected_target: Obj | None = None,
+        secret_keys: Obj | None = None,
     ) -> Obj:
         from app.modules.workloads.reviews import ApplyReviews
 
@@ -721,6 +722,7 @@ class WorkloadService:
                 force=force_conflicts,
                 force_confirmation=force_confirmation,
                 expected=expected_target,
+                secret_keys=secret_keys,
             )
         return reviews.execute(
             principal,
@@ -731,6 +733,7 @@ class WorkloadService:
             force=force_conflicts,
             confirm=confirm,
             expected=expected_target,
+            secret_keys=secret_keys,
         )
 
     # ------------------------------------------------------------------ secrets

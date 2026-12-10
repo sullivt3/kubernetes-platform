@@ -7,6 +7,7 @@ current UI on PHASE2_UI_BASE (default http://127.0.0.1:3001).
 
 from __future__ import annotations
 
+import base64
 import copy
 import json
 import os
@@ -98,6 +99,7 @@ class Fixtures(WORKSPACES["Fixtures"]):
                     "namespace",
                     "force_conflicts",
                     "expected_target",
+                    "secret_keys",
                 ):
                     assert data.get(key) == reviewed.get(key), key
                 self.executions.append(data)
@@ -240,6 +242,17 @@ class Fixtures(WORKSPACES["Fixtures"]):
             return
         if path.endswith("/resources/deployments/apps/shop") and request.method == "GET":
             route.fulfill(json=live_shop())
+            return
+        if path.endswith("/resources/configmaps/apps/app") and request.method == "GET":
+            route.fulfill(json=_detail("ConfigMap", LIVE_CONFIGMAP, "cm-uid", "21", capabilities=CONFIG_CAPABILITIES))
+            return
+        if path.endswith("/resources/configmaps/apps/frozen") and request.method == "GET":
+            frozen = {**copy.deepcopy(LIVE_CONFIGMAP), "immutable": True}
+            frozen["metadata"]["name"] = "frozen"
+            route.fulfill(json=_detail("ConfigMap", frozen, "frozen-uid", "22", capabilities=CONFIG_CAPABILITIES))
+            return
+        if path.endswith("/resources/secrets/apps/creds") and request.method == "GET":
+            route.fulfill(json=_detail("Secret", LIVE_SECRET, "secret-uid", "31", capabilities=CONFIG_CAPABILITIES))
             return
         if path.endswith("/resources/services") and request.method == "GET":
             rows = [{"name": "edge", "namespace": "apps", "uid": "edge-uid", "created": None, "labels": {}, "type": "NodePort", "ports": ["80:30080/TCP"]}]
@@ -520,6 +533,26 @@ def live_shop():
     return _detail("Deployment", live, "shop-uid", "4", services=[], pods=[], capabilities={"scale": True, "restart": True, "delete": True, "namespaced": True})
 
 
+CONFIG_CAPABILITIES = {"scale": False, "restart": False, "delete": True, "namespaced": True}
+LIVE_CONFIGMAP = {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "metadata": {"name": "app", "namespace": "apps", "labels": {"app": "web"}, "annotations": {"example.com/owner": "team"}},
+    "data": {"app.properties": "mode=prod\n", "level": "info"},
+    "binaryData": {"logo.png": base64.b64encode(b"\x89PNG\r\n").decode()},
+}
+# What the detail endpoint returns for a Secret: values replaced by the redaction marker.
+LIVE_SECRET = {
+    "apiVersion": "v1",
+    "kind": "Secret",
+    "type": "Opaque",
+    "metadata": {"name": "creds", "namespace": "apps", "labels": {"app": "web"}},
+    "data": {"old": "<redacted>", "password": "<redacted>", "token": "<redacted>"},
+}
+SECRET_MARK = "synthetic-step8-secret-5512"
+NEW_MARK = "synthetic-step8-replacement-7731"
+
+
 def reviewed_docs(fixture):
     return list(yaml.safe_load_all(fixture.reviews[-1]["manifest"]))
 
@@ -563,8 +596,16 @@ def run_forms(browser, role):
             dialog = page.get_by_role("dialog", name="CronJob nightly", exact=True)
             expect(dialog.get_by_text("Suspending never stops a Job that is already running", exact=False)).to_be_visible()
             expect(dialog.get_by_role("button", name="Run now", exact=True)).to_have_count(0)
+            for path in ("configuration/configmaps/new", "configuration/secrets/new"):
+                page.goto(f"{BASE}/{path}", wait_until="domcontentloaded")
+                expect(page.get_by_text("Access restricted", exact=True)).to_be_visible()
+            page.goto(f"{BASE}/configuration/secrets?cluster={A}&resource=creds&resourceNamespace=apps&uid=secret-uid&detailTab=data", wait_until="domcontentloaded")
+            dialog = page.get_by_role("dialog", name="Secret creds", exact=True)
+            expect(dialog.get_by_text("••••••••", exact=True).first).to_be_visible()
+            expect(dialog.get_by_role("button", name="Reveal values (audited)", exact=True)).to_have_count(0)
+            expect(dialog.get_by_role("tab", name="Edit form", exact=True)).to_have_count(0)
             assert not fixture.reviews and not fixture.executions and not fixture.actions
-            print("PASS viewer forms: create pages/edit form/Run now withheld; owner link, StatefulSet, CronJob and Service panels kept; zero writes", flush=True)
+            print("PASS viewer forms: create pages/edit form/Run now/reveal withheld; owner link, StatefulSet, CronJob, Service and Secret panels kept; zero writes", flush=True)
             return
         # Standalone Pod with two regular containers.
         page.goto(f"{BASE}/workloads/pods/new", wait_until="domcontentloaded")
@@ -628,13 +669,16 @@ def run_forms(browser, role):
         run_step5_forms(page, fixture, stateful)
         run_step6_forms(page, fixture)
         run_step7_forms(page, fixture)
+        run_step8_forms(page, fixture)
         print(
             f"PASS {role} forms: two-container Pod, standalone ReplicaSet, Deployment+Service, owner acknowledgement, "
             "lossless identity-bound owned edit and accepted-vs-observed notice; StatefulSet+headless Service with claims, "
             "DaemonSet without replicas and node preview, StatefulSet identity/storage panel, immutable storage and OnDelete wording; "
             "Job/CronJob forms, schedule validation, outcomes, linked Run now, truthful suspend and immutable Job template; "
             "standalone Service form, node port conflict, endpoint/address explanations, allocated-field edit, immutable cluster IP, "
-            "ExternalName YAML-only and Deployment-prefilled Service",
+            "ExternalName YAML-only and Deployment-prefilled Service; ConfigMap text/binary create, lossless replace/delete edit "
+            "and immutable lock; Secret create with hidden preview and no storage, placeholder refusal, TLS/registry types, "
+            "and keep/replace/delete edit bound to the review",
             flush=True,
         )
     finally:
@@ -870,6 +914,132 @@ def run_step7_forms(page, fixture):
     [attached] = reviewed_docs(fixture)
     assert attached["metadata"]["namespace"] == "apps" and attached["spec"]["selector"] == {"app": "shop"}, attached
     assert attached["spec"]["ports"] == [{"name": "http", "port": 8080, "targetPort": "http"}], attached
+
+
+def stored(page):
+    return page.evaluate("JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)])")
+
+
+def confirm_secret(page, scope=None, deleted=False):
+    (scope or page).get_by_role("button", name="Apply", exact=True).click()
+    dialog = page.get_by_role("alertdialog", name="Apply the reviewed Secret?", exact=True)
+    if deleted:
+        expect(dialog.get_by_text("Keys deleted: old", exact=False)).to_be_visible()
+    dialog.get_by_role("textbox").fill("APPLY")
+    dialog.get_by_role("button", name="Apply reviewed changes", exact=True).click()
+    expect(dialog).to_have_count(0)
+
+
+def run_step8_forms(page, fixture):
+    """Step 8: ConfigMap and Secret forms, explicit per-key choices, hidden Secret values."""
+    # New ConfigMap with a text key and a binary file.
+    page.goto(f"{BASE}/configuration/configmaps/new", wait_until="domcontentloaded")
+    page.get_by_label("Name", exact=True).fill("app-config")
+    page.get_by_label("Key", exact=True).fill("app.properties")
+    page.get_by_label("Value for app.properties", exact=True).fill("mode=prod")
+    page.get_by_role("button", name="Add key", exact=True).click()
+    page.get_by_label("Key", exact=True).nth(1).fill("logo.png")
+    page.get_by_label("Load logo.png from a file", exact=True).set_input_files({"name": "logo.png", "mimeType": "image/png", "buffer": b"\x89PNG\x00\x01"})
+    expect(page.get_by_text("binary, 6 bytes", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Add key", exact=True).click()
+    page.get_by_label("Key", exact=True).nth(2).fill("app.properties")
+    expect(page.get_by_text("choose Replace instead of adding it again", exact=False)).to_be_visible()
+    page.get_by_role("button", name="Remove app.properties", exact=True).last.click()
+    page.get_by_role("button", name="Review YAML", exact=True).click()
+    dry(page)
+    [cm] = reviewed_docs(fixture)
+    assert cm["kind"] == "ConfigMap" and cm["data"] == {"app.properties": "mode=prod"}, cm
+    assert cm["binaryData"] == {"logo.png": base64.b64encode(b"\x89PNG\x00\x01").decode()}, cm
+    confirm_apply(page)
+    expect(page.get_by_text("Kubernetes accepted the ConfigMap", exact=False)).to_be_visible()
+    # Existing ConfigMap: binary data listed, lossless edit with explicit replace/delete.
+    page.goto(f"{BASE}/configuration/configmaps?cluster={A}&resource=app&resourceNamespace=apps&uid=cm-uid&detailTab=data", wait_until="domcontentloaded")
+    dialog = page.get_by_role("dialog", name="ConfigMap app", exact=True)
+    expect(dialog.get_by_text("binary, 6 bytes (binaryData)", exact=True)).to_be_visible()
+    dialog.get_by_role("tab", name="Edit form", exact=True).click()
+    dialog.get_by_label("Change for level", exact=True).click()
+    page.get_by_role("option", name="Replace value", exact=True).click()
+    dialog.get_by_label("Value for level", exact=True).fill("warn")
+    dialog.get_by_label("Change for logo.png", exact=True).click()
+    page.get_by_role("option", name="Delete key", exact=True).click()
+    dialog.get_by_role("button", name="Review YAML", exact=True).click()
+    dry(dialog)
+    assert fixture.reviews[-1]["expected_target"] == {"uid": "cm-uid", "resource_version": "21"}
+    [edited] = reviewed_docs(fixture)
+    assert edited["data"] == {"app.properties": "mode=prod\n", "level": "warn"} and "binaryData" not in edited, edited
+    assert edited["metadata"]["annotations"] == {"example.com/owner": "team"}, edited
+    # Immutable ConfigMap: data locked, explained.
+    page.goto(f"{BASE}/configuration/configmaps?cluster={A}&resource=frozen&resourceNamespace=apps&uid=frozen-uid&detailTab=form", wait_until="domcontentloaded")
+    dialog = page.get_by_role("dialog", name="ConfigMap frozen", exact=True)
+    expect(dialog.get_by_text("This ConfigMap is immutable", exact=False)).to_be_visible()
+    expect(dialog.get_by_label("Change for level", exact=True)).to_be_disabled()
+    # New Opaque Secret: values hidden in the review, submitted for real, never stored.
+    page.goto(f"{BASE}/configuration/secrets/new", wait_until="domcontentloaded")
+    page.get_by_label("Name", exact=True).fill("app-creds")
+    page.get_by_label("Key", exact=True).fill("password")
+    page.get_by_label("Value for password", exact=True).fill("<redacted>")
+    expect(page.get_by_text("only stands for a withheld value", exact=False)).to_be_visible()
+    expect(page.get_by_role("button", name="Review", exact=True)).to_be_disabled()
+    page.get_by_label("Value for password", exact=True).fill(SECRET_MARK)
+    page.get_by_role("button", name="Review", exact=True).click()
+    preview = page.get_by_label("Secret preview (values hidden)", exact=True)
+    expect(preview).to_contain_text("<hidden: 27 bytes>")
+    assert SECRET_MARK not in preview.inner_text()
+    expect(page.locator(".cm-content")).to_have_count(0)
+    expect(page.get_by_role("button", name="Export", exact=True)).to_have_count(0)
+    page.get_by_role("button", name="Dry run", exact=True).click()
+    expect(page.get_by_role("button", name="Apply", exact=True)).to_be_enabled()
+    sent = json.loads(fixture.reviews[-1]["manifest"])
+    assert sent["kind"] == "Secret" and sent["type"] == "Opaque" and "stringData" not in sent, sent
+    assert base64.b64decode(sent["data"]["password"]).decode() == SECRET_MARK and "secret_keys" not in fixture.reviews[-1]
+    confirm_secret(page)
+    expect(page.get_by_text("the values you entered were cleared from this form", exact=False)).to_be_visible()
+    assert SECRET_MARK not in page.content() and SECRET_MARK not in stored(page)
+    # TLS and registry types: required keys and structured input.
+    page.get_by_label("Secret type", exact=True).click()
+    page.get_by_role("option", name="TLS certificate and key", exact=True).click()
+    expect(page.get_by_text("tls.crt must be a PEM certificate", exact=False)).to_be_visible()
+    page.get_by_label("Value for tls.crt", exact=True).fill("-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----")
+    page.get_by_label("Value for tls.key", exact=True).fill("-----BEGIN PRIVATE KEY-----\nMIGH\n-----END PRIVATE KEY-----")
+    expect(page.get_by_text("tls.crt must be a PEM certificate", exact=False)).to_have_count(0)
+    page.get_by_label("Secret type", exact=True).click()
+    page.get_by_role("option", name="Registry credentials (image pull)", exact=True).click()
+    page.get_by_label("Name", exact=True).fill("pull")
+    page.get_by_label("Registry server", exact=True).fill("registry.example.com")
+    page.get_by_label("Registry username", exact=True).fill("robot")
+    page.get_by_label("Registry password", exact=True).fill(SECRET_MARK)
+    expect(page.get_by_text("does not log in to the registry", exact=False)).to_be_visible()
+    page.get_by_role("button", name="Review", exact=True).click()
+    page.get_by_role("button", name="Dry run", exact=True).click()
+    expect(page.get_by_role("button", name="Apply", exact=True)).to_be_enabled()
+    sent = json.loads(fixture.reviews[-1]["manifest"])
+    config = json.loads(base64.b64decode(sent["data"][".dockerconfigjson"]))
+    assert sent["type"] == "kubernetes.io/dockerconfigjson" and config["auths"]["registry.example.com"]["username"] == "robot", sent
+    assert SECRET_MARK not in page.get_by_label("Secret preview (values hidden)", exact=True).inner_text()
+    # Existing Secret: every key needs an explicit choice; kept values never reach the browser.
+    page.goto(f"{BASE}/configuration/secrets?cluster={A}&resource=creds&resourceNamespace=apps&uid=secret-uid&detailTab=form", wait_until="domcontentloaded")
+    dialog = page.get_by_role("dialog", name="Secret creds", exact=True)
+    expect(dialog.get_by_label("Secret type", exact=True)).to_be_disabled()
+    expect(dialog.get_by_text("The current value stays on the server", exact=False)).to_have_count(3)
+    dialog.get_by_label("Change for token", exact=True).click()
+    page.get_by_role("option", name="Replace value", exact=True).click()
+    dialog.get_by_label("Value for token", exact=True).fill(NEW_MARK)
+    dialog.get_by_label("Change for old", exact=True).click()
+    page.get_by_role("option", name="Delete key", exact=True).click()
+    dialog.get_by_role("button", name="Review", exact=True).click()
+    expect(dialog.get_by_text("Kept unchanged on the server: password", exact=False)).to_be_visible()
+    expect(dialog.get_by_text("Deleted on apply: old", exact=False)).to_be_visible()
+    dialog.get_by_role("button", name="Dry run", exact=True).click()
+    expect(dialog.get_by_role("button", name="Apply", exact=True)).to_be_enabled()
+    review = fixture.reviews[-1]
+    sent = json.loads(review["manifest"])
+    assert review["secret_keys"] == {"keep": ["password"], "remove": ["old"]}, review
+    assert review["expected_target"] == {"uid": "secret-uid", "resource_version": "31"}, review
+    assert list(sent["data"]) == ["token"] and base64.b64decode(sent["data"]["token"]).decode() == NEW_MARK, sent
+    assert "<redacted>" not in review["manifest"] and sent["metadata"]["labels"] == {"app": "web"}, sent
+    confirm_secret(page, dialog, deleted=True)
+    assert fixture.executions[-1]["secret_keys"] == {"keep": ["password"], "remove": ["old"]}
+    assert NEW_MARK not in stored(page)
 
 
 def edit(page, text):

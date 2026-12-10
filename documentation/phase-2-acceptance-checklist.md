@@ -10,7 +10,8 @@ in `53cb885`, the Step 2 implementation baseline.
 **Step 5: complete — StatefulSet/DaemonSet forms and observed rollout recorded below (04d pending Step 13).**
 **Step 6: complete — Job/CronJob forms, run feedback and observed outcomes recorded below.**
 **Step 7: complete — Service form, shared builder, allocated-field edits and observed endpoints/addresses recorded below (06d live connectivity pending Step 13).**
-**Steps 8–14: unstarted. Phase 2 functional acceptance remains open.**
+**Step 8: complete — ConfigMap/Secret forms, explicit per-key intent and hidden Secret values recorded below (07d live consumers pending Step 13).**
+**Steps 9–14: unstarted. Phase 2 functional acceptance remains open.**
 
 Thomas authorized establishing this checklist. This step inspected source and
 existing tests; it did not implement application behavior, execute those tests,
@@ -41,7 +42,7 @@ records bounded live validation; Step 14 reconciles the final evidence matrix.
 | P2-04 StatefulSets, DaemonSets / original + forms carryover | [Shared form](../frontend/features/workloads/deployment-form.tsx), [builder/parser](../frontend/features/workloads/deployment-manifest.ts), [rollout/prerequisites](../backend/app/modules/workloads/service.py) | Step 5 (04a–04c complete): StatefulSet/DaemonSet forms, observed rollout and storage/service prerequisites; 04d real PVC evidence pending Step 13 |
 | P2-05 Jobs, CronJobs / original + forms carryover | [Shared form](../frontend/features/workloads/deployment-form.tsx), [builder/schedule validation](../frontend/features/workloads/deployment-manifest.ts), [outcome/trigger/suspend](../backend/app/modules/workloads/service.py) | Step 6 (05a–05d complete): Job/CronJob forms, schedule/timeZone validation, trigger identity, suspend scope, observed outcomes and template immutability |
 | P2-06 Services / original + forms carryover | [Service form](../frontend/features/workloads/service-form.tsx), [shared builder](../frontend/features/workloads/deployment-manifest.ts), [exposure](../backend/app/modules/workloads/summaries.py) | Step 7 (06a–06c complete): shared Service builder, allocated-field edits, immutable cluster IP refusal and observed endpoints/addresses; 06d live connectivity pending Step 13 |
-| P2-07 ConfigMaps, Secrets / original + forms carryover | Service redaction/reveal, edit cleaning, Secret tests | Step 8: common forms, explicit key intent and sensitive editing/review |
+| P2-07 ConfigMaps, Secrets / original + forms carryover | [ConfigMap/Secret forms](../frontend/features/workloads/config-form.tsx), [builders](../frontend/features/workloads/config-manifest.ts), [per-key review](../backend/app/modules/workloads/reviews.py) | Step 8 (07a–07c complete): ConfigMap/Secret forms, explicit keep/replace/delete per key, server-filled kept Secret values and hidden previews; 07d live consumers pending Step 13 |
 | P2-08 Explorer backend / generic API carryover | Apply discovery; [CRD service](../backend/app/modules/kubernetes/custom_resources.py), [CRD tests](../backend/tests/test_custom_resources.py) | Step 9: served catalog, bounded access and policy parity; discovery resolution alone is insufficient |
 | P2-09 Explorer UI / generic API and forms carryover | [CRD explorer](../frontend/features/custom-resources/explorer.tsx), [provider schema form](../frontend/components/common/schema-form.tsx), [schema tests](../frontend/tests/schema-form.test.ts) | Step 10: generic catalog workspace, declared structural subset and lossless fallback |
 | P2-10 Controller actions / existing workload surface | Workload service/routes and scale/restart/history/trigger tests | Step 11: reviewed identity, controller observation and HPA/owner feedback |
@@ -238,10 +239,10 @@ mapping and Step 13 supplies live evidence where the gate below requires it.
 
 ### P2-07 Configuration and Secrets — Step 8
 
-- [ ] **07a:** ConfigMap data/binaryData and common Secret types meet field/type/key/size/encoding validation; immutable updates fail clearly.
-- [ ] **07b:** Leave-unchanged, replace and delete are explicit per key; masked/withheld keys survive edits and redaction markers can never be applied as values.
-- [ ] **07c:** Reveal requires permission and value-free audit; sensitive inputs/diffs/reviews/errors/exports respect the shared data contract, including browser persistence checks.
-- [ ] **07d:** Form/YAML round trips preserve unrelated keys/fields; disposable consumers observe intended configuration without recording real credentials.
+- [x] **07a:** ConfigMap data/binaryData and common Secret types meet field/type/key/size/encoding validation; immutable updates fail clearly.
+- [x] **07b:** Leave-unchanged, replace and delete are explicit per key; masked/withheld keys survive edits and redaction markers can never be applied as values.
+- [x] **07c:** Reveal requires permission and value-free audit; sensitive inputs/diffs/reviews/errors/exports respect the shared data contract, including browser persistence checks.
+- [ ] **07d:** Form/YAML round trips preserve unrelated keys/fields; disposable consumers observe intended configuration without recording real credentials. *(Step 8 covers the lossless round trips in unit, backend and browser tests; consumers observing the configuration need the Step 13 live gate.)*
 
 ### P2-08 Explorer backend — Step 9
 
@@ -337,12 +338,13 @@ for inspection. A maintained browser acceptance runner must label fake vs real d
 
 ## Closure boundary and next authorized work
 
-Steps 1–7 are complete: the acceptance contract, four core-workspace criteria, four
+Steps 1–8 are complete: the acceptance contract, four core-workspace criteria, four
 shared-mutation criteria, four shared-container-form criteria, three StatefulSet/
-DaemonSet criteria, four batch-workload criteria and three Service criteria have mapped
-evidence below. P2-04d (real PVC persistence) and P2-06d (live Service connectivity) wait
-for the Step 13 live gate. The other 34 criteria remain unchecked, including features
-with existing foundations. The next proposed step is Step 8, ConfigMap and Secret forms;
+DaemonSet criteria, four batch-workload criteria, three Service criteria and three
+configuration/Secret criteria have mapped evidence below. P2-04d (real PVC persistence),
+P2-06d (live Service connectivity) and P2-07d (live configuration consumers) wait for
+the Step 13 live gate. The other 31 criteria remain unchecked, including features with
+existing foundations. The next proposed step is Step 9, the generic explorer backend;
 **do not begin it without Thomas's instruction**.
 
 Phase 1 stays closed under its existing contract. Full OpenAPI/operator-specific
@@ -350,7 +352,7 @@ wizards, arbitrary auth plugins, new infrastructure/providers/controllers, writa
 Command Center profiles, storage migration/Velero restore qualification, notifications,
 physical HA certification and production release gates are separate. Independent
 backup replication remains deferred and validated backup schedules remain paused.
-Step 6 was committed and pushed to branch `claude` on instruction; it is not merged. No commit or push is included in Step 7.
+Steps 6–8 were committed and pushed to branch `claude` on instruction; they are not merged.
 
 ## Step 2 completion evidence — December 8, 2026
 
@@ -929,3 +931,94 @@ unchanged (17 healthy), and the original connection unchanged.
 Worker, beat and backup schedules were untouched. No live Fedora workload was mutated, and
 no persistent access grant, dependency or migration change is included. P2-06d belongs to
 Step 13.
+
+## Step 8 completion evidence — December 9, 2026
+
+Implemented P2-07a–07c on branch `claude`, committed on instruction. New create routes,
+`/configuration/configmaps/new` and `/configuration/secrets/new` (permission
+`clusters.write`), and **New ConfigMap**/**New Secret** list header buttons open the forms.
+Existing ConfigMaps and Secrets gain an **Edit form** tab for users who can write. P2-07d
+(disposable consumers observing the configuration) is not claimed.
+
+**ConfigMaps.** `config-manifest.ts` builds ConfigMaps from rows: UTF-8 text keys go in
+`data`, and files that are not UTF-8 text go in `binaryData` as base64. Fields: name (DNS
+subdomain), namespace, labels, annotations, immutable and data. Validation covers key
+syntax (letters, digits, '-', '_', '.'; not '.' or '..'), unique keys (re-adding an
+existing key points to Replace), base64 for binary values and the 1 MiB object limit.
+Edits merge onto the cleaned live object, so annotations and unrepresented fields are kept.
+Every existing key shows its value and needs **Keep unchanged**, **Replace value** or
+**Delete key**. An immutable ConfigMap locks its data and flag and explains that a new
+object is needed; labels and annotations stay editable. The Data tab now lists
+`binaryData` keys with their sizes.
+
+**Secrets.** Opaque, registry credentials and TLS are covered; other types say they are
+edited in YAML. Registry fields (server, username, password or token, optional email)
+build `.dockerconfigjson`, and TLS checks for PEM certificate and private-key blocks. The
+form states that no registry login or certificate issuance is implied. Values are built
+as base64 `data` (never `stringData`), and redaction placeholders (`<redacted>`, the masked
+dots) are refused as values. A Secret's type is locked on edit.
+
+**Editing without loading values (backend).** The apply review accepts `secret_keys`
+`{keep, remove}` only for one existing v1 Secret with `expected_target`. Every existing key
+must be kept, replaced (sent in `data`) or removed. `merge_secret_keys` copies kept values
+from the live Secret into the sealed desired object, so they never reach the browser or the
+response. `check_secret_plan` refuses the review when the dry run would keep a removed key:
+server-side apply cannot remove a key another field manager owns, and the message says so
+rather than pretending it was removed. It also refuses if admission changed a kept value.
+Undecided keys, overlapping choices and vanished keys are refused, naming only safe key
+names. The choices are stored in the encrypted review and must match on execute. Audit
+records only the kept and deleted counts.
+
+**Secret review (frontend).** The Secret form uses its own review panel. It shows a YAML
+preview in which every value is replaced by `<hidden: N bytes>` or "kept unchanged on the
+server", plus lists of kept and deleted keys. It submits the real values and choices, and
+offers no editable YAML, export or download. The confirmation names deleted keys. Entered
+values live only in component state: mutations keep no cache, nothing goes to local or
+session storage, and the form clears its values once a create is applied.
+
+**Validation (December 9, 2026):**
+- **Backend:** the full suite passed against the disposable `kplatform_test` database
+  (1,503 passed, 41m42s), and Ruff check, Ruff format (293 files) and Mypy (222 files)
+  were clean. Four new review tests:
+  - keep/replace/delete with the result, no values in the response, ciphertext or audit,
+    and choices bound to execute;
+  - refusal of undecided, overlapping and vanished keys, choices without a single existing
+    Secret, and redaction markers;
+  - refusal of a deletion that Kubernetes would keep;
+  - a binary, immutable ConfigMap through the shared review.
+  Existing tests continue to cover viewer reveal denial and the value-free reveal audit.
+- **Frontend:** typecheck, lint and 110 Vitest cases (5 new ConfigMap/Secret cases covering
+  build, lossless edit, validation, hidden preview, per-key choices, TLS and registry). The
+  Linux check image `kplatform-test-ui:phase2-step8` passed typecheck, lint, the 110 tests
+  and the production build with both new routes.
+- **Browser, temporary candidate on `127.0.0.1:3001`:** the mutation/form runner, extended
+  with Step 8 journeys, passed for administrator/operator/viewer. The journeys cover:
+  - a ConfigMap created with a text key and an uploaded binary file;
+  - a lossless replace/delete edit bound to the target version;
+  - the immutable lock;
+  - a Secret create, checking: the placeholder refusal, a hidden preview without the
+    value, no editor or export, real base64 sent, and the value absent from the page and
+    from browser storage after apply;
+  - TLS PEM validation and registry credentials;
+  - an existing Secret edit whose review and execution carry `{keep: [password],
+    remove: [old]}` and only the replaced value.
+  The viewer sees no create pages, edit form or reveal button. The Step 2 workspace runner
+  also passed for all three roles. The first candidate run failed only on an ambiguous
+  runner selector, which was fixed. Every API request was intercepted, and writes touched
+  only synthetic fixture memory.
+
+**UI refresh, Help and regression (same day).** The guide gained a "ConfigMaps and Secrets:
+create and edit safely" section, and the capability map was updated. The PDF was
+re-rendered, and `scripts/generate-help-guide.py` regenerated `guide.json` and the served
+PDF (23 topics, 82 sections). After the backend suite passed, the local API was restarted
+with the platform idle (no active operations or open sessions, schedules paused) so it runs
+the Step 8 code, and its readiness was healthy. The local test UI was replaced with
+`kplatform-test-ui:phase2-step8`. The previous container was stopped as
+`kplatform-test-ui-rollback-step7c`, and the older `rollback-step7b` container was removed
+(images remain). Against `localhost:3000`, the Help check found the Step 5–8 sections for
+administrator and viewer, the served PDF matched the repository copy, and the Phase 1 UI
+suite passed all three roles.
+
+No live drill was run; P2-07d belongs to Step 13. Worker, beat and backup schedules were
+untouched. No live Fedora mutation, access grant, dependency or migration change is
+included.

@@ -8,12 +8,12 @@ import json
 import time
 import uuid
 from collections.abc import Iterator
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Query, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import PlainTextResponse, StreamingResponse
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, StringConstraints
 from starlette.concurrency import run_in_threadpool
 
 from app.api.auth import get_principal
@@ -70,6 +70,16 @@ class SuspendBody(GuardedBody):
     suspend: bool
 
 
+SECRET_KEY = r"^[-._a-zA-Z0-9]{1,253}$"
+
+
+class SecretKeyChoices(BaseModel):
+    """Explicit choices for an existing Secret's keys whose values the browser never holds."""
+
+    keep: list[Annotated[str, StringConstraints(pattern=SECRET_KEY)]] = Field(default_factory=list, max_length=1000)
+    remove: list[Annotated[str, StringConstraints(pattern=SECRET_KEY)]] = Field(default_factory=list, max_length=1000)
+
+
 class ApplyBody(BaseModel):
     manifest: SecretStr = Field(max_length=2_000_000)
     namespace: str = Field(default="default", pattern=NS)
@@ -79,6 +89,7 @@ class ApplyBody(BaseModel):
     force_conflicts: bool = False
     force_confirmation: str = Field(default="", max_length=32)
     expected_target: ExpectedTarget | None = None
+    secret_keys: SecretKeyChoices | None = None
 
 
 def guard_action(
@@ -292,6 +303,9 @@ def apply_manifest(
         force_conflicts=body.force_conflicts,
         force_confirmation=body.force_confirmation,
         expected_target=body.expected_target.model_dump() if body.expected_target else None,
+        secret_keys={"keep": sorted(set(body.secret_keys.keep)), "remove": sorted(set(body.secret_keys.remove))}
+        if body.secret_keys
+        else None,
     )
 
 

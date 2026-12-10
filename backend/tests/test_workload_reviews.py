@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import copy
 import json
 import threading
@@ -696,3 +697,132 @@ def test_guided_statefulset_creates_its_headless_service_first(client, store, cl
     assert saved["spec"]["serviceName"] == "guided"
     assert saved["spec"]["volumeClaimTemplates"][0]["metadata"]["name"] == "state"
     assert store.objects[store.path_for(service)]["spec"]["clusterIP"] == "None"
+
+
+# ----------------------------------------------------------------------------- Step 8: Secret per-key choices
+
+OLD_A, OLD_B, OLD_C = (base64.b64encode(f"{MARKER}-{key}".encode()).decode() for key in "abc")
+NEW_B = base64.b64encode(f"{MARKER}-replacement".encode()).decode()
+
+
+def _live_secret(client, store, cluster_id):
+    obj = {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "type": "Opaque",
+        "metadata": {"name": "guided-secret", "labels": {"app": "web"}},
+        "data": {"a": OLD_A, "b": OLD_B, "c": OLD_C},
+    }
+    data, _ = reviewed(client, cluster_id, body(obj))
+    assert execute(client, cluster_id, data).json()["ok"]
+    path = store.path_for({**obj, "metadata": {**obj["metadata"], "namespace": "default"}})
+    saved = store.objects[path]
+    expected = {"uid": saved["metadata"]["uid"], "resource_version": saved["metadata"]["resourceVersion"]}
+    return path, expected
+
+
+def _form_secret(**data):
+    """What the Secret form sends: only replaced/new values; kept keys are named, never echoed."""
+    return {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "type": "Opaque",
+        "metadata": {"name": "guided-secret", "namespace": "default", "labels": {"app": "web", "tier": "api"}},
+        **({"data": data} if data else {}),
+    }
+
+
+def _platform_owned_secret_data(store, monkeypatch):
+    """Emulate SSA for keys the platform manages: apply replaces the Secret's data map."""
+    original = store.request
+
+    def request(method, path, **kwargs):
+        status, raw = original(method, path, **kwargs)
+        if method == "PATCH" and "/secrets/" in path and status == 200:
+            sent = json.loads(kwargs["body"])
+            result = json.loads(raw)
+            result["data"] = sent.get("data") or {}
+            if (kwargs.get("params") or {}).get("dryRun") != "All":
+                store.objects[path]["data"] = result["data"]
+            raw = json.dumps(result).encode()
+        return status, raw
+
+    monkeypatch.setattr(store, "request", request)
+
+
+def test_secret_form_keeps_replaces_and_deletes_keys_explicitly(client, store, cluster_id, monkeypatch):
+    path, expected = _live_secret(client, store, cluster_id)
+    _platform_owned_secret_data(store, monkeypatch)
+    choices = {"keep": ["a"], "remove": ["c"]}
+    data, planned = reviewed(
+        client, cluster_id, body(_form_secret(b=NEW_B), expected_target=expected, secret_keys=choices)
+    )
+    result = planned.json()["results"][0]
+    assert result["action"] == "update" and "data/c" in result["diff"] and "data/a" not in result["diff"]
+    for value in (OLD_A, OLD_B, OLD_C, NEW_B, MARKER):
+        assert value not in planned.text
+    with get_session_factory()() as db:
+        row = db.get(CustomResourceReview, uuid.UUID(data["review_id"]))
+        assert OLD_A.encode() not in row.ciphertext and MARKER.encode() not in row.ciphertext
+    # The choices are part of the reviewed intent.
+    changed = {**data, "secret_keys": {"keep": ["a"], "remove": []}}
+    assert execute(client, cluster_id, changed).status_code == 409
+    data, _ = reviewed(client, cluster_id, body(_form_secret(b=NEW_B), expected_target=expected, secret_keys=choices))
+    assert execute(client, cluster_id, data).json()["ok"]
+    saved = store.objects[path]
+    assert saved["data"] == {"a": OLD_A, "b": NEW_B} and saved["metadata"]["labels"]["tier"] == "api"
+    audit = client.get(API + "/audit-events").text
+    assert MARKER not in audit and OLD_A not in audit and NEW_B not in audit
+
+
+def test_secret_form_refuses_undecided_overlapping_and_vanished_keys(client, store, cluster_id):
+    _, expected = _live_secret(client, store, cluster_id)
+
+    def review(manifest, choices, target=expected):
+        return client.post(
+            f"{API}/clusters/{cluster_id}/apply",
+            json=body(manifest, expected_target=target, secret_keys=choices),
+        )
+
+    undecided = review(_form_secret(b=NEW_B), {"keep": ["a"], "remove": []})
+    assert undecided.status_code == 422 and "missing: c" in undecided.text
+    assert review(_form_secret(b=NEW_B), {"keep": ["a", "b"], "remove": ["c"]}).status_code == 422
+    assert review(_form_secret(b=NEW_B), {"keep": ["a", "c"], "remove": ["c"]}).status_code == 422
+    vanished = review(_form_secret(b=NEW_B), {"keep": ["a", "c", "gone"], "remove": []})
+    assert vanished.status_code == 409 and "gone" in vanished.text
+    # Choices only make sense when editing one existing Secret.
+    assert review(_form_secret(), {"keep": ["a", "b", "c"], "remove": []}, target=None).status_code == 422
+    assert review(config(), {"keep": [], "remove": []}).status_code == 422
+    # Redaction markers can never be applied as values, with or without choices.
+    marker = review(_form_secret(b="<redacted>"), {"keep": ["a"], "remove": ["c"]})
+    assert marker.status_code == 422 and "redacted" in marker.text
+    for response in (undecided, vanished, marker):
+        assert MARKER not in response.text and OLD_A not in response.text
+
+
+def test_secret_key_deletion_that_kubernetes_would_keep_is_refused(client, store, cluster_id):
+    """Keys owned by another field manager survive SSA omission; the review must say so."""
+    path, expected = _live_secret(client, store, cluster_id)
+    response = client.post(
+        f"{API}/clusters/{cluster_id}/apply",
+        json=body(_form_secret(b=NEW_B), expected_target=expected, secret_keys={"keep": ["a"], "remove": ["c"]}),
+    )
+    assert response.status_code == 422 and "another field manager owns" in response.text
+    assert "c" in response.json()["error"]["message"] and MARKER not in response.text
+    assert store.objects[path]["data"]["c"] == OLD_C
+
+
+def test_configmap_binary_and_immutable_data_go_through_the_shared_review(client, store, cluster_id):
+    obj = {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {"name": "guided-config"},
+        "immutable": True,
+        "data": {"app.properties": "mode=prod\n"},
+        "binaryData": {"logo.png": base64.b64encode(b"\x89PNG\r\n").decode()},
+    }
+    data, planned = reviewed(client, cluster_id, body(obj))
+    assert planned.json()["results"][0]["action"] == "create"
+    assert execute(client, cluster_id, data).json()["ok"]
+    saved = store.objects[store.path_for({**obj, "metadata": {**obj["metadata"], "namespace": "default"}})]
+    assert saved["binaryData"] == obj["binaryData"] and saved["immutable"] is True

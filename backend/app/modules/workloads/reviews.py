@@ -126,6 +126,58 @@ def connection_stamp(service: Any, cluster: Any) -> str:
     )
 
 
+def safe_key(key: Any) -> str:
+    """A map key fit for messages and paths; others may themselves contain sensitive material."""
+    return str(key) if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,127}", str(key)) else "[key]"
+
+
+def secret_names(keys: Iterable[str]) -> str:
+    names = sorted({safe_key(key) for key in keys})
+    return ", ".join(names[:10]) + (" and more" if len(names) > 10 else "")
+
+
+def merge_secret_keys(desired: Obj, live: Obj | None, choices: Obj) -> Obj:
+    """Apply explicit per-key choices for editing one existing Secret.
+
+    The browser never holds existing values, so a kept key is filled in here from the live
+    object (inside the sealed review); a deleted key is simply not sent. Every existing key
+    needs a choice, so a stale or partial form cannot remove one silently.
+    """
+    if live is None:
+        raise ConflictError("The Secret no longer exists; refresh its details and review again")
+    live_data = live.get("data") or {}
+    keep, remove = set(choices["keep"]), set(choices["remove"])
+    supplied = set(desired.get("data") or {}) | set(desired.get("stringData") or {})
+    if keep & remove or (keep | remove) & supplied:
+        raise ValidationFailedError("Each Secret key can be kept, replaced or deleted, not more than one")
+    if (keep | remove) - set(live_data):
+        raise ConflictError(
+            f"Secret key(s) {secret_names((keep | remove) - set(live_data))} no longer exist; refresh and review again"
+        )
+    undecided = set(live_data) - keep - remove - supplied
+    if undecided:
+        raise ValidationFailedError(
+            f"Choose keep, replace or delete for every existing Secret key; missing: {secret_names(undecided)}"
+        )
+    result = copy.deepcopy(desired)
+    result["data"] = {**{key: live_data[key] for key in sorted(keep)}, **(desired.get("data") or {})}
+    return result
+
+
+def check_secret_plan(planned: Obj, live: Obj | None, choices: Obj) -> None:
+    """Refuse a review whose dry run would keep a deleted key or alter a kept one."""
+    planned_data, live_data = planned.get("data") or {}, (live or {}).get("data") or {}
+    lingering = set(choices["remove"]) & set(planned_data)
+    if lingering:
+        raise ValidationFailedError(
+            f"Kubernetes would keep deleted Secret key(s) {secret_names(lingering)}: another field manager owns "
+            "them, so server-side apply cannot remove them. Resolve their ownership (for example with the tool "
+            "that created them) and review again."
+        )
+    if any(planned_data.get(key) != live_data.get(key) for key in choices["keep"]):
+        raise ValidationFailedError("Admission changed a kept Secret value; values withheld. Review the Secret again")
+
+
 def fields(before: Any, after: Any, path: str = "", depth: int = 0) -> list[str]:
     """Bounded changed field paths, with no scalar values (including admission)."""
     if before == after:
@@ -135,8 +187,7 @@ def fields(before: Any, after: Any, path: str = "", depth: int = 0) -> list[str]
     result: list[str] = []
     for key in sorted(before.keys() | after.keys()):
         # User-controlled map keys may themselves contain sensitive material.
-        safe_key = key if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,127}", str(key)) else "[key]"
-        child_path = f"{path}/{safe_key}"
+        child_path = f"{path}/{safe_key(key)}"
         if key not in before:
             result.append("add " + child_path)
         elif key not in after:
@@ -369,11 +420,18 @@ class ApplyReviews:
         force: bool = False,
         force_confirmation: str = "",
         expected: Obj | None = None,
+        secret_keys: Obj | None = None,
     ) -> Obj:
         require(principal, "clusters.write")
         if force and force_confirmation != "TAKE OWNERSHIP":
             raise ConfirmationRequiredError("Type TAKE OWNERSHIP to review an explicit field-ownership override")
         objects = parse(text, namespace)
+        if secret_keys is not None and (
+            expected is None
+            or len(objects) != 1
+            or (objects[0].get("apiVersion"), objects[0].get("kind")) != ("v1", "Secret")
+        ):
+            raise ValidationFailedError("Per-key Secret choices apply only to editing one existing Secret")
         cluster, api = self.service._api(principal, cluster_id)
         api = BudgetAPI(api)
         discovery = ka.Discovery(api)
@@ -402,7 +460,11 @@ class ApplyReviews:
             if live is None and any(supplied.get(key) is not None for key in ("uid", "resourceVersion")):
                 raise ConflictError("The supplied object identity is no longer present; create a new object explicitly")
             desired = candidate(obj, live)
+            if secret_keys is not None:
+                desired = merge_secret_keys(desired, live, secret_keys)
             planned = dry_run(api, path, desired, live, force)
+            if secret_keys is not None:
+                check_secret_plan(planned, live, secret_keys)
             ns = (supplied.get("namespace") or namespace) if discovery.is_namespaced(obj) else None
             planned_meta = planned.get("metadata") or {}
             if (
@@ -440,6 +502,7 @@ class ApplyReviews:
             "namespace": namespace,
             "force": force,
             "expected": expected,
+            "secret_keys": secret_keys,
             "targets": targets,
             "results": results,
             "connection": connection_stamp(self.service, cluster),
@@ -473,6 +536,11 @@ class ApplyReviews:
                     {key: result[key] for key in ("kind", "name", "namespace", "action")} for result in results
                 ],
                 "force_conflicts": force,
+                **(
+                    {"secret_keys": {"kept": len(secret_keys["keep"]), "deleted": len(secret_keys["remove"])}}
+                    if secret_keys is not None
+                    else {}
+                ),
             },
         )
         self.session.commit()
@@ -496,6 +564,7 @@ class ApplyReviews:
         force: bool = False,
         confirm: str = "",
         expected: Obj | None = None,
+        secret_keys: Obj | None = None,
     ) -> Obj:
         require(principal, "clusters.write")
         if review_id is None:
@@ -533,6 +602,7 @@ class ApplyReviews:
                 payload["namespace"] != namespace,
                 payload["force"] != force,
                 payload.get("expected") != expected,
+                payload.get("secret_keys") != secret_keys,
             )
         ):
             raise ConflictError("The apply intent changed; dry-run the exact current manifest/namespace/options again")

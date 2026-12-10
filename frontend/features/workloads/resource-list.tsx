@@ -114,6 +114,8 @@ const NEW_FORMS: Partial<Record<ResourceKind, { href: string; label: string }>> 
   jobs: { href: "/workloads/jobs/new", label: "New Job" },
   cronjobs: { href: "/workloads/cronjobs/new", label: "New CronJob" },
   services: { href: "/networking/services/new", label: "New Service" },
+  configmaps: { href: "/configuration/configmaps/new", label: "New ConfigMap" },
+  secrets: { href: "/configuration/secrets/new", label: "New Secret" },
 };
 
 function ScopedTitle({ clusterId, kind }: { clusterId: string; kind: ResourceKind }) {

@@ -153,7 +153,7 @@ const str = (v: unknown) => (v === undefined || v === null ? "" : String(v));
 const clone = <T,>(v: T): T => (v === undefined ? v : structuredClone(v));
 
 /** Apply managed values onto a raw base: undefined/empty removes the key, key order is retained. */
-function assign(base: Raw | undefined, managed: Raw): Raw {
+export function assign(base: Raw | undefined, managed: Raw): Raw {
   const out: Raw = { ...(clone(base) ?? {}) };
   for (const [key, value] of Object.entries(managed)) {
     const empty = value === undefined || value === "" || (Array.isArray(value) && value.length === 0) || (isObj(value) && Object.keys(value).length === 0);
@@ -164,8 +164,8 @@ function assign(base: Raw | undefined, managed: Raw): Raw {
   return out;
 }
 
-const kvMap = (rows: KV[]) => Object.fromEntries(rows.filter((r) => r.key).map((r) => [r.key, r.value]));
-const kvRows = (value: unknown): KV[] => Object.entries(obj(value)).map(([key, v]) => ({ key, value: str(v), ...(typeof v !== "string" || v.includes("\n") ? { locked: true } : {}) }));
+export const kvMap = (rows: KV[]) => Object.fromEntries(rows.filter((r) => r.key).map((r) => [r.key, r.value]));
+export const kvRows = (value: unknown): KV[] => Object.entries(obj(value)).map(([key, v]) => ({ key, value: str(v), ...(typeof v !== "string" || v.includes("\n") ? { locked: true } : {}) }));
 const lineSafe = (value: unknown) => Array.isArray(value) && value.every((s) => typeof s === "string" && s !== "" && !s.includes("\n"));
 const lines = (text: string) => text.split("\n").map((s) => s.trim()).filter(Boolean);
 const intOrName = (v: string): number | string => (/^\d+$/.test(v) ? Number(v) : v);
@@ -608,7 +608,7 @@ function validateProbe(label: string, p: ProbeInput, errors: string[], namedPort
   if (!label.includes("readiness") && p.successThreshold !== "" && p.successThreshold !== "1") errors.push(`${label}: success threshold must be 1`);
 }
 
-function validateKVs(label: string, rows: KV[], errors: string[], labels: boolean) {
+export function validateKVs(label: string, rows: KV[], errors: string[], labels: boolean) {
   const keys = rows.filter((r) => r.key).map((r) => r.key);
   if (new Set(keys).size !== keys.length) errors.push(`${label}: duplicate keys`);
   if (keys.some((k) => !labelKeyValid(k))) errors.push(`${label}: keys must be valid qualified names (optional prefix/, ≤63 characters)`);
