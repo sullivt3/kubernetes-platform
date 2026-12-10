@@ -373,6 +373,16 @@ All node changes are audited (`node.cordon`, `node.labels`, `node.taints`, `node
   or no eligible node) from progress, and for StatefulSets reads the governing Service, claims per template and
   installed StorageClasses as separate coverage sources. The UI states claim retention and that restarts, deletes
   and recreation never back up data.
+- **Generic explorer backend** (`modules/kubernetes/explorer.py`, routes `/clusters/{id}/explorer`, Phase 2 Step 9):
+  a bounded discovery catalog of every served top-level resource. It reads `/api`, `/apis`, each group version, the
+  CRD list and the OpenAPI v3 index, with four concurrent requests, at most 64 requests, ten seconds and 8 MiB. Partial
+  discovery is reported per source. A per-cluster in-process cache holds capability metadata only, for 60 seconds. It is
+  keyed to the connection stamp, so credential or context changes invalidate it, and a stale fallback is labelled.
+  Authorization runs on every request, and per-principal policy (`classify`) is computed per request and never cached.
+  Reads are metadata-only, with an audited reveal (never Secrets); registry kinds show the same YAML as their workload
+  view. Mutations reuse `reviews.parse`, `reviews.request`, the connection stamp and the CRD definition stamp, and store
+  encrypted five-minute reviews in `custom_resource_reviews` (category `explorer`). Eligibility is fail-closed: the
+  workload-apply writable set (not Secrets/Namespaces) and served, established CRD instances only. The UI is Step 10.
 
 ## Orchestration engine
 

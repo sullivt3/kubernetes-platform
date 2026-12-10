@@ -199,7 +199,12 @@ def fields(before: Any, after: Any, path: str = "", depth: int = 0) -> list[str]
     return result
 
 
-def parse(text: str, namespace: str) -> list[Obj]:
+def parse(text: str, namespace: str, *, check_writable: bool = True) -> list[Obj]:
+    """Bounded, policy-checked manifest parsing.
+
+    ``check_writable=False`` is only for callers that verified the target type themselves
+    (the explorer's served, established CRD instances); every other safeguard still applies.
+    """
     try:
         encoded_length = len(text.encode())
     except UnicodeError:
@@ -261,8 +266,7 @@ def parse(text: str, namespace: str) -> list[Obj]:
         if (
             not isinstance(version, str)
             or not isinstance(kind, str)
-            or version not in SUPPORTED_VERSIONS
-            or (version, kind) not in WRITABLE
+            or (check_writable and (version not in SUPPORTED_VERSIONS or (version, kind) not in WRITABLE))
         ):
             raise PermissionDeniedError(
                 "This API/kind is not writable through workload apply; use its guarded dedicated workflow"
@@ -364,7 +368,8 @@ def request(
             body=json.dumps(obj).encode() if obj is not None else None,
             content_type=content_type,
         )
-    except ReviewDeadlineExceeded:
+    except (ReviewDeadlineExceeded, PermissionDeniedError):
+        # Refused before sending (budget or reserved-runtime guard): the outcome is certain.
         raise
     except kc.ClusterAuthError as exc:
         # The client raises on 401/403 itself: Kubernetes refused the request, so nothing changed.

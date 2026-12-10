@@ -461,6 +461,39 @@ before using removal. Accepted results report establishment/deletion separately.
 Definition review payloads share migration `0014` encrypted storage; instance and
 definition execution routes cannot consume one another's reviews.
 
+### Generic API-resource explorer (Phase 2 Step 9)
+
+All paths below are relative to `/clusters/{id}/explorer` and respect organization/project
+scope. Reads require `clusters.read`, `/reveal` requires `secrets.reveal`, and reviews and
+execution require `clusters.write`. Browser writes require CSRF protection. No migration:
+reviews use the existing encrypted review table with their own category. Every path
+component is validated against discovered data; there is no URL, subresource, status, scale,
+exec or proxy forwarding.
+
+| Method | Path | Behavior |
+|---|---|---|
+| GET | `/catalog?refresh=` | Served top-level resources: group, version, plural, kind, scope, verbs, short names, preferred version, subresource names (information only), source (`api`, `crd` or `unverified` when CRDs could not be read) and schema (`structural`, `none`, `openapi_v3`, `unavailable`, `unknown`). Each descriptor carries the caller's policy: list/get, content (`registry`, `withheld`, `secret_reveal`) and mutations (mode, enabled actions or the reason they are disabled). `partial` names group versions or sources that were forbidden, unavailable, removed, too large, past the deadline or over the request limit. `cache` reports `live`, `cache` (with age) or `stale` (with the refresh error). |
+| GET | `/resources` | `group` (empty for core), `version`, `resource`, optional `namespace`, `limit` (1–500, default 100), `continue_token`. Metadata-only rows (identity, conditions, label count, controller owner). `coverage` reports returned/seen counts, Kubernetes' remaining count, completeness and truncation. Continuations are bound to the list and stop at 2,000 objects. |
+| GET | `/resource` | Target by `group`, `version`, `resource`, `name`, optional `namespace` and `expected_uid`. Metadata and policy. Kinds the workload registry already shows include their edit YAML (never Secrets). Other content is withheld. |
+| POST | `/reveal` | Audited full YAML and edit YAML for one object (never Secrets: use the Secret reveal). |
+| POST | `/reviews` | `{group, version, resource, namespace?, name, action, manifest?, patch?, expected_uid?, expected_resource_version?, acknowledge_controller?}`. `action` is `create`, `update` (guarded replace with the reviewed resourceVersion), `merge_patch` (JSON merge patch carrying uid/resourceVersion preconditions) or `delete` (uid/resourceVersion preconditions). Server dry run; encrypted, author-bound five-minute review; field paths only. |
+| POST | `/execute` | `{review_id, confirm: object_name}`. Rechecks the connection, live discovery, the CRD definition, the target's uid/resourceVersion and the dry-run result, then writes once. A repeated call returns the recorded result; an interrupted attempt must be reviewed again. |
+
+Eligibility is fail-closed. The workload-apply writable set (not Secrets or Namespaces) and
+served, established CRD instances are eligible, limited to the verbs discovery advertises.
+CRD definitions, security resources (RBAC, admission, certificates, ServiceAccounts) and all
+other types are inspect-only, with a reason. Merge patches cannot touch `status`, server
+metadata or integration ownership markers (`kplatform.io/*`, `meta.helm.sh/*`,
+`app.kubernetes.io/managed-by`). Changing a controller-owned object returns 428 until
+`acknowledge_controller` is set. Reserved Command Center runtimes are refused.
+
+Ceilings: catalog 1,024 descriptors, 64 discovery requests, four concurrent, ten-second
+deadline and 8 MiB per refresh (CRD list 4 MiB, other documents 2 MiB). Capability cache 60
+seconds, invalidated by refresh, credential or context change and removed APIs; stale
+fallback is labelled and kept at most ten minutes. Lists: 500 per page, 2,000 per logical
+list, 8 MiB per page and ten seconds. Objects: 2 MiB and 64 levels of nesting. Manifests and
+patches: 2,000,000 characters and 2 MiB, one object.
+
 ### Reviewed custom workflows and CRD operations
 
 `/clusters/{id}/custom-workflows` supports GET inventory and POST create.

@@ -314,7 +314,13 @@ class FakeStore:
         if method == "DELETE":
             if path not in self.objects:
                 return self._err(404, "not found")
-            if params.get("dryRun") != "All":
+            # Like Kubernetes: a DeleteOptions body supplies the options and the dryRun query is ignored.
+            dry = (
+                payload.get("dryRun") == ["All"]
+                if isinstance(payload, dict) and payload
+                else params.get("dryRun") == "All"
+            )
+            if not dry:
                 del self.objects[path]
             return self._ok({"status": "Success"})
         return self._err(404, "not found")

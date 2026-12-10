@@ -116,8 +116,28 @@ The fixed registry's writable workload/network/storage kinds (including the exis
 Gateway API types), Namespace, HPA and PodDisruptionBudget are classified for this
 path. Inspect-only/security kinds, CRD definitions and **unclassified** custom or
 built-in kinds cannot use it. Existing guarded CRD workflows retain their own
-schema/reveal/review policies. Future generic explorer work must classify additional
-capabilities explicitly, not reopen an unrestricted proxy.
+schema/reveal/review policies.
+
+**Step 9 explorer (third contract, same rules).** `/clusters/{id}/explorer` reviews create,
+guarded replace, JSON merge patch and delete for one object. Only this path's writable set
+(not Secrets or Namespaces) and served, established CRD instances are eligible, and only
+for the verbs discovery advertises. Workload kinds go through this path's manifest policy
+(`reviews.parse`); CRD instances go through the same parser without the fixed-kind check,
+plus the CRD rules (metadata limited to name, namespace, labels and annotations; the review
+marker reserved; the definition stamp bound to the review). Update, patch and delete carry
+the reviewed uid/resourceVersion. Integration ownership markers cannot be changed. Changing
+a controller-owned object needs an explicit acknowledgement. Reviews last five minutes,
+are encrypted and bound to the author, cluster, connection and target. Execution rechecks
+live discovery and the dry-run result, then writes once. A Kubernetes 401/403, or a refusal
+by the reserved-runtime guard, is reported as a definite denial, never as an unknown
+outcome. Everything else stays inspect-only with a reason; there is no unrestricted proxy.
+**Rule for every dry-run delete:** put `dryRun: ["All"]` inside the `DeleteOptions` body.
+When a body is sent, Kubernetes takes its options from the body and ignores the `dryRun`
+query parameter, so a query-only "dry run" really deletes. The Step 9 live dry run found
+this in the explorer's delete review, where it deleted only the driver's own fixture.
+The CRD and definition services already followed the rule, and the test fake now enforces
+it.
+See [api.md](api.md#generic-api-resource-explorer-phase-2-step-9).
 
 ## Direct action preconditions
 

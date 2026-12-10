@@ -11,7 +11,8 @@ in `53cb885`, the Step 2 implementation baseline.
 **Step 6: complete — Job/CronJob forms, run feedback and observed outcomes recorded below.**
 **Step 7: complete — Service form, shared builder, allocated-field edits and observed endpoints/addresses recorded below (06d live connectivity pending Step 13).**
 **Step 8: complete — ConfigMap/Secret forms, explicit per-key intent and hidden Secret values recorded below (07d live consumers pending Step 13).**
-**Steps 9–14: unstarted. Phase 2 functional acceptance remains open.**
+**Step 9: complete — generic explorer backend: bounded catalog, scoped reads and reviewed dynamic changes recorded below.**
+**Steps 10–14: unstarted. Phase 2 functional acceptance remains open.**
 
 Thomas authorized establishing this checklist. This step inspected source and
 existing tests; it did not implement application behavior, execute those tests,
@@ -43,7 +44,7 @@ records bounded live validation; Step 14 reconciles the final evidence matrix.
 | P2-05 Jobs, CronJobs / original + forms carryover | [Shared form](../frontend/features/workloads/deployment-form.tsx), [builder/schedule validation](../frontend/features/workloads/deployment-manifest.ts), [outcome/trigger/suspend](../backend/app/modules/workloads/service.py) | Step 6 (05a–05d complete): Job/CronJob forms, schedule/timeZone validation, trigger identity, suspend scope, observed outcomes and template immutability |
 | P2-06 Services / original + forms carryover | [Service form](../frontend/features/workloads/service-form.tsx), [shared builder](../frontend/features/workloads/deployment-manifest.ts), [exposure](../backend/app/modules/workloads/summaries.py) | Step 7 (06a–06c complete): shared Service builder, allocated-field edits, immutable cluster IP refusal and observed endpoints/addresses; 06d live connectivity pending Step 13 |
 | P2-07 ConfigMaps, Secrets / original + forms carryover | [ConfigMap/Secret forms](../frontend/features/workloads/config-form.tsx), [builders](../frontend/features/workloads/config-manifest.ts), [per-key review](../backend/app/modules/workloads/reviews.py) | Step 8 (07a–07c complete): ConfigMap/Secret forms, explicit keep/replace/delete per key, server-filled kept Secret values and hidden previews; 07d live consumers pending Step 13 |
-| P2-08 Explorer backend / generic API carryover | Apply discovery; [CRD service](../backend/app/modules/kubernetes/custom_resources.py), [CRD tests](../backend/tests/test_custom_resources.py) | Step 9: served catalog, bounded access and policy parity; discovery resolution alone is insufficient |
+| P2-08 Explorer backend / generic API carryover | Apply discovery; [CRD service](../backend/app/modules/kubernetes/custom_resources.py), [CRD tests](../backend/tests/test_custom_resources.py) | Step 9 complete: [explorer service](../backend/app/modules/kubernetes/explorer.py), [explorer tests](../backend/tests/test_explorer.py); served catalog, bounded access and policy parity |
 | P2-09 Explorer UI / generic API and forms carryover | [CRD explorer](../frontend/features/custom-resources/explorer.tsx), [provider schema form](../frontend/components/common/schema-form.tsx), [schema tests](../frontend/tests/schema-form.test.ts) | Step 10: generic catalog workspace, declared structural subset and lossless fallback |
 | P2-10 Controller actions / existing workload surface | Workload service/routes and scale/restart/history/trigger tests | Step 11: reviewed identity, controller observation and HPA/owner feedback |
 | P2-11 Logs / original | [Pod I/O](../frontend/features/workloads/pod-io.tsx), log service/routes and log tests | Step 11: selection, current/previous/init logs, stream bounds and cleanup |
@@ -190,8 +191,8 @@ partial sources never look like a successful empty inventory.
 
 ## Measurable acceptance checklist
 
-Each group contains four criteria: **56 criteria total**. Steps 2–5 verified the twelve
-P2-01/P2-02/P2-03 criteria and P2-04a–04c; **41 criteria remain pending**.
+Each group contains four criteria: **56 criteria total**. Steps 2–9 verified **29**
+(P2-01–P2-03, P2-04a–04c, P2-05, P2-06a–06c, P2-07a–07c and P2-08); **27 remain pending**.
 The matrix above assigns implementation ownership; Step 12 supplies automated
 mapping and Step 13 supplies live evidence where the gate below requires it.
 
@@ -246,10 +247,10 @@ mapping and Step 13 supplies live evidence where the gate below requires it.
 
 ### P2-08 Explorer backend — Step 9
 
-- [ ] **08a:** Served groups/versions/plurals/scope/verbs/schema coverage are discovered beyond the fixed registry; removed versions and partial/denied discovery are explicit.
-- [ ] **08b:** List/detail and eligible create/edit/merge-patch/delete validate discovered paths, identifiers and scope; no arbitrary URL/subresource proxy exists.
-- [ ] **08c:** Real API tests reject cross-tenant/project, viewer writes, reserved resources, inspect-only mutations and sensitive reveal/CRD policy bypasses.
-- [ ] **08d:** Cache age/invalidation, deadlines, request/object/byte/concurrency limits and truncation meet the ceilings above under slow, oversized and failing sources.
+- [x] **08a:** Served groups/versions/plurals/scope/verbs/schema coverage are discovered beyond the fixed registry; removed versions and partial/denied discovery are explicit.
+- [x] **08b:** List/detail and eligible create/edit/merge-patch/delete validate discovered paths, identifiers and scope; no arbitrary URL/subresource proxy exists.
+- [x] **08c:** Real API tests reject cross-tenant/project, viewer writes, reserved resources, inspect-only mutations and sensitive reveal/CRD policy bypasses.
+- [x] **08d:** Cache age/invalidation, deadlines, request/object/byte/concurrency limits and truncation meet the ceilings above under slow, oversized and failing sources.
 
 ### P2-09 Explorer UI and schemas — Step 10
 
@@ -338,14 +339,14 @@ for inspection. A maintained browser acceptance runner must label fake vs real d
 
 ## Closure boundary and next authorized work
 
-Steps 1–8 are complete: the acceptance contract, four core-workspace criteria, four
+Steps 1–9 are complete: the acceptance contract, four core-workspace criteria, four
 shared-mutation criteria, four shared-container-form criteria, three StatefulSet/
-DaemonSet criteria, four batch-workload criteria, three Service criteria and three
-configuration/Secret criteria have mapped evidence below. P2-04d (real PVC persistence),
+DaemonSet criteria, four batch-workload criteria, three Service criteria, three
+configuration/Secret criteria and four explorer-backend criteria have mapped evidence below. P2-04d (real PVC persistence),
 P2-06d (live Service connectivity) and P2-07d (live configuration consumers) wait for
-the Step 13 live gate. The other 31 criteria remain unchecked, including features with
-existing foundations. The next proposed step is Step 9, the generic explorer backend;
-**do not begin it without Thomas's instruction**.
+the Step 13 live gate. The other 27 criteria remain unchecked, including features with
+existing foundations. The next proposed step is Step 10, the explorer UI and schema-driven
+editing; **do not begin it without Thomas's instruction**.
 
 Phase 1 stays closed under its existing contract. Full OpenAPI/operator-specific
 wizards, arbitrary auth plugins, new infrastructure/providers/controllers, writable
@@ -1065,3 +1066,130 @@ run through the platform review.
 P2-07d (consumers observing configuration) still belongs to Step 13. Worker, beat and
 backup schedules were untouched. No live Fedora mutation, access grant outside the
 temporary namespace, dependency or migration change is included.
+
+## Step 9 completion evidence — December 10, 2026
+
+Implemented P2-08a–08d on branch `claude`, committed on instruction. The backend is
+`backend/app/modules/kubernetes/explorer.py`, with routes under `/clusters/{id}/explorer`
+(catalog, resources, resource, reveal, reviews, execute). The UI belongs to Step 10. No
+migration: reviews use the existing encrypted `custom_resource_reviews` table with
+category `explorer`.
+
+**Catalog (08a).** Reads `/api`, `/apis`, each served group version, the CRD list and the
+OpenAPI v3 index. Each descriptor records group, version, plural, kind, scope, verbs, short
+names, preferred version, subresource names (information only), source (`api`, `crd`, or
+`unverified` when CRDs cannot be read) and schema availability (`structural`, `none`,
+`openapi_v3`, `unavailable`, `unknown`). Group versions that are forbidden, unavailable,
+removed, too large, past the deadline or over the request limit are listed in `partial`.
+They never look like an empty inventory. Invalid identifiers are counted, not trusted.
+
+**Reads and paths (08b).** Group, version, resource, namespace and name are validated by
+pattern and then against the discovered catalog. A subresource, a `/` in a name or an
+unknown plural is refused, and there is no URL or proxy input. Scope is enforced: a
+cluster-scoped type refuses a namespace, and a namespaced one needs it for item paths.
+Lists are metadata-only (identity, conditions, label count, controller owner). Detail
+shows the YAML only for kinds the workload registry already shows (never Secrets). Other
+content needs the audited `/reveal` (`secrets.reveal`), and Secrets are refused there in
+favour of the Secret reveal. A removed API returns 404 and invalidates the cache.
+
+**Changes and policy (08b, 08c).**
+- Actions: create, update (guarded replace with the reviewed resourceVersion), JSON merge
+  patch (uid/resourceVersion preconditions) and delete (preconditions), limited to the
+  verbs discovery advertises.
+- Eligibility is fail-closed. Only the workload-apply writable set (through the same
+  `reviews.parse` policy, not Secrets or Namespaces) and served, established CRD instances
+  qualify. CRD instances use the same parser without the fixed-kind check, plus the CRD
+  metadata rules and the definition stamp. CRD definitions, security resources and
+  everything else are inspect-only, with a reason.
+- Merge patches cannot touch `status`, server metadata or integration ownership markers.
+  Controller-owned targets need an explicit acknowledgement (428 otherwise).
+- Reviews are encrypted, last five minutes, and are bound to the author, cluster,
+  connection, live discovery and target. Execution rechecks all of these plus the dry-run
+  result, marks the attempt before writing, and returns the recorded result on repeat. An
+  interrupted attempt must be reviewed again.
+- Two existing error mappings in `reviews.request` were corrected because the explorer
+  exposed them. A refusal by the reserved-runtime guard, which happens before any request,
+  is now a 403, not "request failed; inspect live state". The Kubernetes 401/403 mapping
+  from Step 8b also applies.
+
+**Limits (08d).** Catalog: 1,024 descriptors, 64 requests, four concurrent, ten seconds
+and 8 MiB per refresh (CRD list 4 MiB, other documents 2 MiB). The capability cache lasts
+60 seconds, is keyed to the connection stamp and is invalidated by refresh, credential or
+context change and removed APIs. Authorization runs on every request, and per-principal
+policy is never cached. A stale fallback is labelled and kept at most ten minutes. Lists:
+500 per page, 2,000 per logical list (continuations are bound to their list), 8 MiB and
+ten seconds per page. Objects: 2 MiB and 64 levels. Manifests and patches: 2,000,000
+characters and 2 MiB, one object. These match the acceptance ceilings unchanged.
+
+**Validation (December 10, 2026):**
+- **Backend:** the full suite passed against the disposable `kplatform_test` database
+  (1,526 passed, 24m15s, after the dry-run delete fix), and Ruff check, Ruff format (296 files) and Mypy (224 files) were clean. The
+  20 tests in `test_explorer.py` run through the real platform API (auth, DB, audit,
+  encryption) against a fake cluster with injectable slow, oversized and failing sources.
+  They cover:
+  - catalog coverage beyond the registry, policy classes and partial sources;
+  - cache age, refresh, credential-change invalidation and stale fallback;
+  - request, byte, deadline and descriptor ceilings, discovery concurrency at most four,
+    and unreadable CRD definitions;
+  - list paging, continuation binding and the 2,000 ceiling;
+  - path validation, the absence of a subresource proxy, and removed versions;
+  - denied, oversized, too-deep and unreachable reads;
+  - withheld detail content and audited reveal;
+  - a CRD create/patch/update/delete through reviews, including status preservation,
+    stale versions, idempotent results, and a delete review that leaves the object in
+    place;
+  - expiry, definition binding and retry refusal;
+  - merge-patch refusals (status, finalizers, ownership markers, kind, non-objects);
+  - refusals for inspect-only types, Secrets, CRD definitions, reserved runtimes and
+    unserved versions;
+  - workload apply policy parity and controller acknowledgement;
+  - viewer read-only access, operator audited reveal, and sibling-project and
+    foreign-organization isolation (404).
+- **Level 1 live dry run (authorized, Kubernetes v1.37.2).** The existing driver ran
+  Steps 2–8 again and added a Step 9 stage. It used the temporary namespace and
+  ServiceAccount. For Step 9 the identity added read-only CRD definitions, leases and the
+  OpenAPI index, plus verbs for one inert CRD type (Calico `NetworkSet`) in its own
+  namespace only. Scope asserts confirm no NetworkSet rights in `default`, no
+  GlobalNetworkSet or CRD writes, and no lease writes. One labelled NetworkSet fixture was
+  created. `/execute` was never called; every change was a review with a server dry run.
+  - **First run: a real defect, found before commit.** The explorer's delete review sent
+    `dryRun=All` only as a query parameter next to a `DeleteOptions` body. Kubernetes reads
+    options from the body and ignored the query, so the review deleted the driver's own
+    fixture. Nothing outside the owned fixtures was affected, and cleanup passed with 17
+    healthy pods. A probe in a separate owned namespace reproduced it with a raw request.
+    The fix puts `dryRun: ["All"]` in the body (the CRD and definition services already
+    did). The test fake now behaves like Kubernetes (with a body, only the body's dryRun
+    counts), and a regression assertion was added. A second probe confirmed that a
+    body-dry-run delete leaves the object in place. No other dry-run delete in the backend
+    used the query-only form.
+  - **Final run passed, with cleanup verified** (17 healthy pods, original connection
+    unchanged, schedules paused):
+    - Catalog: 95 descriptors from 29 requests (523 KB), no partial sources, no
+      truncation and no rejected entries. Sources were API and CRD; schemas were OpenAPI
+      v3 and structural. 19 types qualified as workload, 23 as custom resource and 53 as
+      inspect-only. A second request was served from the cache.
+    - Leases (a built-in outside the registry) were inspect-only. The node-lease list was
+      complete with two rows. Detail withheld the content, and the audited reveal
+      returned it.
+    - The Secret reveal through the explorer was refused (403), and the Secret detail
+      held no values. coredns detail showed registry YAML. `pods/exec` was refused (422),
+      an unknown plural returned 404, and a namespace on a cluster-scoped type was refused
+      (422).
+    - NetworkSet reviews: create, merge patch, update and delete all passed their dry
+      runs, with field paths only. A stale version was refused (409), a status patch
+      (422), an ownership marker (403), a lease change and a CRD-definition delete (403,
+      inspect-only). A GlobalNetworkSet create outside the identity's rights got a clear
+      "Kubernetes denied this action" (403). A ConfigMap label patch passed through the
+      workload policy.
+    - Roles: the operator review passed. The viewer saw the catalog with "Changes require
+      cluster write permission", and the viewer's review and reveal were refused (403).
+    - The fixture's resourceVersion and spec were unchanged, no NetworkSet or
+      GlobalNetworkSet was created, and the ConfigMap fixture was unchanged.
+- **Local services:** the local API was restarted with the platform idle (no active
+  operations or open sessions, schedules disabled), first to serve the explorer routes and
+  again for the dry-run delete fix. Readiness was healthy. The test UI is unchanged
+  (`phase2-step8c`); there is no Step 9 UI. Worker, beat and backup schedules were
+  untouched.
+
+No live mutation outside the owned temporary namespace, and no dependency or migration
+change, is included.

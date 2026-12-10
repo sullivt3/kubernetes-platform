@@ -1,14 +1,14 @@
 # Phase 2 completion plan
 
 Recorded December 8, 2026, against baseline `2b484ea`.
-**Status: Steps 1–8 complete (live criteria P2-04d, P2-06d and P2-07d wait for Step 13); Steps 9–14 unstarted.**
+**Status: Steps 1–9 complete (live criteria P2-04d, P2-06d and P2-07d wait for Step 13); Steps 10–14 unstarted.**
 Thomas authorized establishing the [acceptance checklist](phase-2-acceptance-checklist.md).
-It defines 56 acceptance criteria (25 verified in Steps 2–8; 31 pending), per-kind
+It defines 56 acceptance criteria (29 verified in Steps 2–9; 27 pending), per-kind
 actions/common fields, explorer/schema limits, evidence ownership and environmental
 gates. No application
 implementation or live validation was performed in Step 1. Phase 1 remains closed
 within its [documented contract](phase-1-closure.md). Do not restart the project,
-replace its resource-management architecture or begin Step 9 automatically.
+replace its resource-management architecture or begin Step 10 automatically.
 Step 2 implementation and bounded evidence are recorded in
 [core resource workspaces](phase-2-workspaces.md); Step 3 is recorded in
 [reviewed mutations](phase-2-mutations.md); Step 4–8 evidence is in the
@@ -16,7 +16,8 @@ Step 2 implementation and bounded evidence are recorded in
 ([Step 5](phase-2-acceptance-checklist.md#step-5-completion-evidence--december-9-2026),
 [Step 6](phase-2-acceptance-checklist.md#step-6-completion-evidence--december-9-2026),
 [Step 7](phase-2-acceptance-checklist.md#step-7-completion-evidence--december-9-2026),
-[Step 8](phase-2-acceptance-checklist.md#step-8-completion-evidence--december-9-2026)).
+[Step 8](phase-2-acceptance-checklist.md#step-8-completion-evidence--december-9-2026),
+[Step 9](phase-2-acceptance-checklist.md#step-9-completion-evidence--december-10-2026)).
 
 The plan has **14 focused steps to finish Phase 2 completely**. Much of its backend
 and daily-operation UI already exists. The main additions are broader guided
@@ -294,7 +295,23 @@ Primary source anchors:
    **Done when:** common configuration and Secret changes are usable without
    accidental reveal, secret loss, placeholder overwrite or hidden key removal.
 
-9. **Implement the generic explorer backend and policy boundary**
+9. **Implement the generic explorer backend and policy boundary — complete**
+
+   Completed December 10, 2026: P2-08a–08d verified through 20 API-level tests on a fake
+   cluster with slow, oversized and failing sources, the full backend suite (1,526
+   passed) and an authorized Level 1 live dry run on Kubernetes v1.37.2. `modules/kubernetes/explorer.py` serves a bounded catalog of every served
+   top-level resource. It reports partial discovery, caches capability metadata for 60
+   seconds (keyed to the connection; authorization and policy are never cached) and labels
+   stale fallback. Reads are metadata-only, with an audited reveal (never Secrets). Create,
+   guarded replace, merge patch and delete go through encrypted five-minute reviews, only
+   for the workload-apply writable set and served, established CRD instances. Everything
+   else is inspect-only with a reason, and there is no URL or subresource proxy. The
+   ceilings match the acceptance contract unchanged. Reserved-runtime refusals are now
+   reported as denials. The first live run found that the delete review's dry run was real,
+   because Kubernetes ignores the dryRun query when a DeleteOptions body is sent; it deleted
+   only the driver's own fixture. The flag now travels in the body, the test fake mirrors
+   Kubernetes, and the final live run passed with cleanup verified (95 descriptors from 29
+   requests, no partial sources, every review a dry run). The UI is Step 10.
 
    Add a bounded catalog of served groups, versions and resource types with scope,
    supported verbs and structural schema availability. Reuse `apply.Discovery` and
@@ -444,4 +461,4 @@ No existing production-readiness finding is closed by Phase 2 functionality.
 Independent backup replication stays deferred and the validated monitoring backup
 schedule stays paused. Thomas subsequently authorized Step 2 implementation and validation. It changed
 shared read workspaces and reloaded the local test UI/idle API; it did not authorize
-managed workload/host/access changes, a live drill, commit or push. Step 4 was subsequently authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 5 was authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 6 was authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 7 was authorized and completed, then verified by an authorized Level 1 live dry run (Steps 2–7, nothing applied) and committed to branch `claude` on instruction (P2-06d live connectivity waits for Step 13). Step 8 was authorized and completed, then committed to branch `claude` on instruction. A later authorized Level 1 live dry run led to the guarded replace for ConfigMap/Secret form edits; that follow-up (Step 8b) was committed to branch `claude` on instruction (P2-07d live consumers wait for Step 13). Await Thomas's instruction before starting Step 9.
+managed workload/host/access changes, a live drill, commit or push. Step 4 was subsequently authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 5 was authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 6 was authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 7 was authorized and completed, then verified by an authorized Level 1 live dry run (Steps 2–7, nothing applied) and committed to branch `claude` on instruction (P2-06d live connectivity waits for Step 13). Step 8 was authorized and completed, then committed to branch `claude` on instruction. A later authorized Level 1 live dry run led to the guarded replace for ConfigMap/Secret form edits; that follow-up (Step 8b) was committed to branch `claude` on instruction (P2-07d live consumers wait for Step 13). Step 9 was authorized and completed (the explorer backend; no UI yet), then verified by an authorized Level 1 live dry run (nothing applied outside the owned temporary namespace) and committed to branch `claude` on instruction. Await Thomas's instruction before starting Step 10.
