@@ -161,9 +161,18 @@ are explicitly user-requested drafts, not automatic Secret downloads.
 The Step 8 Secret form never loads existing values. On edit it sends new or
 replaced values in `data` and `secret_keys` `{keep, remove}` for every other existing
 key; the server copies kept values from the live Secret into the sealed review and
-refuses undecided keys, vanished keys, and removals that SSA would not perform
-because another field manager owns the key. Its review shows a preview with every
-value hidden, with no editable YAML or export.
+refuses undecided and vanished keys. ConfigMap and Secret form edits use
+`edit_mode: "replace"`: a PUT pinned to the reviewed `resourceVersion`, with no force
+option. The Step 8 live dry run showed why: Secrets and ConfigMaps created by POST
+(including the platform's own create path) or `kubectl create` are owned by other field
+managers, so SSA conflicts on any changed key and could never delete one. The replace
+deletes removed keys whoever created them and is refused if the object changed after
+review. Its review shows a preview with every value hidden, with no editable YAML or
+export.
+Because the replace is a PUT, the cluster credential needs the `update` verb on
+ConfigMaps and Secrets (server-side apply needs only `patch`). If Kubernetes answers
+401/403, the review reports "Kubernetes denied this action" with that hint. It no longer
+says the outcome is unknown, because a denied request changed nothing.
 
 Execution stops later objects on failure and does not roll back earlier success.
 `applied: true` means a successful write response, `false` a non-write/rejection,

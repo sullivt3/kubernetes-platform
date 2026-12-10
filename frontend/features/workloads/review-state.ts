@@ -1,8 +1,8 @@
 import { parseAllDocuments } from "yaml";
 import type { ApplyResponse, ExpectedTarget } from "@/lib/api/workloads";
 
-export function applyIntent(clusterId: string, text: string, namespace: string, force: boolean, expected?: ExpectedTarget) {
-  return JSON.stringify([clusterId, text, namespace, force, expected?.uid ?? null, expected?.resource_version ?? null]);
+export function applyIntent(clusterId: string, text: string, namespace: string, force: boolean, expected?: ExpectedTarget, editMode: "apply" | "replace" = "apply") {
+  return JSON.stringify([clusterId, text, namespace, force, expected?.uid ?? null, expected?.resource_version ?? null, editMode]);
 }
 export function currentReview(planned: { intent: string; response: ApplyResponse } | null, intent: string, now: number) {
   return Boolean(planned && planned.intent === intent && planned.response.ok && planned.response.review_id && planned.response.expires_at && Date.parse(planned.response.expires_at) > now);

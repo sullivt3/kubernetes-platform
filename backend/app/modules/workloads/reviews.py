@@ -366,6 +366,18 @@ def request(
         )
     except ReviewDeadlineExceeded:
         raise
+    except kc.ClusterAuthError as exc:
+        # The client raises on 401/403 itself: Kubernetes refused the request, so nothing changed.
+        http_status = (exc.details or {}).get("http_status")
+        raise PermissionDeniedError(
+            "Kubernetes denied this action (credentials, RBAC or admission); values withheld. "
+            + (
+                "The cluster credential needs the verb this request uses (for example update for an edit)."
+                if http_status == 403
+                else "The cluster rejected the platform's credentials."
+            ),
+            details={"http_status": http_status},
+        ) from None
     except PlatformError:
         error = (
             MutationOutcomeUnknown
@@ -396,10 +408,16 @@ def candidate(obj: Obj, live: Obj | None) -> Obj:
     return desired
 
 
-def dry_run(api: kc.ClusterAPI, path: str, desired: Obj, live: Obj | None, force: bool) -> Obj:
+REPLACEABLE = {("v1", "ConfigMap"), ("v1", "Secret")}
+
+
+def dry_run(api: kc.ClusterAPI, path: str, desired: Obj, live: Obj | None, force: bool, method: str = "apply") -> Obj:
     params: Obj = {"dryRun": "All", "fieldManager": ka.FIELD_MANAGER, "fieldValidation": "Strict"}
     if live is None:
         return request(api, "POST", path.rsplit("/", 1)[0], desired, params=params)
+    if method == "replace":
+        # Guarded replace: the desired object carries the reviewed resourceVersion as a precondition.
+        return request(api, "PUT", path, desired, params=params)
     params["force"] = "true" if force else "false"
     return request(api, "PATCH", path, desired, params=params, content_type="application/apply-patch+yaml")
 
@@ -421,17 +439,25 @@ class ApplyReviews:
         force_confirmation: str = "",
         expected: Obj | None = None,
         secret_keys: Obj | None = None,
+        edit_mode: str = "apply",
     ) -> Obj:
         require(principal, "clusters.write")
         if force and force_confirmation != "TAKE OWNERSHIP":
             raise ConfirmationRequiredError("Type TAKE OWNERSHIP to review an explicit field-ownership override")
         objects = parse(text, namespace)
-        if secret_keys is not None and (
+        if edit_mode == "replace" and (
             expected is None
+            or force
             or len(objects) != 1
-            or (objects[0].get("apiVersion"), objects[0].get("kind")) != ("v1", "Secret")
+            or (objects[0].get("apiVersion"), objects[0].get("kind")) not in REPLACEABLE
         ):
-            raise ValidationFailedError("Per-key Secret choices apply only to editing one existing Secret")
+            raise ValidationFailedError(
+                "A guarded replace edits one existing ConfigMap or Secret at its reviewed version, without force"
+            )
+        if secret_keys is not None and (
+            edit_mode != "replace" or (objects[0].get("apiVersion"), objects[0].get("kind")) != ("v1", "Secret")
+        ):
+            raise ValidationFailedError("Per-key Secret choices apply only to a guarded replace of one existing Secret")
         cluster, api = self.service._api(principal, cluster_id)
         api = BudgetAPI(api)
         discovery = ka.Discovery(api)
@@ -460,9 +486,12 @@ class ApplyReviews:
             if live is None and any(supplied.get(key) is not None for key in ("uid", "resourceVersion")):
                 raise ConflictError("The supplied object identity is no longer present; create a new object explicitly")
             desired = candidate(obj, live)
+            if edit_mode == "replace":
+                # A replace states the whole object, including the namespace from the target path.
+                desired["metadata"]["namespace"] = supplied.get("namespace") or namespace
             if secret_keys is not None:
                 desired = merge_secret_keys(desired, live, secret_keys)
-            planned = dry_run(api, path, desired, live, force)
+            planned = dry_run(api, path, desired, live, force, edit_mode)
             if secret_keys is not None:
                 check_secret_plan(planned, live, secret_keys)
             ns = (supplied.get("namespace") or namespace) if discovery.is_namespaced(obj) else None
@@ -482,6 +511,7 @@ class ApplyReviews:
                 "desired": desired,
                 "planned_hash": digest(ka.comparable(planned)),
                 "action": action,
+                "method": edit_mode if live is not None else "apply",
             }
             targets.append(target)
             ns = (supplied.get("namespace") or namespace) if discovery.is_namespaced(obj) else None
@@ -503,6 +533,7 @@ class ApplyReviews:
             "force": force,
             "expected": expected,
             "secret_keys": secret_keys,
+            "edit_mode": edit_mode,
             "targets": targets,
             "results": results,
             "connection": connection_stamp(self.service, cluster),
@@ -536,6 +567,7 @@ class ApplyReviews:
                     {key: result[key] for key in ("kind", "name", "namespace", "action")} for result in results
                 ],
                 "force_conflicts": force,
+                **({"edit_mode": "replace"} if edit_mode == "replace" else {}),
                 **(
                     {"secret_keys": {"kept": len(secret_keys["keep"]), "deleted": len(secret_keys["remove"])}}
                     if secret_keys is not None
@@ -565,6 +597,7 @@ class ApplyReviews:
         confirm: str = "",
         expected: Obj | None = None,
         secret_keys: Obj | None = None,
+        edit_mode: str = "apply",
     ) -> Obj:
         require(principal, "clusters.write")
         if review_id is None:
@@ -603,6 +636,7 @@ class ApplyReviews:
                 payload["force"] != force,
                 payload.get("expected") != expected,
                 payload.get("secret_keys") != secret_keys,
+                payload.get("edit_mode", "apply") != edit_mode,
             )
         ):
             raise ConflictError("The apply intent changed; dry-run the exact current manifest/namespace/options again")
@@ -616,7 +650,7 @@ class ApplyReviews:
             live = optional(api, target["path"])
             if stamp(live) != target["identity"]:
                 raise ConflictError("A target changed after review; dry-run again")
-            planned = dry_run(api, target["path"], target["desired"], live, force)
+            planned = dry_run(api, target["path"], target["desired"], live, force, target.get("method", "apply"))
             if digest(ka.comparable(planned)) != target["planned_hash"]:
                 raise ConflictError("Admission/defaulting changed after review; dry-run again")
         if row.expires_at <= utcnow():
@@ -656,6 +690,9 @@ class ApplyReviews:
                 params = {"fieldManager": ka.FIELD_MANAGER, "fieldValidation": "Strict"}
                 if target["identity"] is None:
                     actual = request(api, "POST", target["path"].rsplit("/", 1)[0], target["desired"], params=params)
+                elif target.get("method") == "replace":
+                    # resourceVersion in the desired object makes the API server refuse a changed target.
+                    actual = request(api, "PUT", target["path"], target["desired"], params=params)
                 else:
                     params["force"] = "true" if force else "false"
                     actual = request(

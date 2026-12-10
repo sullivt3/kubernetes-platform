@@ -265,10 +265,16 @@ Primary source anchors:
    registry credentials and TLS, and other types stay in YAML. Every existing key needs an
    explicit keep, replace or delete. A Secret edit never loads values: the review endpoint
    accepts `secret_keys`, copies kept values from the live Secret inside the sealed review,
-   and refuses undecided keys, vanished keys and deletions that server-side apply would not
-   perform. The Secret review shows a preview with every value hidden, with no editable YAML
+   and refuses undecided keys and vanished keys. Form edits of ConfigMaps and Secrets use a
+   guarded replace: one PUT carrying the reviewed resourceVersion, so keys created by any
+   tool can be replaced or deleted. The user chose this after the Level 1 live run showed
+   server-side apply could not edit objects made by `POST` or `kubectl create`. Form edits
+   need the `update` verb, and a Kubernetes 401/403 is now reported as a clear permission
+   denial. The Secret review shows a preview with every value hidden, with no editable YAML
    or export, and entered values are cleared once applied. Immutable objects lock their data
-   and type changes are refused. P2-07d needs live consumers and stays pending until Step 13.
+   and type changes are refused. The final Level 1 live dry run (December 10, Kubernetes
+   v1.37.2) passed with cleanup verified. P2-07d needs live consumers and stays pending
+   until Step 13.
 
    Cover key/value and supported binary data, name/namespace, labels, immutable
    objects and clear key add/update/remove intent. Define common Secret-type fields
@@ -438,4 +444,4 @@ No existing production-readiness finding is closed by Phase 2 functionality.
 Independent backup replication stays deferred and the validated monitoring backup
 schedule stays paused. Thomas subsequently authorized Step 2 implementation and validation. It changed
 shared read workspaces and reloaded the local test UI/idle API; it did not authorize
-managed workload/host/access changes, a live drill, commit or push. Step 4 was subsequently authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 5 was authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 6 was authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 7 was authorized and completed, then verified by an authorized Level 1 live dry run (Steps 2–7, nothing applied) and committed to branch `claude` on instruction (P2-06d live connectivity waits for Step 13). Step 8 was authorized and completed without a live drill, then committed to branch `claude` on instruction (P2-07d live consumers wait for Step 13). Await Thomas's instruction before starting Step 9.
+managed workload/host/access changes, a live drill, commit or push. Step 4 was subsequently authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 5 was authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 6 was authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 7 was authorized and completed, then verified by an authorized Level 1 live dry run (Steps 2–7, nothing applied) and committed to branch `claude` on instruction (P2-06d live connectivity waits for Step 13). Step 8 was authorized and completed, then committed to branch `claude` on instruction. A later authorized Level 1 live dry run led to the guarded replace for ConfigMap/Secret form edits; that follow-up (Step 8b) was committed to branch `claude` on instruction (P2-07d live consumers wait for Step 13). Await Thomas's instruction before starting Step 9.

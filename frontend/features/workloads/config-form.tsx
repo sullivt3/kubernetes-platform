@@ -146,7 +146,7 @@ export function ConfigMapForm({ clusterId, edit, compact = false, onApplied }: {
       <Section title="Review and apply" description="Run a dry run to validate against the cluster, then apply.">
         <Button variant="ghost" size="sm" className="-ml-2" onClick={() => { setReview(null); setAccepted(null); }}><ArrowLeft /> Back to the form</Button>
         {accepted?.ok && <p role="status" className="rounded border border-emerald-500/30 bg-emerald-500/5 p-2 text-sm">Kubernetes accepted the ConfigMap. Pods that use it as environment variables see the change only after they restart; mounted files update after a short delay (not with subPath). {!editing && href && <Link className="underline" href={href}>Open it</Link>}</p>}
-        <YamlApplyPanel clusterId={clusterId} initial={review} defaultNamespace={c.namespace} allowNamespace={false} expectedTarget={edit?.expectedTarget} onApplied={(response) => { setAccepted(response); onApplied?.(response); }} />
+        <YamlApplyPanel clusterId={clusterId} initial={review} defaultNamespace={c.namespace} allowNamespace={false} expectedTarget={edit?.expectedTarget} editMode={editing ? "replace" : "apply"} onApplied={(response) => { setAccepted(response); onApplied?.(response); }} />
       </Section>
     );
   }
@@ -190,7 +190,8 @@ function SecretReview({ clusterId, built, namespace, expectedTarget, onBack, onA
   const canWrite = useCan("clusters.write");
   const apply = useApply(clusterId);
   const manifest = useMemo(() => JSON.stringify(built.object), [built]);
-  const intent = applyIntent(clusterId, `${manifest}\n${JSON.stringify(built.secretKeys)}`, namespace, false, expectedTarget);
+  const editMode = built.secretKeys ? "replace" as const : "apply" as const;
+  const intent = applyIntent(clusterId, `${manifest}\n${JSON.stringify(built.secretKeys)}`, namespace, false, expectedTarget, editMode);
   const [planned, setPlanned] = useState<{ intent: string; response: ApplyResponse } | null>(null);
   const [applied, setApplied] = useState<ApplyResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -204,7 +205,7 @@ function SecretReview({ clusterId, built, namespace, expectedTarget, onBack, onA
     setConfirming(false);
     setError(null);
     apply.mutate(
-      { manifest, namespace, dry_run: dryRun, review_id: dryRun ? undefined : planned?.response.review_id, confirm: dryRun ? undefined : "APPLY", expected_target: expectedTarget, ...(built.secretKeys ? { secret_keys: built.secretKeys } : {}) },
+      { manifest, namespace, dry_run: dryRun, review_id: dryRun ? undefined : planned?.response.review_id, confirm: dryRun ? undefined : "APPLY", expected_target: expectedTarget, ...(built.secretKeys ? { secret_keys: built.secretKeys, edit_mode: editMode } : {}) },
       {
         onSuccess: (response) => {
           if (dryRun) { setPlanned({ intent, response }); setApplied(null); return; }
@@ -318,7 +319,7 @@ export function SecretForm({ clusterId, edit, compact = false, onApplied }: { cl
           <p className="font-medium text-foreground">How values are handled</p>
           <p>New and replaced values are sent once, encrypted in the server&apos;s five-minute review, and applied with your typed confirmation.</p>
           <p>Kept keys are copied from the live Secret on the server, so their values never reach the browser.</p>
-          <p>A deleted key is removed only if Kubernetes allows it: when another tool owns the key, the review says so instead of pretending it was removed.</p>
+          <p>An edit replaces the whole Secret at the version you reviewed, so deleted keys are removed whichever tool created them, and the apply is refused if the Secret changed in the meantime.</p>
         </div>
       )}
     </div>

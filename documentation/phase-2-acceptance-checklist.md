@@ -958,16 +958,24 @@ form states that no registry login or certificate issuance is implied. Values ar
 as base64 `data` (never `stringData`), and redaction placeholders (`<redacted>`, the masked
 dots) are refused as values. A Secret's type is locked on edit.
 
-**Editing without loading values (backend).** The apply review accepts `secret_keys`
-`{keep, remove}` only for one existing v1 Secret with `expected_target`. Every existing key
-must be kept, replaced (sent in `data`) or removed. `merge_secret_keys` copies kept values
-from the live Secret into the sealed desired object, so they never reach the browser or the
-response. `check_secret_plan` refuses the review when the dry run would keep a removed key:
-server-side apply cannot remove a key another field manager owns, and the message says so
-rather than pretending it was removed. It also refuses if admission changed a kept value.
-Undecided keys, overlapping choices and vanished keys are refused, naming only safe key
-names. The choices are stored in the encrypted review and must match on execute. Audit
-records only the kept and deleted counts.
+**Editing without loading values (backend).** Form edits of an existing ConfigMap or
+Secret use a **guarded replace** (`edit_mode: "replace"`): one PUT of the whole desired
+object carrying the reviewed `resourceVersion`, so Kubernetes refuses it if anything changed
+after the review. Workload forms keep server-side apply. Replace is accepted only for one
+existing v1 ConfigMap or Secret with `expected_target` and without force. It was chosen
+after the Level 1 live run (below) showed server-side apply cannot edit objects that `POST`
+or `kubectl create` made. The apply review accepts `secret_keys` `{keep, remove}` only with
+replace on one existing Secret. Every existing key must be kept, replaced (sent in `data`)
+or removed. `merge_secret_keys` copies kept values from the live Secret into the sealed
+desired object, so they never reach the browser or the response. `check_secret_plan`
+refuses the review if the dry run would keep a removed key or admission changed a kept
+value. Undecided keys, overlapping choices and vanished keys are refused, naming only safe
+key names. The choices and edit mode are stored in the encrypted review and must match on
+execute, and execute revalidates with the same method. Audit records the edit mode and the
+kept and deleted counts only. A cluster credential needs the `update` verb on ConfigMaps and
+Secrets for form edits. When Kubernetes denies a review request (401/403), the platform now
+reports "Kubernetes denied this action" with a hint about the missing verb. It used to say
+the outcome was unknown.
 
 **Secret review (frontend).** The Secret form uses its own review panel. It shows a YAML
 preview in which every value is replaced by `<hidden: N bytes>` or "kept unchanged on the
@@ -976,21 +984,25 @@ offers no editable YAML, export or download. The confirmation names deleted keys
 values live only in component state: mutations keep no cache, nothing goes to local or
 session storage, and the form clears its values once a create is applied.
 
-**Validation (December 9, 2026):**
-- **Backend:** the full suite passed against the disposable `kplatform_test` database
-  (1,503 passed, 41m42s), and Ruff check, Ruff format (293 files) and Mypy (222 files)
-  were clean. Four new review tests:
-  - keep/replace/delete with the result, no values in the response, ciphertext or audit,
-    and choices bound to execute;
-  - refusal of undecided, overlapping and vanished keys, choices without a single existing
-    Secret, and redaction markers;
+**Validation (December 9–10, 2026):**
+- **Backend:** after the guarded replace and the permission-error mapping, the full suite
+  passed against the disposable `kplatform_test` database (1,506 passed, 34m17s). Ruff
+  check, Ruff format (293 files) and Mypy (222 files) were clean. `test_workload_reviews.py`
+  (55 tests) was rerun on the final file and passed. The Step 8 review tests cover:
+  - keep/replace/delete through a single PUT with the reviewed resourceVersion, no values in
+    the response, ciphertext or audit, and choices and edit mode bound to execute;
+  - refusal of a target that changed after review;
+  - refusal of undecided, overlapping and vanished keys, force, non-replace modes and kinds
+    other than one existing Secret/ConfigMap, and redaction markers;
   - refusal of a deletion that Kubernetes would keep;
-  - a binary, immutable ConfigMap through the shared review.
+  - a Kubernetes 403 reported as a permission denial, not an unknown outcome;
+  - ConfigMap edits by guarded replace, and a binary, immutable ConfigMap through the
+    shared review.
   Existing tests continue to cover viewer reveal denial and the value-free reveal audit.
 - **Frontend:** typecheck, lint and 110 Vitest cases (5 new ConfigMap/Secret cases covering
   build, lossless edit, validation, hidden preview, per-key choices, TLS and registry). The
-  Linux check image `kplatform-test-ui:phase2-step8` passed typecheck, lint, the 110 tests
-  and the production build with both new routes.
+  Linux check images `phase2-step8`, `phase2-step8b` and the final `phase2-step8c` each
+  passed typecheck, lint, the 110 tests and the production build with both new routes.
 - **Browser, temporary candidate on `127.0.0.1:3001`:** the mutation/form runner, extended
   with Step 8 journeys, passed for administrator/operator/viewer. The journeys cover:
   - a ConfigMap created with a text key and an uploaded binary file;
@@ -1007,18 +1019,49 @@ session storage, and the form clears its values once a create is applied.
   runner selector, which was fixed. Every API request was intercepted, and writes touched
   only synthetic fixture memory.
 
-**UI refresh, Help and regression (same day).** The guide gained a "ConfigMaps and Secrets:
-create and edit safely" section, and the capability map was updated. The PDF was
-re-rendered, and `scripts/generate-help-guide.py` regenerated `guide.json` and the served
-PDF (23 topics, 82 sections). After the backend suite passed, the local API was restarted
-with the platform idle (no active operations or open sessions, schedules paused) so it runs
-the Step 8 code, and its readiness was healthy. The local test UI was replaced with
-`kplatform-test-ui:phase2-step8`. The previous container was stopped as
-`kplatform-test-ui-rollback-step7c`, and the older `rollback-step7b` container was removed
-(images remain). Against `localhost:3000`, the Help check found the Step 5–8 sections for
+**UI refresh, Help and regression (December 9–10, 2026).** The guide gained a "ConfigMaps and
+Secrets: create and edit safely" section, which describes the guarded replace and the `update`
+permission it needs, and the capability map was updated. The PDF was re-rendered, and
+`scripts/generate-help-guide.py` regenerated `guide.json` and the served PDF (23 topics, 82
+sections). The final image `kplatform-test-ui:phase2-step8c` passed on a temporary `:3001`
+candidate: the Help check and the fixture runner for all three roles passed, and form edits
+send `edit_mode: "replace"` with no take-ownership option. After the backend suite passed, the
+local test UI was switched to `phase2-step8c` on December 10. The previous container was
+stopped as `kplatform-test-ui-rollback-step8b`, and the older Step 7c/8 rollback containers
+were removed (images remain). The local API was restarted with the platform idle (no active
+operations or open sessions, schedules disabled) to run the final code, and its readiness
+was healthy. Against `localhost:3000`, the Help check found the Step 5–8 sections for
 administrator and viewer, the served PDF matched the repository copy, and the Phase 1 UI
 suite passed all three roles.
 
-No live drill was run; P2-07d belongs to Step 13. Worker, beat and backup schedules were
-untouched. No live Fedora mutation, access grant, dependency or migration change is
-included.
+**Level 1 live dry run (December 9–10, 2026; authorized).** The live driver ran against the
+Fedora cluster (Kubernetes v1.37.2). It used a temporary namespace, a ServiceAccount
+restricted to that namespace, and labelled synthetic fixtures. Every write was a server dry
+run through the platform review.
+- **First run: a real product issue.** Secrets and ConfigMaps created by `POST` or by
+  `kubectl create` could not be edited through server-side apply. Changing their keys gave a
+  field ownership conflict, and a deleted key stayed, even with force. The user chose the
+  guarded replace (above).
+- **Second run.** Every replace returned a misleading "request failed; inspect live state".
+  The cause was the driver's Role, which lacked `update`. A PUT needs that verb, and
+  server-side apply only needed `patch`. The client raises its own 401/403 error, and the
+  review mapped it to an unknown outcome. Both are fixed: the Role grants `update` on
+  ConfigMaps and Secrets only (scope asserts confirm no `update` on Deployments or outside
+  the namespace), and the review reports a permission denial (new test).
+- **Final run passed, with cleanup verified** (17 healthy pods, original connection
+  unchanged, schedules paused):
+  - Secrets created by apply, `POST` and `kubectl create`: keep `a`, replace `b`, delete
+    `c` all produced a reviewed update that removes `c`. Keeping every key reported
+    unchanged.
+  - An undecided key was refused (422, naming `a`). A stale reviewed version was refused
+    (409). A type change was refused as immutable (422).
+  - ConfigMaps created by apply and by `POST`: a value was replaced and a binary key
+    deleted. An immutable ConfigMap data change was refused (422).
+  - Five form-built creates passed and four negatives were refused by form and server.
+  - Secret values were absent from every list, detail and review response. The audited
+    reveal worked and a viewer reveal was refused (403).
+  - Fixtures were unchanged after the dry runs, and nothing persisted.
+
+P2-07d (consumers observing configuration) still belongs to Step 13. Worker, beat and
+backup schedules were untouched. No live Fedora mutation, access grant outside the
+temporary namespace, dependency or migration change is included.

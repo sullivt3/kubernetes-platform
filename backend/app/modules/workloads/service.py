@@ -709,6 +709,7 @@ class WorkloadService:
         force_confirmation: str = "",
         expected_target: Obj | None = None,
         secret_keys: Obj | None = None,
+        edit_mode: str = "apply",
     ) -> Obj:
         from app.modules.workloads.reviews import ApplyReviews
 
@@ -723,6 +724,7 @@ class WorkloadService:
                 force_confirmation=force_confirmation,
                 expected=expected_target,
                 secret_keys=secret_keys,
+                edit_mode=edit_mode,
             )
         return reviews.execute(
             principal,
@@ -734,6 +736,7 @@ class WorkloadService:
             confirm=confirm,
             expected=expected_target,
             secret_keys=secret_keys,
+            edit_mode=edit_mode,
         )
 
     # ------------------------------------------------------------------ secrets

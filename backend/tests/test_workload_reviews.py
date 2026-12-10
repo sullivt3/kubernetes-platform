@@ -732,56 +732,71 @@ def _form_secret(**data):
     }
 
 
-def _platform_owned_secret_data(store, monkeypatch):
-    """Emulate SSA for keys the platform manages: apply replaces the Secret's data map."""
-    original = store.request
-
-    def request(method, path, **kwargs):
-        status, raw = original(method, path, **kwargs)
-        if method == "PATCH" and "/secrets/" in path and status == 200:
-            sent = json.loads(kwargs["body"])
-            result = json.loads(raw)
-            result["data"] = sent.get("data") or {}
-            if (kwargs.get("params") or {}).get("dryRun") != "All":
-                store.objects[path]["data"] = result["data"]
-            raw = json.dumps(result).encode()
-        return status, raw
-
-    monkeypatch.setattr(store, "request", request)
+REPLACE = {"edit_mode": "replace"}
 
 
-def test_secret_form_keeps_replaces_and_deletes_keys_explicitly(client, store, cluster_id, monkeypatch):
+def test_secret_form_keeps_replaces_and_deletes_keys_with_a_guarded_replace(client, store, cluster_id, monkeypatch):
     path, expected = _live_secret(client, store, cluster_id)
-    _platform_owned_secret_data(store, monkeypatch)
     choices = {"keep": ["a"], "remove": ["c"]}
     data, planned = reviewed(
-        client, cluster_id, body(_form_secret(b=NEW_B), expected_target=expected, secret_keys=choices)
+        client, cluster_id, body(_form_secret(b=NEW_B), expected_target=expected, secret_keys=choices, **REPLACE)
     )
     result = planned.json()["results"][0]
-    assert result["action"] == "update" and "data/c" in result["diff"] and "data/a" not in result["diff"]
+    assert result["action"] == "update" and "remove /data/c" in result["diff"] and "/data/a" not in result["diff"]
     for value in (OLD_A, OLD_B, OLD_C, NEW_B, MARKER):
         assert value not in planned.text
     with get_session_factory()() as db:
         row = db.get(CustomResourceReview, uuid.UUID(data["review_id"]))
         assert OLD_A.encode() not in row.ciphertext and MARKER.encode() not in row.ciphertext
-    # The choices are part of the reviewed intent.
-    changed = {**data, "secret_keys": {"keep": ["a"], "remove": []}}
-    assert execute(client, cluster_id, changed).status_code == 409
-    data, _ = reviewed(client, cluster_id, body(_form_secret(b=NEW_B), expected_target=expected, secret_keys=choices))
+    # The choices and the edit mode are part of the reviewed intent.
+    assert execute(client, cluster_id, {**data, "secret_keys": {"keep": ["a"], "remove": []}}).status_code == 409
+    data, _ = reviewed(
+        client, cluster_id, body(_form_secret(b=NEW_B), expected_target=expected, secret_keys=choices, **REPLACE)
+    )
+    assert execute(client, cluster_id, {**data, "edit_mode": "apply", "secret_keys": None}).status_code in {409, 422}
+    data, _ = reviewed(
+        client, cluster_id, body(_form_secret(b=NEW_B), expected_target=expected, secret_keys=choices, **REPLACE)
+    )
+    writes = []
+    original = store.request
+
+    def spy(method, path_, **kwargs):
+        if method in {"PUT", "PATCH"} and not (kwargs.get("params") or {}).get("dryRun"):
+            writes.append((method, json.loads(kwargs["body"])))
+        return original(method, path_, **kwargs)
+
+    monkeypatch.setattr(store, "request", spy)
     assert execute(client, cluster_id, data).json()["ok"]
+    # One PUT, pinned to the reviewed version, carrying the kept value the browser never had.
+    [(method, sent)] = writes
+    assert method == "PUT" and sent["metadata"]["resourceVersion"] == expected["resource_version"]
     saved = store.objects[path]
     assert saved["data"] == {"a": OLD_A, "b": NEW_B} and saved["metadata"]["labels"]["tier"] == "api"
     audit = client.get(API + "/audit-events").text
     assert MARKER not in audit and OLD_A not in audit and NEW_B not in audit
 
 
+def test_guarded_replace_refuses_a_target_changed_after_review(client, store, cluster_id):
+    path, expected = _live_secret(client, store, cluster_id)
+    data, _ = reviewed(
+        client,
+        cluster_id,
+        body(_form_secret(b=NEW_B), expected_target=expected, secret_keys={"keep": ["a"], "remove": ["c"]}, **REPLACE),
+    )
+    store.objects[path]["data"]["d"] = OLD_A  # another writer adds a key after the review
+    store.version += 1
+    store.objects[path]["metadata"]["resourceVersion"] = str(store.version)
+    assert execute(client, cluster_id, data).status_code == 409
+    assert store.objects[path]["data"]["c"] == OLD_C and store.objects[path]["data"]["d"] == OLD_A
+
+
 def test_secret_form_refuses_undecided_overlapping_and_vanished_keys(client, store, cluster_id):
     _, expected = _live_secret(client, store, cluster_id)
 
-    def review(manifest, choices, target=expected):
+    def review(manifest, choices, target=expected, **extra):
         return client.post(
             f"{API}/clusters/{cluster_id}/apply",
-            json=body(manifest, expected_target=target, secret_keys=choices),
+            json=body(manifest, expected_target=target, secret_keys=choices, **{**REPLACE, **extra}),
         )
 
     undecided = review(_form_secret(b=NEW_B), {"keep": ["a"], "remove": []})
@@ -790,9 +805,26 @@ def test_secret_form_refuses_undecided_overlapping_and_vanished_keys(client, sto
     assert review(_form_secret(b=NEW_B), {"keep": ["a", "c"], "remove": ["c"]}).status_code == 422
     vanished = review(_form_secret(b=NEW_B), {"keep": ["a", "c", "gone"], "remove": []})
     assert vanished.status_code == 409 and "gone" in vanished.text
-    # Choices only make sense when editing one existing Secret.
+    # Choices and replace only apply to editing one existing Secret/ConfigMap, without force.
     assert review(_form_secret(), {"keep": ["a", "b", "c"], "remove": []}, target=None).status_code == 422
+    assert review(_form_secret(), {"keep": ["a", "b", "c"], "remove": []}, edit_mode="apply").status_code == 422
     assert review(config(), {"keep": [], "remove": []}).status_code == 422
+    forced = client.post(
+        f"{API}/clusters/{cluster_id}/apply",
+        json=body(
+            _form_secret(),
+            expected_target=expected,
+            secret_keys={"keep": ["a", "b", "c"], "remove": []},
+            force_conflicts=True,
+            force_confirmation="TAKE OWNERSHIP",
+            **REPLACE,
+        ),
+    )
+    assert forced.status_code == 422
+    deployment = client.post(
+        f"{API}/clusters/{cluster_id}/apply", json=body(DEPLOYMENT, expected_target=expected, **REPLACE)
+    )
+    assert deployment.status_code == 422
     # Redaction markers can never be applied as values, with or without choices.
     marker = review(_form_secret(b="<redacted>"), {"keep": ["a"], "remove": ["c"]})
     assert marker.status_code == 422 and "redacted" in marker.text
@@ -800,16 +832,67 @@ def test_secret_form_refuses_undecided_overlapping_and_vanished_keys(client, sto
         assert MARKER not in response.text and OLD_A not in response.text
 
 
-def test_secret_key_deletion_that_kubernetes_would_keep_is_refused(client, store, cluster_id):
-    """Keys owned by another field manager survive SSA omission; the review must say so."""
+def test_secret_key_deletion_that_kubernetes_would_keep_is_refused(client, store, cluster_id, monkeypatch):
+    """Defence in depth: if a dry run still shows a deleted key, the review says so instead of applying."""
     path, expected = _live_secret(client, store, cluster_id)
+    original = store.request
+
+    def lingering(method, path_, **kwargs):
+        status, raw = original(method, path_, **kwargs)
+        if method == "PUT" and (kwargs.get("params") or {}).get("dryRun") == "All":
+            result = json.loads(raw)
+            result["data"]["c"] = OLD_C
+            raw = json.dumps(result).encode()
+        return status, raw
+
+    monkeypatch.setattr(store, "request", lingering)
     response = client.post(
         f"{API}/clusters/{cluster_id}/apply",
-        json=body(_form_secret(b=NEW_B), expected_target=expected, secret_keys={"keep": ["a"], "remove": ["c"]}),
+        json=body(
+            _form_secret(b=NEW_B), expected_target=expected, secret_keys={"keep": ["a"], "remove": ["c"]}, **REPLACE
+        ),
     )
-    assert response.status_code == 422 and "another field manager owns" in response.text
-    assert "c" in response.json()["error"]["message"] and MARKER not in response.text
+    assert response.status_code == 422 and "would keep deleted Secret key(s) c" in response.text
+    assert MARKER not in response.text and store.objects[path]["data"]["c"] == OLD_C
+
+
+def test_replace_denied_by_kubernetes_rbac_is_a_clear_permission_error(client, store, cluster_id, monkeypatch):
+    """The client raises on 403 itself; a credential without `update` must not look like an unknown outcome."""
+    from app.modules.kubernetes.client import ClusterAuthError
+
+    path, expected = _live_secret(client, store, cluster_id)
+    original = store.request
+
+    def forbidden(method, path_, **kwargs):
+        if method == "PUT":
+            raise ClusterAuthError("denied", details={"path": path_, "http_status": 403, "category": "permission"})
+        return original(method, path_, **kwargs)
+
+    monkeypatch.setattr(store, "request", forbidden)
+    response = client.post(
+        f"{API}/clusters/{cluster_id}/apply",
+        json=body(
+            _form_secret(b=NEW_B), expected_target=expected, secret_keys={"keep": ["a"], "remove": ["c"]}, **REPLACE
+        ),
+    )
+    assert response.status_code == 403
+    assert "Kubernetes denied this action" in response.text and "update" in response.text
+    assert "inspect live state" not in response.text and MARKER not in response.text
     assert store.objects[path]["data"]["c"] == OLD_C
+
+
+def test_configmap_form_edit_uses_a_guarded_replace(client, store, cluster_id):
+    obj = config("guided-replace")
+    data, _ = reviewed(client, cluster_id, body(obj))
+    assert execute(client, cluster_id, data).json()["ok"]
+    path = store.path_for({**obj, "metadata": {**obj["metadata"], "namespace": "default"}})
+    saved = store.objects[path]
+    expected = {"uid": saved["metadata"]["uid"], "resource_version": saved["metadata"]["resourceVersion"]}
+    desired = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "guided-replace"}, "data": {"other": "x"}}
+    data, planned = reviewed(client, cluster_id, body(desired, expected_target=expected, **REPLACE))
+    assert "remove /data/key" in planned.json()["results"][0]["diff"]
+    assert execute(client, cluster_id, data).json()["ok"]
+    assert store.objects[path]["data"] == {"other": "x"}
 
 
 def test_configmap_binary_and_immutable_data_go_through_the_shared_review(client, store, cluster_id):

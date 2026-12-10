@@ -95,9 +95,12 @@ export function YamlApplyPanel({
   height,
   onApplied,
   expectedTarget,
+  editMode = "apply",
 }: {
   clusterId: string;
   expectedTarget?: ExpectedTarget;
+  /** "replace": a guarded full replace of one existing ConfigMap/Secret at its reviewed version (no ownership override). */
+  editMode?: "apply" | "replace";
   initial: string;
   defaultNamespace?: string;
   allowNamespace?: boolean;
@@ -118,7 +121,7 @@ export function YamlApplyPanel({
   useEffect(() => { const tick = () => setNow(Date.now()); tick(); const timer = setInterval(tick, 1000); return () => clearInterval(timer); }, []);
   const apply = useApply(clusterId);
   const syntax = useMemo(() => yamlProblems(text).filter((p) => p.severity === "error"), [text]);
-  const intent = applyIntent(clusterId, text, namespace, force, expectedTarget);
+  const intent = applyIntent(clusterId, text, namespace, force, expectedTarget, editMode);
   const planIsCurrent = currentReview(planned, intent, now) && (!force || forceConfirmation === "TAKE OWNERSHIP");
   const sensitive = useMemo(() => containsSecret(text), [text]);
 
@@ -129,7 +132,7 @@ export function YamlApplyPanel({
     setConfirming(false);
     setError(null);
     apply.mutate(
-      { manifest: text, namespace, dry_run: dryRun, review_id: dryRun ? undefined : planned?.response.review_id, confirm: dryRun ? undefined : "APPLY", force_conflicts: force, force_confirmation: forceConfirmation, expected_target: expectedTarget },
+      { manifest: text, namespace, dry_run: dryRun, review_id: dryRun ? undefined : planned?.response.review_id, confirm: dryRun ? undefined : "APPLY", force_conflicts: force, force_confirmation: forceConfirmation, expected_target: expectedTarget, ...(editMode === "replace" ? { edit_mode: "replace" as const } : {}) },
       {
         onSuccess: (response) => {
           if (dryRun) {
@@ -198,7 +201,8 @@ export function YamlApplyPanel({
           </Button>
         </div>}
       </div>
-      {canWrite && <div className="space-y-2 rounded-md border p-3 text-sm">
+      {canWrite && editMode === "replace" && <p className="text-xs text-muted-foreground">This edit replaces the whole object at the version you reviewed: keys you removed are deleted whichever tool created them, and the apply is refused if anyone changed the object in the meantime.</p>}
+      {canWrite && editMode !== "replace" && <div className="space-y-2 rounded-md border p-3 text-sm">
         <label className="flex items-center gap-2"><input type="checkbox" checked={force} onChange={(e) => { setForce(e.target.checked); setForceConfirmation(""); }} /> Explicitly take conflicting field ownership</label>
         <p className="text-xs text-muted-foreground">Ownership conflicts are rejected by default. Taking ownership can override another manager; review the field paths and your YAML carefully.</p>
         {force && <Input aria-label="Field ownership confirmation" value={forceConfirmation} onChange={(e) => setForceConfirmation(e.target.value)} placeholder="Type TAKE OWNERSHIP" autoComplete="off" />}

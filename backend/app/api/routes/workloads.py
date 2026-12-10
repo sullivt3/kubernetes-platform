@@ -8,7 +8,7 @@ import json
 import time
 import uuid
 from collections.abc import Iterator
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Query, Response, WebSocket, WebSocketDisconnect
@@ -90,6 +90,7 @@ class ApplyBody(BaseModel):
     force_confirmation: str = Field(default="", max_length=32)
     expected_target: ExpectedTarget | None = None
     secret_keys: SecretKeyChoices | None = None
+    edit_mode: Literal["apply", "replace"] = "apply"
 
 
 def guard_action(
@@ -306,6 +307,7 @@ def apply_manifest(
         secret_keys={"keep": sorted(set(body.secret_keys.keep)), "remove": sorted(set(body.secret_keys.remove))}
         if body.secret_keys
         else None,
+        edit_mode=body.edit_mode,
     )
 
 

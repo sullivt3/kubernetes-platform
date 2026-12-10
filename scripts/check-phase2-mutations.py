@@ -100,6 +100,7 @@ class Fixtures(WORKSPACES["Fixtures"]):
                     "force_conflicts",
                     "expected_target",
                     "secret_keys",
+                    "edit_mode",
                 ):
                     assert data.get(key) == reviewed.get(key), key
                 self.executions.append(data)
@@ -965,6 +966,9 @@ def run_step8_forms(page, fixture):
     dialog.get_by_role("button", name="Review YAML", exact=True).click()
     dry(dialog)
     assert fixture.reviews[-1]["expected_target"] == {"uid": "cm-uid", "resource_version": "21"}
+    assert fixture.reviews[-1]["edit_mode"] == "replace", fixture.reviews[-1]
+    expect(dialog.get_by_text("This edit replaces the whole object at the version you reviewed", exact=False)).to_be_visible()
+    expect(dialog.get_by_label("Explicitly take conflicting field ownership", exact=False)).to_have_count(0)
     [edited] = reviewed_docs(fixture)
     assert edited["data"] == {"app.properties": "mode=prod\n", "level": "warn"} and "binaryData" not in edited, edited
     assert edited["metadata"]["annotations"] == {"example.com/owner": "team"}, edited
@@ -992,6 +996,7 @@ def run_step8_forms(page, fixture):
     sent = json.loads(fixture.reviews[-1]["manifest"])
     assert sent["kind"] == "Secret" and sent["type"] == "Opaque" and "stringData" not in sent, sent
     assert base64.b64decode(sent["data"]["password"]).decode() == SECRET_MARK and "secret_keys" not in fixture.reviews[-1]
+    assert "edit_mode" not in fixture.reviews[-1], fixture.reviews[-1]
     confirm_secret(page)
     expect(page.get_by_text("the values you entered were cleared from this form", exact=False)).to_be_visible()
     assert SECRET_MARK not in page.content() and SECRET_MARK not in stored(page)
@@ -1033,12 +1038,12 @@ def run_step8_forms(page, fixture):
     expect(dialog.get_by_role("button", name="Apply", exact=True)).to_be_enabled()
     review = fixture.reviews[-1]
     sent = json.loads(review["manifest"])
-    assert review["secret_keys"] == {"keep": ["password"], "remove": ["old"]}, review
+    assert review["secret_keys"] == {"keep": ["password"], "remove": ["old"]} and review["edit_mode"] == "replace", review
     assert review["expected_target"] == {"uid": "secret-uid", "resource_version": "31"}, review
     assert list(sent["data"]) == ["token"] and base64.b64decode(sent["data"]["token"]).decode() == NEW_MARK, sent
     assert "<redacted>" not in review["manifest"] and sent["metadata"]["labels"] == {"app": "web"}, sent
     confirm_secret(page, dialog, deleted=True)
-    assert fixture.executions[-1]["secret_keys"] == {"keep": ["password"], "remove": ["old"]}
+    assert fixture.executions[-1]["secret_keys"] == {"keep": ["password"], "remove": ["old"]} and fixture.executions[-1]["edit_mode"] == "replace"
     assert NEW_MARK not in stored(page)
 
 

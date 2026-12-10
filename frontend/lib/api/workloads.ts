@@ -259,7 +259,7 @@ export function useApply(clusterId: string) {
   const invalidate = useInvalidate(clusterId);
   return useMutation({
     gcTime: 0,
-    mutationFn: (body: { manifest: string; namespace: string; dry_run: boolean; review_id?: string; confirm?: string; force_conflicts?: boolean; force_confirmation?: string; expected_target?: ExpectedTarget; secret_keys?: { keep: string[]; remove: string[] } }) =>
+    mutationFn: (body: { manifest: string; namespace: string; dry_run: boolean; review_id?: string; confirm?: string; force_conflicts?: boolean; force_confirmation?: string; expected_target?: ExpectedTarget; secret_keys?: { keep: string[]; remove: string[] }; edit_mode?: "apply" | "replace" }) =>
       api.post<ApplyResponse>(`${base(clusterId)}/apply`, body),
     onSuccess: (data) => {
       if (!data.dry_run) void invalidate();
