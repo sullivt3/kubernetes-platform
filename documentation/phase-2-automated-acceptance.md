@@ -100,7 +100,7 @@ requires (actual principals, not hidden buttons):
 | 14a | `test_phase2_acceptance.py::test_acceptance_map_names_existing_tests`, `test_phase2_acceptance.py::test_route_table_equals_the_served_phase2_routes` | — | — | This file |
 | 14b | — | — | `check-phase2-acceptance.py::main` | Fixture data only: every request is intercepted |
 | 14c | — | — | — | **Step 13 live run** (recorded in the checklist); not automatable here |
-| 14d | — | — | — | **Closure (Step 14):** documentation review |
+| 14d | — | — | — | **Closure (Step 14):** documentation review, recorded in [phase-2-closure.md](phase-2-closure.md) |
 
 ## Browser journeys (14b)
 
@@ -141,7 +141,7 @@ cd .. && PHASE2_UI_BASE=http://127.0.0.1:3000 python scripts/check-phase2-accept
 - **P2-04d, P2-06d and P2-07d** were verified live in Step 13, not by these tests; their
   fixture references show the states and wording only. P2-04d used a hostPath
   PersistentVolume, so it says nothing about CSI or dynamic provisioning.
-- **P2-14c** is the Step 13 live run; **P2-14d** is the Step 14 closure review.
+- **P2-14c** is the Step 13 live run; **P2-14d** is the Step 14 [closure record](phase-2-closure.md).
 - Mobile and keyboard paths are checked by the workspace runner (narrow viewport, keyboard
   opening). Other dialogs are checked at desktop size only.
 - Browser runners use fixture data and do not qualify live workloads. Live evidence

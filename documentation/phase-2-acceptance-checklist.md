@@ -16,7 +16,7 @@ in `53cb885`, the Step 2 implementation baseline.
 **Step 11: complete — workload actions, logs, events, pod terminals and value-free apply rejections recorded below.**
 **Step 12: complete — automated acceptance map, route-wide authorization tests and combined browser runner recorded below.**
 **Step 13: complete — isolated live workload validation recorded below.**
-**Step 14: unstarted. Phase 2 functional acceptance remains open (P2-14d).**
+**Step 14: complete — Phase 2 closed; see the [closure record](phase-2-closure.md).**
 
 Thomas authorized establishing this checklist. This step inspected source and
 existing tests; it did not implement application behavior, execute those tests,
@@ -195,8 +195,8 @@ partial sources never look like a successful empty inventory.
 
 ## Measurable acceptance checklist
 
-Each group contains four criteria: **56 criteria total**. Steps 2–13 verified **55**
-(P2-01–P2-13 and P2-14a–14c); **1 remains pending**: P2-14d, the Step 14 closure review.
+Each group contains four criteria: **56 criteria total**. Steps 2–14 verified **all 56**
+(P2-01–P2-14). The [closure record](phase-2-closure.md) reconciles them.
 The matrix above assigns implementation ownership; Step 12 supplies automated
 mapping and Step 13 supplies live evidence where the gate below requires it.
 
@@ -296,7 +296,7 @@ mapping and Step 13 supplies live evidence where the gate below requires it.
 - [x] **14a:** Automated acceptance maps all 56 IDs to named tests and gaps; backend API authorization is tested with real principals, not only mocked UI hiding.
 - [x] **14b:** Reproducible browser journeys cover authorized admin/operator and denied viewer mutations, form/review/explorer flows, context/history and stream cleanup.
 - [x] **14c:** Isolated live validation records prerequisites, owned fixtures, outcomes, UID-safe cleanup and postflight state; blocked required gates stay open. *(Step 13; see its evidence section.)*
-- [ ] **14d:** Closure reconciles plan/README/loose ends/AGENTS, supported fields/actions/schema and evidence; no required item is silently deferred or described as production/HA qualification.
+- [x] **14d:** Closure reconciles plan/README/loose ends/AGENTS, supported fields/actions/schema and evidence; no required item is silently deferred or described as production/HA qualification. *(Step 14: [closure record](phase-2-closure.md).)*
 
 ## Baseline checks and later execution gates
 
@@ -343,7 +343,7 @@ for inspection. A maintained browser acceptance runner must label fake vs real d
 
 ## Closure boundary and next authorized work
 
-Steps 1–13 are complete: the acceptance contract, four core-workspace criteria, four
+Steps 1–14 are complete, and **Phase 2 is closed** ([closure record](phase-2-closure.md)): the acceptance contract, four core-workspace criteria, four
 shared-mutation criteria, four shared-container-form criteria, three StatefulSet/
 DaemonSet criteria, four batch-workload criteria, three Service criteria, three
 configuration/Secret criteria, four explorer-backend criteria, four explorer-UI
@@ -351,15 +351,15 @@ criteria, sixteen action/log/event/terminal criteria and two automated-acceptanc
 (14a–14b) have mapped evidence below; the [automated acceptance map](phase-2-automated-acceptance.md)
 names the tests for all 56. Step 13 verified P2-04d (real bound claim persistence, on a
 hostPath PersistentVolume), P2-06d (live Service connectivity), P2-07d (live configuration
-consumers) and P2-14c (isolated live validation). Only P2-14d remains unchecked. The next
-proposed step is Step 14 (Phase 2 closure review); **do not begin it without Thomas's instruction**.
+consumers) and P2-14c (isolated live validation); Step 14 verified P2-14d. No Phase 2 step
+remains. **Begin no further work without Thomas's instruction.**
 
 Phase 1 stays closed under its existing contract. Full OpenAPI/operator-specific
 wizards, arbitrary auth plugins, new infrastructure/providers/controllers, writable
 Command Center profiles, storage migration/Velero restore qualification, notifications,
 physical HA certification and production release gates are separate. Independent
 backup replication remains deferred and validated backup schedules remain paused.
-Steps 4–13 and Step 8b were committed and pushed to branch `claude` on instruction; they are not merged.
+Steps 4–14 and Step 8b were committed and pushed to branch `claude` on instruction; they are not merged.
 
 ## Step 2 completion evidence — December 8, 2026
 
@@ -1743,3 +1743,60 @@ Any other difference still refuses the review.
 
 - The local API was restarted after idle checks to load the fix (current pid 92286).
 - Worker, beat, the backup schedules and the original cluster connection are unchanged.
+
+## Step 14 completion evidence — December 14, 2026
+
+Thomas authorized Step 14 after Step 13 was committed and pushed (`eaf7ab3`). P2-14d is checked:
+**all 56 criteria are verified and Phase 2 is closed.** The
+[closure record](phase-2-closure.md) is modelled on Phase 1's and contains:
+- the requirement/evidence matrix for all fourteen groups;
+- the retained evidence;
+- the supported contract: dedicated forms, schema-generated forms, YAML-only advanced fields,
+  explorer eligibility, unsupported operations, limits, authorization and the qualification
+  boundary;
+- usage steps;
+- the work that remains outside Phase 2.
+
+**Reconciled documents:**
+- the plan (status line and Step 14 paragraph);
+- this checklist;
+- the automated map (14d row);
+- README (both Phase 2 entries);
+- loose ends (Phase 2 row and plan paragraph);
+- AGENTS (Phase 2 marked closed, with the closure record linked);
+- STATUS.
+
+No required item was deferred. Full OpenAPI/operator wizards and CSI/dynamic-provisioning
+qualification were never in the Phase 2 contract and are recorded as outside it.
+
+**Help.** Two stale statements in `documentation/kube-platfrom.html` were corrected:
+- the capability table said there was "no full dynamic API explorer yet";
+- the StatefulSet note deferred persistence to "Step 13".
+
+The PDF was re-rendered with Playwright Chromium (`page.pdf`, CSS page size, backgrounds,
+tagged, outline). `scripts/generate-help-guide.py` regenerated `guide.json` and the public PDF
+(23 topics, 84 sections). No other application code changed.
+
+**Validation:**
+- **Backend:** application code is unchanged since the Step 13 full suite (1,567 passed). The
+  6 Phase 2 acceptance tests, including the map check, passed against the final documents.
+- **Frontend:** typecheck, lint, 138 Vitest tests (17 files) and the production build passed.
+- **UI:** :3000 was swapped to `kplatform-test-ui:phase2-step14` (same settings; `phase2-step11`
+  kept for rollback). It serves the regenerated PDF (matching SHA-256). The Help check passed
+  for platform-admin, viewer and operator, and the Phase 1 UI suite passed.
+- **Phase 2 combined fixture browser runner on :3000.** Host load average was 25–40 throughout.
+  - **First run:** workspaces failed while a page was still "Loading page…". That run was
+    alongside the 6-test pytest run.
+  - **Second run (alone):** workspaces and mutations failed at different steps.
+  - In both runs explorer and operations passed.
+  - Rerun on its own, workspaces passed for all three roles, and so did mutations.
+  - These were intermittent timing failures that did not reproduce. The only UI change was Help
+    content.
+  - **Third run:** started once load had dropped to about 8, with nothing else running. All four
+    runners passed for all three roles in one combined run: workspaces 146 s, mutations 171 s,
+    explorer 81 s, operations 74 s.
+
+**Environment:**
+- API pid 92286 (unchanged since Step 13); worker, beat and backup schedules unchanged.
+- Five empty Step 13 directories remain on tsnode1 under `/var/lib/kplatform-phase2/`.
+- Step 14 was committed and pushed to branch `claude` on instruction.

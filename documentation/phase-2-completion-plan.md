@@ -1,7 +1,7 @@
 # Phase 2 completion plan
 
 Recorded December 8, 2026, against baseline `2b484ea`.
-**Status: Steps 1–13 complete (55 of 56 criteria verified); Step 14 unstarted.**
+**Status: Phase 2 complete — all fourteen steps and 56 criteria verified; see the [closure record](phase-2-closure.md).**
 Thomas authorized establishing the [acceptance checklist](phase-2-acceptance-checklist.md).
 It defines 56 acceptance criteria (49 verified in Steps 2–11; 7 pending), per-kind
 actions/common fields, explorer/schema limits, evidence ownership and environmental
@@ -521,6 +521,23 @@ Primary source anchors:
     **Done when:** Phase 2 has a reviewable closure record comparable to Phase 1's,
     with implemented behavior, evidence and remaining outside-phase work unambiguous.
 
+    Completed December 14, 2026: P2-14d verified (56 of 56); Phase 2 is closed.
+    [phase-2-closure.md](phase-2-closure.md) contains:
+    - the requirement/evidence matrix for all fourteen groups;
+    - the retained evidence;
+    - the supported contract: dedicated forms, schema-generated forms, YAML-only advanced
+      fields, explorer eligibility and unsupported operations, plus limits and authorization;
+    - usage steps;
+    - the work that remains outside Phase 2.
+
+    README, loose ends, AGENTS, STATUS, the checklist and the automated map were reconciled.
+    Two stale in-app Help statements were corrected, and Help was regenerated with
+    `scripts/generate-help-guide.py`: the API explorer is no longer described as missing, and
+    the persistence note no longer points to a future step. No other application code
+    changed. No required item was deferred, and nothing is described as production, HA or
+    CSI qualification.
+    Evidence: [checklist Step 14 section](phase-2-acceptance-checklist.md#step-14-completion-evidence--december-14-2026).
+
 ## Boundaries and checkpoints
 
 Step 1 is complete through the linked acceptance contract; creating the earlier
@@ -543,4 +560,4 @@ No existing production-readiness finding is closed by Phase 2 functionality.
 Independent backup replication stays deferred and the validated monitoring backup
 schedule stays paused. Thomas subsequently authorized Step 2 implementation and validation. It changed
 shared read workspaces and reloaded the local test UI/idle API; it did not authorize
-managed workload/host/access changes, a live drill, commit or push. Step 4 was subsequently authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 5 was authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 6 was authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 7 was authorized and completed, then verified by an authorized Level 1 live dry run (Steps 2–7, nothing applied) and committed to branch `claude` on instruction (P2-06d live connectivity waits for Step 13). Step 8 was authorized and completed, then committed to branch `claude` on instruction. A later authorized Level 1 live dry run led to the guarded replace for ConfigMap/Secret form edits; that follow-up (Step 8b) was committed to branch `claude` on instruction (P2-07d live consumers wait for Step 13). Step 9 was authorized and completed (the explorer backend; no UI yet), then verified by an authorized Level 1 live dry run (nothing applied outside the owned temporary namespace) and committed to branch `claude` on instruction. Step 10 was authorized and completed (explorer UI and schema-driven editing), then verified by an authorized Level 1 live run that executed explorer changes on inert NetworkSets in the owned namespace, and committed and pushed to branch `claude` on instruction. Step 11 was authorized and completed (actions, logs, events, terminals and value-free apply rejections), then verified by an authorized Level 1 live run in an owned temporary namespace (which found and fixed two defects), and committed and pushed to branch `claude` on instruction. Step 12 was authorized and completed (criterion map, route-wide authorization tests and a combined browser runner; no application change, no live run), and committed and pushed to branch `claude` on instruction. Step 13 was authorized and completed (isolated live workload validation with a disposable hostPath PersistentVolume; two drift-check defects found and fixed), and committed and pushed to branch `claude` on instruction. Await Thomas's instruction before starting Step 14.
+managed workload/host/access changes, a live drill, commit or push. Step 4 was subsequently authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 5 was authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 6 was authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 7 was authorized and completed, then verified by an authorized Level 1 live dry run (Steps 2–7, nothing applied) and committed to branch `claude` on instruction (P2-06d live connectivity waits for Step 13). Step 8 was authorized and completed, then committed to branch `claude` on instruction. A later authorized Level 1 live dry run led to the guarded replace for ConfigMap/Secret form edits; that follow-up (Step 8b) was committed to branch `claude` on instruction (P2-07d live consumers wait for Step 13). Step 9 was authorized and completed (the explorer backend; no UI yet), then verified by an authorized Level 1 live dry run (nothing applied outside the owned temporary namespace) and committed to branch `claude` on instruction. Step 10 was authorized and completed (explorer UI and schema-driven editing), then verified by an authorized Level 1 live run that executed explorer changes on inert NetworkSets in the owned namespace, and committed and pushed to branch `claude` on instruction. Step 11 was authorized and completed (actions, logs, events, terminals and value-free apply rejections), then verified by an authorized Level 1 live run in an owned temporary namespace (which found and fixed two defects), and committed and pushed to branch `claude` on instruction. Step 12 was authorized and completed (criterion map, route-wide authorization tests and a combined browser runner; no application change, no live run), and committed and pushed to branch `claude` on instruction. Step 13 was authorized and completed (isolated live workload validation with a disposable hostPath PersistentVolume; two drift-check defects found and fixed), and committed and pushed to branch `claude` on instruction. Step 14 was authorized and completed (closure record; Phase 2 closed), and committed and pushed to branch `claude` on instruction. Await Thomas's instruction before any further work.
