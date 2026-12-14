@@ -2,7 +2,8 @@
 
 import { Boxes, CloudOff, Plus, Upload } from "lucide-react";
 import Link from "next/link";
-import { Fragment, type ReactNode } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Fragment, useEffect, useRef, type ReactNode } from "react";
 
 import { EmptyState, ErrorState } from "@/components/common/page";
 import { StatusPill } from "@/components/common/status";
@@ -86,6 +87,33 @@ export function PodStatusBadge({ status, problem, phase }: { status: string; pro
  * Renders children for the cluster chosen in the top-bar selector, or a picker when
  * none is selected. Pages like Nodes and Pods operate on this cluster.
  */
+/**
+ * ClusterScope for linkable pages: a ?cluster= link is honoured only when it names an authorized,
+ * connected cluster (a URL never grants access), and choosing another cluster in the top bar
+ * resets the URL to that cluster alone.
+ */
+export function LinkedClusterScope({ children }: { children: (clusterId: string) => ReactNode }) {
+  const search = useSearchParams();
+  const requested = search.get("cluster");
+  const clusters = useClusters();
+  const { clusterId: selected, setClusterId } = useSelectedCluster();
+  const router = useRouter();
+  const pathname = usePathname();
+  const previous = useRef<{ requested: string | null; selected: string | null; allowed: boolean } | null>(null);
+  const allowed = Boolean(clusters.data?.some((c) => c.id === requested && c.connected));
+  useEffect(() => {
+    const last = previous.current;
+    previous.current = { requested, selected, allowed };
+    if ((!last || last.requested !== requested || !last.selected || !last.allowed) && requested && allowed) {
+      setClusterId(requested);
+    } else if (last && last.selected !== selected && selected && selected !== requested) {
+      router.replace(`${pathname}?${new URLSearchParams({ cluster: selected })}`, { scroll: false });
+    }
+  }, [requested, selected, allowed, setClusterId, router, pathname]);
+  if (requested && !clusters.isLoading && !clusters.isError && !allowed) return <ErrorState title="Cluster not available" error={new Error("The linked cluster is not connected or is outside this access context.")} />;
+  return <ClusterScope>{children}</ClusterScope>;
+}
+
 export function ClusterScope({ children }: { children: (clusterId: string) => ReactNode }) {
   const clusters = useClusters();
   const canWrite = useCan("clusters.write");

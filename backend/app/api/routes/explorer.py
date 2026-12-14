@@ -98,6 +98,18 @@ def reveal(
     return service.reveal(principal, cluster_id, body)
 
 
+@router.post("/schema")
+def schema(
+    cluster_id: uuid.UUID,
+    body: Identity,
+    response: Response,
+    principal: Principal = Depends(get_principal),
+    service: Explorer = Depends(explorer_service),
+):
+    no_store(response)
+    return service.schema(principal, cluster_id, body)
+
+
 @router.post("/reviews")
 def review(
     cluster_id: uuid.UUID,

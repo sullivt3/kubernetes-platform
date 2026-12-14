@@ -61,8 +61,8 @@ def request_permission(request: HTTPConnection) -> str:
     if path.startswith("/search/resources"):
         return "clusters.read" if read else "clusters.write"
     if path.startswith("/clusters"):
-        if path.endswith("/reveal"):
-            return "secrets.reveal"
+        if path.endswith("/reveal") or path.endswith("/explorer/schema"):
+            return "secrets.reveal"  # the schema reveal is audited like other reveals
         return "clusters.read" if read else "clusters.write"
     if path.startswith("/credentials"):
         return "credentials.read" if read else "credentials.write"

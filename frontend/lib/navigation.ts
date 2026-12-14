@@ -83,6 +83,7 @@ export const NAVIGATION: NavSection[] = [
       { title: "Nodes", href: "/kubernetes/nodes", description: "Live node status, capacity, utilization, conditions and events." },
       { title: "Namespaces", href: "/kubernetes/namespaces", description: "Namespaces and the health of their pods." },
       { title: "Topology", href: "/kubernetes/topology", description: "Where pods run, by node." },
+      { title: "API explorer", href: "/kubernetes/explorer", description: "Discover every served API resource, inspect objects and make reviewed, schema-guided changes.", keywords: ["api", "resources", "discovery", "crd", "generic", "openapi", "schema"] },
     ],
   },
   {

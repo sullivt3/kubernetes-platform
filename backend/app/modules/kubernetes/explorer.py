@@ -76,6 +76,12 @@ READ_DEADLINE = 10.0
 OBJECT_BYTES = 2 * MiB
 MAX_DEPTH = 64
 REVIEW_LIFETIME = timedelta(minutes=5)
+SCHEMA_DOCUMENT_BYTES = 8 * MiB  # one group/version OpenAPI v3 document
+SCHEMA_RESULT_BYTES = 2 * MiB  # the resolved form schema returned to the browser
+SCHEMA_MAX_NODES = 20_000
+SCHEMA_MAX_DEPTH = 32
+SCHEMA_DESCRIPTION_CHARS = 300
+SCHEMA_UNSUPPORTED_LISTED = 200
 
 GROUP = r"^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
 VERSION = r"^[a-z][a-z0-9]{0,62}$"
@@ -594,6 +600,215 @@ def read_token(token: str | None, binding: str) -> tuple[int, str | None]:
     return value["n"], value["c"]
 
 
+# --------------------------------------------------------------------------- form schema
+
+# Keywords a generated form understands. Anything else is dropped, never guessed at.
+SCHEMA_KEEP = {
+    "type",
+    "format",
+    "required",
+    "nullable",
+    "minimum",
+    "maximum",
+    "exclusiveMinimum",
+    "exclusiveMaximum",
+    "multipleOf",
+    "minLength",
+    "maxLength",
+    "pattern",
+    "minItems",
+    "maxItems",
+    "uniqueItems",
+    "minProperties",
+    "maxProperties",
+    "x-kubernetes-int-or-string",
+    "x-kubernetes-list-type",
+    "x-kubernetes-list-map-keys",
+    "x-kubernetes-map-type",
+}
+SCHEMA_TYPES = {"object", "array", "string", "integer", "number", "boolean"}
+SCALAR_TYPES = {"string", "integer", "number", "boolean"}
+UNION_KEYS = ("anyOf", "oneOf", "allOf", "not")
+# Values a schema author wrote that may be environment-specific; a form must not suggest them.
+SCHEMA_WITHHELD = ("default", "example", "examples")
+FORM_METADATA: Obj = {
+    "type": "object",
+    "required": ["name"],
+    "x-kplatform-metadata": True,
+    "properties": {
+        "name": {"type": "string", "maxLength": 253},
+        "namespace": {"type": "string", "maxLength": 63},
+        "labels": {"type": "object", "additionalProperties": {"type": "string"}},
+        "annotations": {"type": "object", "additionalProperties": {"type": "string"}},
+    },
+}
+
+
+class SchemaTooLarge(Exception):
+    pass
+
+
+def schema_for_kind(document: Obj, group: str, version: str, kind: str) -> tuple[str, Obj] | None:
+    schemas = (document.get("components") or {}).get("schemas")
+    if not isinstance(schemas, dict):
+        return None
+    for name, node in list(schemas.items())[:5000]:
+        gvks = node.get("x-kubernetes-group-version-kind") if isinstance(node, dict) else None
+        for gvk in gvks if isinstance(gvks, list) else []:
+            if isinstance(gvk, dict) and (gvk.get("group"), gvk.get("version"), gvk.get("kind")) == (
+                group,
+                version,
+                kind,
+            ):
+                return str(name), node
+    return None
+
+
+def form_schema(root: Obj, components: Obj | None = None) -> Obj:
+    """Resolve one bounded, form-ready schema; explicit markers replace what a form cannot express.
+
+    ``$ref`` targets are inlined from ``components`` (OpenAPI v3 documents only); a reference
+    back into its own chain becomes ``x-kplatform-unsupported: recursive`` rather than an
+    endless or silently truncated form. Defaults, examples and CEL expressions are withheld.
+    """
+    nodes = [0]
+    unsupported: list[Obj] = []
+    withheld = {"defaults": 0, "examples": 0, "validation_rules": 0}
+
+    def mark(path: str, reason: str, description: Any = None) -> Obj:
+        if len(unsupported) < SCHEMA_UNSUPPORTED_LISTED:
+            unsupported.append({"path": path, "reason": reason})
+        out: Obj = {"x-kplatform-unsupported": reason}
+        if isinstance(description, str) and description:
+            out["description"] = description[:SCHEMA_DESCRIPTION_CHARS]
+        return out
+
+    def deref(node: Obj, chain: tuple[str, ...]) -> tuple[Obj, tuple[str, ...]] | str:
+        # Kubernetes wraps references with siblings as allOf: [{$ref}] next to description/default.
+        ref = node.get("$ref")
+        wrapped = node.get("allOf")
+        if (
+            ref is None
+            and isinstance(wrapped, list)
+            and len(wrapped) == 1
+            and isinstance(wrapped[0], dict)
+            and set(wrapped[0]) == {"$ref"}
+        ):
+            ref = wrapped[0]["$ref"]
+            node = {k: v for k, v in node.items() if k != "allOf"}
+        if ref is None:
+            return node, chain
+        prefix = "#/components/schemas/"
+        if not isinstance(ref, str) or not ref.startswith(prefix) or components is None:
+            return "unresolved_reference"
+        name = ref[len(prefix) :]
+        if name in chain:
+            return "recursive"
+        target = components.get(name)
+        if not isinstance(target, dict):
+            return "unresolved_reference"
+        merged = {**target, **{k: v for k, v in node.items() if k != "$ref"}}
+        return deref(merged, (*chain, name))
+
+    def visit(raw: Any, path: str, depth: int, chain: tuple[str, ...]) -> Obj:
+        nodes[0] += 1
+        if nodes[0] > SCHEMA_MAX_NODES:
+            raise SchemaTooLarge
+        if not isinstance(raw, dict):
+            return mark(path, "invalid")
+        resolved = deref(raw, chain)
+        if isinstance(resolved, str):
+            return mark(path, resolved, raw.get("description"))
+        node, chain = resolved
+        description = node.get("description")
+        for key in SCHEMA_WITHHELD:
+            if key in node:
+                withheld["defaults" if key == "default" else "examples"] += 1
+        if depth > SCHEMA_MAX_DEPTH:
+            return mark(path, "depth_limit", description)
+        out: Obj = {k: node[k] for k in SCHEMA_KEEP if k in node}
+        if isinstance(description, str) and description:
+            out["description"] = description[:SCHEMA_DESCRIPTION_CHARS]
+        rules = node.get("x-kubernetes-validations")
+        if isinstance(rules, list) and rules:
+            withheld["validation_rules"] += len(rules)
+            out["x-kplatform-validation-rules"] = len(rules)
+        if node.get("x-kubernetes-int-or-string") is True or node.get("format") == "int-or-string":
+            # CRDs spell this as anyOf integer|string; built-in OpenAPI as format: int-or-string.
+            out.pop("type", None)
+            out.pop("format", None)
+            out["x-kubernetes-int-or-string"] = True
+            return out
+        unions = [k for k in UNION_KEYS if k in node]
+        if unions:
+            branches = node.get("anyOf") if unions == ["anyOf"] else node.get("oneOf") if unions == ["oneOf"] else None
+            scalars = (
+                [b.get("type") for b in branches]
+                if isinstance(branches, list)
+                and branches
+                and all(isinstance(b, dict) and set(b) <= {"type", "format"} for b in branches)
+                else []
+            )
+            if scalars and all(t in SCALAR_TYPES for t in scalars) and "type" not in node:
+                out["x-kplatform-scalar-union"] = sorted(set(scalars))
+                return out
+            return mark(path, "union", description)
+        if node.get("x-kubernetes-embedded-resource") is True:
+            return mark(path, "embedded_resource", description)
+        kind = node.get("type")
+        if kind is not None and kind not in SCHEMA_TYPES:
+            return mark(path, "unknown_type", description)
+        if "enum" in node:
+            values = node["enum"]
+            if not isinstance(values, list) or not all(
+                v is None or isinstance(v, (str, int, float, bool)) for v in values
+            ):
+                return mark(path, "enum_values", description)
+            out["enum"] = values[:500]
+        props = node.get("properties")
+        additional = node.get("additionalProperties")
+        preserve = node.get("x-kubernetes-preserve-unknown-fields") is True
+        if kind is None and not props and not isinstance(node.get("items"), dict):
+            return mark(path, "preserve_unknown" if preserve else "untyped", description)
+        if kind == "object" or props:
+            out["type"] = "object"
+            if isinstance(props, dict):
+                out["properties"] = {
+                    str(key): visit(child, f"{path}.{key}", depth + 1, chain) for key, child in props.items()
+                }
+            if isinstance(additional, dict):
+                out["additionalProperties"] = visit(additional, path + "{}", depth + 1, chain)
+            elif additional is True or (preserve and not props):
+                return mark(path, "preserve_unknown", description)
+            elif components is not None and not props:
+                # Built-in OpenAPI objects without properties (RawExtension, FieldsV1) hold arbitrary
+                # content; a CRD's structural schema instead prunes such an object to {}.
+                return mark(path, "free_form", description)
+            if preserve:
+                out["x-kplatform-preserves-unknown"] = True  # extra keys are kept as-is
+        elif kind == "array":
+            child = node.get("items")
+            if not isinstance(child, dict):
+                return mark(path, "array_items", description)
+            out["items"] = visit(child, path + "[]", depth + 1, chain)
+        return out
+
+    if isinstance(root, dict) and isinstance(root.get("properties"), dict):
+        # Status is never written here and metadata uses a fixed editable subset: skip both subtrees.
+        body = {k: v for k, v in root["properties"].items() if k not in {"status", "metadata", "apiVersion", "kind"}}
+        root = {**root, "properties": body}
+    top = visit(root, "$", 0, ())
+    if top.get("type") == "object":
+        top["properties"] = {
+            "apiVersion": {"type": "string", "x-kplatform-fixed": True},
+            "kind": {"type": "string", "x-kplatform-fixed": True},
+            "metadata": FORM_METADATA,
+            **(top.get("properties") or {}),
+        }
+        top["required"] = sorted({*[r for r in top.get("required") or [] if r != "status"], "metadata"})
+    return {"schema": top, "unsupported": unsupported, "withheld": withheld, "nodes": nodes[0]}
+
+
 # --------------------------------------------------------------------------- service
 
 
@@ -799,6 +1014,87 @@ class Explorer:
             "uid": meta.get("uid"),
             "resource_version": meta.get("resourceVersion"),
         }
+
+    def schema(self, principal: Any, cluster_id: uuid.UUID, ident: Identity) -> Obj:
+        """Audited, bounded form schema for one descriptor; never a falsely complete form.
+
+        ``status`` is ``available`` (a form may be generated, with ``unsupported`` paths that
+        stay YAML-only), ``missing`` (no published schema) or ``unavailable`` (the source could
+        not be read within limits). Only ``available`` carries a schema.
+        """
+        require(principal, "secrets.reveal")
+        _cluster, api, d = self._descriptor(principal, cluster_id, ident)
+        result: Obj = {
+            "group_version": d["group_version"],
+            "resource": d["resource"],
+            "kind": d["kind"],
+            "source": "crd" if d["source"] == "crd" else "openapi_v3",
+            "status": "missing",
+            "reason": None,
+            "schema": None,
+            "unsupported": [],
+            "withheld": {"defaults": 0, "examples": 0, "validation_rules": 0},
+            "limits": {
+                "document_bytes": SCHEMA_DOCUMENT_BYTES,
+                "result_bytes": SCHEMA_RESULT_BYTES,
+                "nodes": SCHEMA_MAX_NODES,
+                "depth": SCHEMA_MAX_DEPTH,
+            },
+        }
+        root: Obj | None = None
+        components: Obj | None = None
+        if d["source"] == "crd" and d["crd"]:
+            _definition, selected, *_ = cr.resolve(api, d["crd"]["name"], d["version"], served=False)
+            found = (selected.get("schema") or {}).get("openAPIV3Schema")
+            root = found if isinstance(found, dict) and found else None
+            if root is None:
+                result["reason"] = "This CRD version publishes no OpenAPI schema"
+        else:
+            path = "/openapi/v3/" + group_path(d["group"], d["version"]).lstrip("/")
+            document, reason = fetch(api, Budget(), path, SCHEMA_DOCUMENT_BYTES)
+            if document is None:
+                result["status"] = "missing" if reason == "removed" else "unavailable"
+                result["reason"] = {
+                    "removed": "The cluster publishes no OpenAPI v3 document for this group/version",
+                    "forbidden": "Kubernetes denied reading the OpenAPI v3 document",
+                    "too_large": "The OpenAPI v3 document exceeds the explorer's 8 MiB limit",
+                }.get(reason, f"The OpenAPI v3 document could not be read ({reason})")
+            else:
+                found_kind = schema_for_kind(document, d["group"], d["version"], d["kind"])
+                if found_kind is None:
+                    result["reason"] = "The OpenAPI v3 document does not describe this kind"
+                else:
+                    root = found_kind[1]
+                    components = (document.get("components") or {}).get("schemas")
+        if root is not None:
+            try:
+                resolved = form_schema(root, components)
+            except SchemaTooLarge:
+                resolved = None
+            size = len(json.dumps(resolved["schema"], separators=(",", ":"))) if resolved else 0
+            if resolved is None or size > SCHEMA_RESULT_BYTES:
+                result["status"] = "unavailable"
+                result["reason"] = "The schema exceeds the generated-form limits; use the reviewed YAML editor"
+            elif resolved["schema"].get("type") != "object" or resolved["schema"].get("x-kplatform-unsupported"):
+                result["status"] = "unavailable"
+                result["reason"] = "The schema is not a structural object schema; use the reviewed YAML editor"
+            else:
+                result.update(
+                    status="available",
+                    schema=resolved["schema"],
+                    unsupported=resolved["unsupported"],
+                    withheld=resolved["withheld"],
+                )
+        audit.record(
+            self.session,
+            principal=principal,
+            action="explorer.schema",
+            resource_type="kubernetes.dynamic_resource_schema",
+            resource_id=f"{cluster_id}/{d['group_version']}/{d['resource']}",
+            details={"kind": d["kind"], "status": result["status"], "source": result["source"]},
+        )
+        self.session.commit()
+        return result
 
     # ---------------------------------------------------------------- mutations
 

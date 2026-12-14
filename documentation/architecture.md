@@ -382,7 +382,16 @@ All node changes are audited (`node.cordon`, `node.labels`, `node.taints`, `node
   Reads are metadata-only, with an audited reveal (never Secrets); registry kinds show the same YAML as their workload
   view. Mutations reuse `reviews.parse`, `reviews.request`, the connection stamp and the CRD definition stamp, and store
   encrypted five-minute reviews in `custom_resource_reviews` (category `explorer`). Eligibility is fail-closed: the
-  workload-apply writable set (not Secrets/Namespaces) and served, established CRD instances only. The UI is Step 10.
+  workload-apply writable set (not Secrets/Namespaces) and served, established CRD instances only. `form_schema`
+  resolves an audited, bounded form schema (CRD definition or built-in OpenAPI v3 with inlined `$ref`s). Defaults,
+  examples and CEL rules are withheld, and recursive, union and free-form nodes are marked unsupported.
+- **API explorer UI** (`frontend/features/explorer/`, route `/kubernetes/explorer`, Phase 2 Step 10): catalog
+  workspace with URL identity (type, namespace, filter, UID-pinned object, tab) and retained selections that are never
+  switched. `schema-model.ts` is a pure form model that edits the parsed manifest in place, so undescribed fields are
+  kept, and uses YAML 1.1 like the server's PyYAML. It refuses unsafe conversions. `schema-form.tsx` renders generated
+  controls lazily, and `change-panel.tsx` binds create/edit/merge-patch/delete to the Step 9 reviews.
+  `LinkedClusterScope` (shared with the workload lists) honours `?cluster=` links only for authorized, connected
+  clusters.
 
 ## Orchestration engine
 

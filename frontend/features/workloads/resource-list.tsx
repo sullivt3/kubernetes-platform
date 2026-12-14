@@ -2,20 +2,19 @@
 
 import { FileCode, Plus } from "lucide-react";
 import Link from "next/link";
-import { startTransition, useEffect, useOptimistic, useRef } from "react";
+import { startTransition, useOptimistic } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useSelectedCluster } from "@/components/layout/cluster-context";
 import { InventoryNotice } from "@/features/kubernetes/inventory-controls";
 import { workspaceState, updateWorkspace, workloadHref } from "./workspace-state";
 
-import { EmptyState, ErrorState, PageHeader, TableSkeleton } from "@/components/common/page";
+import { EmptyState, PageHeader, TableSkeleton } from "@/components/common/page";
 import { useCan } from "@/components/providers/auth";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { ClusterScope, LiveError } from "@/features/kubernetes/shared";
+import { LinkedClusterScope, LiveError } from "@/features/kubernetes/shared";
 import { ApiError } from "@/lib/api/client";
 import { useClusters } from "@/lib/api/hooks";
 import { useClusterNamespaces } from "@/lib/api/kube";
@@ -138,34 +137,16 @@ function ScopedTitle({ clusterId, kind }: { clusterId: string; kind: ResourceKin
 }
 
 export function ResourcePage({ kind }: { kind: ResourceKind }) {
-  const search = useSearchParams();
-  const requested = search.get("cluster");
-  const clusters = useClusters();
-  const { clusterId: selected, setClusterId } = useSelectedCluster();
-  const router = useRouter();
-  const pathname = usePathname();
-  const previous = useRef<{ requested: string | null; selected: string | null; allowed: boolean } | null>(null);
-  const allowed = Boolean(clusters.data?.some((c) => c.id === requested && c.connected));
-  useEffect(() => {
-    const last = previous.current;
-    previous.current = { requested, selected, allowed };
-    if ((!last || last.requested !== requested || !last.selected || !last.allowed) && requested && allowed) {
-      setClusterId(requested);
-    } else if (last && last.selected !== selected && selected && selected !== requested) {
-      router.replace(`${pathname}?${new URLSearchParams({ cluster: selected })}`, { scroll: false });
-    }
-  }, [requested, selected, allowed, setClusterId, router, pathname]);
-  if (requested && !clusters.isLoading && !clusters.isError && !allowed) return <ErrorState title="Cluster not available" error={new Error("The linked cluster is not connected or is outside this access context.")} />;
   return (
     <div className="space-y-6">
-      <ClusterScope>
+      <LinkedClusterScope>
         {(clusterId) => (
           <>
             <ScopedTitle clusterId={clusterId} kind={kind} />
             <ResourceTable clusterId={clusterId} kind={kind} />
           </>
         )}
-      </ClusterScope>
+      </LinkedClusterScope>
     </div>
   );
 }

@@ -461,10 +461,10 @@ before using removal. Accepted results report establishment/deletion separately.
 Definition review payloads share migration `0014` encrypted storage; instance and
 definition execution routes cannot consume one another's reviews.
 
-### Generic API-resource explorer (Phase 2 Step 9)
+### Generic API-resource explorer (Phase 2 Steps 9–10)
 
 All paths below are relative to `/clusters/{id}/explorer` and respect organization/project
-scope. Reads require `clusters.read`, `/reveal` requires `secrets.reveal`, and reviews and
+scope. Reads require `clusters.read`, `/reveal` and `/schema` require `secrets.reveal`, and reviews and
 execution require `clusters.write`. Browser writes require CSRF protection. No migration:
 reviews use the existing encrypted review table with their own category. Every path
 component is validated against discovered data; there is no URL, subresource, status, scale,
@@ -476,6 +476,7 @@ exec or proxy forwarding.
 | GET | `/resources` | `group` (empty for core), `version`, `resource`, optional `namespace`, `limit` (1–500, default 100), `continue_token`. Metadata-only rows (identity, conditions, label count, controller owner). `coverage` reports returned/seen counts, Kubernetes' remaining count, completeness and truncation. Continuations are bound to the list and stop at 2,000 objects. |
 | GET | `/resource` | Target by `group`, `version`, `resource`, `name`, optional `namespace` and `expected_uid`. Metadata and policy. Kinds the workload registry already shows include their edit YAML (never Secrets). Other content is withheld. |
 | POST | `/reveal` | Audited full YAML and edit YAML for one object (never Secrets: use the Secret reveal). |
+| POST | `/schema` | `{group, version, resource}`. Audited (`explorer.schema`) form schema for the UI's generated form. `status` is `available`, `missing` (no published schema, or the document does not describe the kind) or `unavailable` (denied, too large, over the limits or not a structural object), with a `reason`; only `available` carries `schema`. CRDs use the definition's version schema. Built-ins use `/openapi/v3/api/v1` or `/openapi/v3/apis/<group>/<version>`, matched by `x-kubernetes-group-version-kind`, with `$ref`s inlined. `status` is removed. Metadata is limited to name, namespace, labels and annotations; apiVersion and kind are fixed. Defaults, examples and CEL rules are removed and only counted in `withheld`. Recursive, union, embedded, free-form or preserved-unknown, untyped and too-deep nodes become `x-kplatform-unsupported` markers, listed in `unsupported` (at most 200). Ceilings: 8 MiB source document, 2 MiB result, 20,000 nodes and 32 levels. |
 | POST | `/reviews` | `{group, version, resource, namespace?, name, action, manifest?, patch?, expected_uid?, expected_resource_version?, acknowledge_controller?}`. `action` is `create`, `update` (guarded replace with the reviewed resourceVersion), `merge_patch` (JSON merge patch carrying uid/resourceVersion preconditions) or `delete` (uid/resourceVersion preconditions). Server dry run; encrypted, author-bound five-minute review; field paths only. |
 | POST | `/execute` | `{review_id, confirm: object_name}`. Rechecks the connection, live discovery, the CRD definition, the target's uid/resourceVersion and the dry-run result, then writes once. A repeated call returns the recorded result; an interrupted attempt must be reviewed again. |
 

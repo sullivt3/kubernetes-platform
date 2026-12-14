@@ -137,7 +137,12 @@ query parameter, so a query-only "dry run" really deletes. The Step 9 live dry r
 this in the explorer's delete review, where it deleted only the driver's own fixture.
 The CRD and definition services already followed the rule, and the test fake now enforces
 it.
-See [api.md](api.md#generic-api-resource-explorer-phase-2-step-9).
+See [api.md](api.md#generic-api-resource-explorer-phase-2-steps-910).
+
+**Step 10 explorer UI.** The browser sends review requests and confirmations exactly as above. A review is bound to
+the exact request body and controller acknowledgement: any later edit, or expiry, marks it stale and the confirm
+button disappears until a new review. The generated form writes YAML 1.1 so the server's PyYAML reads the same
+values, and it never fills in defaults.
 
 ## Direct action preconditions
 

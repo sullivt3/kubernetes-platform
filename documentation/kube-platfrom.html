@@ -314,6 +314,9 @@ svg { width: 100%; height: auto; margin: 12px 0; }
 <section id="crds"><div class="eyebrow">14 · Extensible APIs</div><h1>CRDs, migration<br>and conversion</h1>
 <h2>Discover and manage custom resources</h2>
 <p>The custom resource interface discovers installed definitions and supports reviewed instance CRUD. Guarded definition lifecycle applies to definitions installed through the platform. Existing third-party operators remain owned by their normal installation process; discovery does not grant permission to rewrite their schema or delete their data.</p>
+<h2>Explore every API resource</h2>
+<p><b>Kubernetes → API explorer</b> lists every type the cluster serves, including built-in, aggregated and custom ones. It shows each type's scope, verbs and schema coverage, and lists objects in pages of 100, up to 2,000 per list. A partial catalog names the source that failed. A linked type missing from the catalog stays selected and is labelled; the explorer never switches to another version for you. Object content needs an audited reveal, and Secrets stay in their own view.</p>
+<p>Changes are allowed only for the workload kinds and served CRD instances. Each change goes through a server dry-run review, then you confirm by typing the object's name. The generated form is built from the schema through an audited reveal. It pre-fills only identity: defaults and examples are withheld. Fields the form cannot express stay YAML-only, and fields the schema does not describe are kept unchanged. If a type has no schema, you edit reviewed YAML instead.</p>
 <h2>Understand three different changes</h2>
 <table><thead><tr><th>Change</th><th>What it means</th><th>What it does not establish</th></tr></thead><tbody>
 <tr><td>CRD schema/version configuration</td><td>Declares versions, validation and which version is used for storage.</td><td>That existing persisted instances have all been rewritten.</td></tr>

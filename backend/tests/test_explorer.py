@@ -563,6 +563,7 @@ def test_viewer_operator_and_project_scope(identity: IdentityHarness, resources)
         assert widgets["policy"]["mutations"]["reason"] == "Changes require cluster write permission"
         assert identity.client.get(base + "/resource", headers=headers, params=lease).status_code == 200
         assert identity.client.post(base + "/reveal", headers=headers, json=lease).status_code == 403
+        assert identity.client.post(base + "/schema", headers=headers, json=ident()).status_code == 403
         body = {**ident(), "namespace": "default", "name": "proof", "action": "delete"}
         assert identity.client.post(base + "/reviews", headers=headers, json=body).status_code == 403
         with get_session_factory()() as session:
@@ -623,3 +624,133 @@ def test_discovery_concurrency_and_object_size_and_nesting_limits(env, monkeypat
     ).encode()
     deep = client.get(base + "/resource", params={**lease, "name": "deep"})
     assert deep.status_code == 409 and "nested too deeply" in deep.text
+
+
+# --------------------------------------------------------------------------- form schema
+
+
+LEASE_DOCUMENT = {
+    "components": {
+        "schemas": {
+            "io.k8s.api.coordination.v1.Lease": {
+                "type": "object",
+                "x-kubernetes-group-version-kind": [{"group": "coordination.k8s.io", "version": "v1", "kind": "Lease"}],
+                "properties": {
+                    "apiVersion": {"type": "string"},
+                    "kind": {"type": "string"},
+                    "metadata": {"allOf": [{"$ref": "#/components/schemas/io.k8s.meta.ObjectMeta"}]},
+                    "spec": {"allOf": [{"$ref": "#/components/schemas/io.k8s.api.coordination.v1.LeaseSpec"}]},
+                    "status": {"type": "object", "properties": {"noise": {"type": "string"}}},
+                },
+            },
+            "io.k8s.api.coordination.v1.LeaseSpec": {
+                "type": "object",
+                "required": ["holderIdentity"],
+                "properties": {
+                    "holderIdentity": {"type": "string", "default": SENTINEL, "example": SENTINEL},
+                    "leaseDurationSeconds": {"type": "integer", "format": "int32", "minimum": 1},
+                    "strategy": {"type": "string", "enum": ["Fixed", "Rolling"]},
+                    "port": {"x-kubernetes-int-or-string": True, "anyOf": [{"type": "integer"}, {"type": "string"}]},
+                    "amount": {"oneOf": [{"type": "string"}, {"type": "number"}]},
+                    "targetPort": {"type": "string", "format": "int-or-string"},
+                    "raw": {"type": "object"},
+                    "choice": {"oneOf": [{"type": "object", "properties": {"a": {"type": "string"}}}]},
+                    "extra": {"type": "object", "x-kubernetes-preserve-unknown-fields": True},
+                    "template": {"type": "object", "x-kubernetes-embedded-resource": True},
+                    "tags": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
+                    "weights": {"type": "object", "additionalProperties": {"type": "integer"}},
+                    "self": {"allOf": [{"$ref": "#/components/schemas/io.k8s.api.coordination.v1.LeaseSpec"}]},
+                    "guarded": {
+                        "type": "string",
+                        "x-kubernetes-validations": [{"rule": f"self != '{SENTINEL}'", "message": SENTINEL}],
+                    },
+                },
+            },
+            "io.k8s.meta.ObjectMeta": {"type": "object", "properties": {"managedFields": {"type": "array"}}},
+        }
+    }
+}
+
+
+def test_form_schema_inlines_references_marks_unsupported_and_withholds_values():
+    root = LEASE_DOCUMENT["components"]["schemas"]["io.k8s.api.coordination.v1.Lease"]
+    out = ex.form_schema(root, LEASE_DOCUMENT["components"]["schemas"])
+    schema, text = out["schema"], json.dumps(out)
+    assert SENTINEL not in text  # defaults, examples and CEL rules/messages never leave the server
+    assert out["withheld"] == {"defaults": 1, "examples": 1, "validation_rules": 1}
+    props = schema["properties"]
+    assert "status" not in props and props["metadata"] == ex.FORM_METADATA
+    assert props["apiVersion"]["x-kplatform-fixed"] and "metadata" in schema["required"]
+    spec = props["spec"]
+    assert spec["required"] == ["holderIdentity"]
+    fields = spec["properties"]
+    assert fields["leaseDurationSeconds"] == {"type": "integer", "format": "int32", "minimum": 1}
+    assert fields["strategy"]["enum"] == ["Fixed", "Rolling"]
+    assert fields["port"] == {"x-kubernetes-int-or-string": True}
+    assert fields["amount"]["x-kplatform-scalar-union"] == ["number", "string"]
+    assert fields["targetPort"] == {"x-kubernetes-int-or-string": True}
+    assert fields["tags"] == {"type": "array", "maxItems": 4, "items": {"type": "string"}}
+    assert fields["weights"]["additionalProperties"] == {"type": "integer"}
+    assert fields["guarded"]["x-kplatform-validation-rules"] == 1
+    reasons = {u["path"]: u["reason"] for u in out["unsupported"]}
+    assert reasons == {
+        "$.spec.choice": "union",
+        "$.spec.extra": "preserve_unknown",
+        "$.spec.template": "embedded_resource",
+        "$.spec.self": "recursive",
+        "$.spec.raw": "free_form",
+    }
+    assert fields["self"] == {"x-kplatform-unsupported": "recursive"}
+
+
+def test_form_schema_bounds_nodes_and_depth(monkeypatch):
+    deep: dict = {"type": "string"}
+    for _ in range(ex.SCHEMA_MAX_DEPTH + 3):
+        deep = {"type": "object", "properties": {"x": deep}}
+    out = ex.form_schema({"type": "object", "properties": {"spec": deep}})
+    assert out["unsupported"] and out["unsupported"][0]["reason"] == "depth_limit"
+    monkeypatch.setattr(ex, "SCHEMA_MAX_NODES", 10)
+    wide = {"type": "object", "properties": {f"f{i}": {"type": "string"} for i in range(20)}}
+    with pytest.raises(ex.SchemaTooLarge):
+        ex.form_schema({"type": "object", "properties": {"spec": wide}})
+
+
+def test_schema_endpoint_sources_states_and_audit(env):
+    client, base, store = env
+    lease = ident("leases", group="coordination.k8s.io")
+    store.bodies["/openapi/v3/apis/coordination.k8s.io/v1"] = json.dumps(LEASE_DOCUMENT).encode()
+    response = client.post(base + "/schema", json=lease)
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    body = response.json()
+    assert body["status"] == "available" and body["source"] == "openapi_v3" and SENTINEL not in response.text
+    assert body["schema"]["properties"]["spec"]["required"] == ["holderIdentity"]
+    assert {u["path"] for u in body["unsupported"]} >= {"$.spec.self", "$.spec.choice"}
+
+    # The CRD schema comes from the definition; a schema-less version is missing, never a full form.
+    crd = client.post(base + "/schema", json=ident())
+    assert crd.json()["status"] == "available" and crd.json()["source"] == "crd"
+    assert set(crd.json()["schema"]["properties"]) == {"apiVersion", "kind", "metadata"}
+    definition = store.objects["/apis/apiextensions.k8s.io/v1/customresourcedefinitions/widgets." + GROUP]
+    definition["spec"]["versions"][0].pop("schema")
+    missing = client.post(base + "/schema", json=ident()).json()
+    assert missing["status"] == "missing" and missing["schema"] is None
+
+    # No published document, a denied read, an oversized document, a kind not described.
+    apps = ident("deployments", group="apps")
+    store.failures["/openapi/v3/apis/apps/v1"] = 404
+    assert client.post(base + "/schema", json=apps).json()["status"] == "missing"
+    store.failures["/openapi/v3/apis/apps/v1"] = 403
+    denied = client.post(base + "/schema", json=apps).json()
+    assert denied["status"] == "unavailable" and "denied" in denied["reason"] and SENTINEL not in json.dumps(denied)
+    del store.failures["/openapi/v3/apis/apps/v1"]
+    store.bodies["/openapi/v3/apis/apps/v1"] = json.dumps({"components": {"schemas": {}}}).encode()
+    absent = client.post(base + "/schema", json=apps).json()
+    assert absent["status"] == "missing" and "does not describe" in absent["reason"]
+    store.bodies["/openapi/v3/apis/apps/v1"] = b" " * (ex.SCHEMA_DOCUMENT_BYTES + 1)
+    assert client.post(base + "/schema", json=apps).json()["status"] == "unavailable"
+
+    # Unknown descriptors are refused before any schema read.
+    assert client.post(base + "/schema", json=ident("gadgets")).status_code == 404
+    with get_session_factory()() as session:
+        events = session.scalars(select(AuditEvent).where(AuditEvent.action == "explorer.schema")).all()
+        assert len(events) == 7 and SENTINEL not in json.dumps([e.details for e in events])

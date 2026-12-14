@@ -1,14 +1,14 @@
 # Phase 2 completion plan
 
 Recorded December 8, 2026, against baseline `2b484ea`.
-**Status: Steps 1–9 complete (live criteria P2-04d, P2-06d and P2-07d wait for Step 13); Steps 10–14 unstarted.**
+**Status: Steps 1–10 complete (live criteria P2-04d, P2-06d and P2-07d wait for Step 13); Steps 11–14 unstarted.**
 Thomas authorized establishing the [acceptance checklist](phase-2-acceptance-checklist.md).
-It defines 56 acceptance criteria (29 verified in Steps 2–9; 27 pending), per-kind
+It defines 56 acceptance criteria (33 verified in Steps 2–10; 23 pending), per-kind
 actions/common fields, explorer/schema limits, evidence ownership and environmental
 gates. No application
 implementation or live validation was performed in Step 1. Phase 1 remains closed
 within its [documented contract](phase-1-closure.md). Do not restart the project,
-replace its resource-management architecture or begin Step 10 automatically.
+replace its resource-management architecture or begin Step 11 automatically.
 Step 2 implementation and bounded evidence are recorded in
 [core resource workspaces](phase-2-workspaces.md); Step 3 is recorded in
 [reviewed mutations](phase-2-mutations.md); Step 4–8 evidence is in the
@@ -334,7 +334,29 @@ Primary source anchors:
    **Done when:** the catalog and declared dynamic operations are bounded, scoped
    and policy checked, including resources absent from the dedicated kind registry.
 
-10. **Build the explorer UI and schema-driven editing**
+10. **Build the explorer UI and schema-driven editing — complete**
+
+    Completed December 10, 2026: P2-09a–09c verified; P2-09d verified live on December 14. **Kubernetes → API explorer** lists
+    the catalog with its coverage, partial sources and cache age, and supports search and
+    type selection. URL identity covers the type, namespace, filter and a UID-pinned
+    object, with Back/Forward history. A selection missing from the catalog is kept and
+    explained, never switched. Lists load in pages up to the server ceiling, with
+    distinct empty, denied, removed and last-known states. Details show owner links,
+    audited reveal, and review-bound create/edit/merge-patch/delete with controller
+    acknowledgement. A new audited schema endpoint returns a bounded, form-ready schema:
+    CRD definitions, or built-in OpenAPI v3 with inlined references, with defaults,
+    examples and CEL rules withheld. Recursive, union and free-form nodes are marked
+    YAML-only. The generated form covers objects, maps, arrays, scalars, enums,
+    integer-or-string, required, nullable and optional fields, and declared constraints,
+    and pre-fills nothing beyond identity. It edits the manifest itself, so undescribed
+    fields are kept, and it uses YAML 1.1 like the server's PyYAML. Missing or
+    unavailable schemas and unsafe conversions stay in reviewed YAML with the reason.
+    Evidence: 23 backend explorer tests, 16 new Vitest tests, a two-role browser fixture
+    runner and green Phase 2 regressions. An authorized Level 1 live run on December 14
+    executed create, edit, merge patch and delete on inert NetworkSets in the owned
+    namespace, through the API and the browser form, and confirmed the live schemas fit the
+    limits. It found two UI defects, both fixed: a stale resourceVersion after an executed
+    change, and the create-button label plus an Unset button on fixed fields.
 
     Provide group/version/kind selection, cluster/namespace scope, bounded tables,
     detail/owner navigation and visible API/schema/permission coverage. Retain
@@ -461,4 +483,4 @@ No existing production-readiness finding is closed by Phase 2 functionality.
 Independent backup replication stays deferred and the validated monitoring backup
 schedule stays paused. Thomas subsequently authorized Step 2 implementation and validation. It changed
 shared read workspaces and reloaded the local test UI/idle API; it did not authorize
-managed workload/host/access changes, a live drill, commit or push. Step 4 was subsequently authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 5 was authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 6 was authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 7 was authorized and completed, then verified by an authorized Level 1 live dry run (Steps 2–7, nothing applied) and committed to branch `claude` on instruction (P2-06d live connectivity waits for Step 13). Step 8 was authorized and completed, then committed to branch `claude` on instruction. A later authorized Level 1 live dry run led to the guarded replace for ConfigMap/Secret form edits; that follow-up (Step 8b) was committed to branch `claude` on instruction (P2-07d live consumers wait for Step 13). Step 9 was authorized and completed (the explorer backend; no UI yet), then verified by an authorized Level 1 live dry run (nothing applied outside the owned temporary namespace) and committed to branch `claude` on instruction. Await Thomas's instruction before starting Step 10.
+managed workload/host/access changes, a live drill, commit or push. Step 4 was subsequently authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 5 was authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 6 was authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 7 was authorized and completed, then verified by an authorized Level 1 live dry run (Steps 2–7, nothing applied) and committed to branch `claude` on instruction (P2-06d live connectivity waits for Step 13). Step 8 was authorized and completed, then committed to branch `claude` on instruction. A later authorized Level 1 live dry run led to the guarded replace for ConfigMap/Secret form edits; that follow-up (Step 8b) was committed to branch `claude` on instruction (P2-07d live consumers wait for Step 13). Step 9 was authorized and completed (the explorer backend; no UI yet), then verified by an authorized Level 1 live dry run (nothing applied outside the owned temporary namespace) and committed to branch `claude` on instruction. Step 10 was authorized and completed (explorer UI and schema-driven editing), then verified by an authorized Level 1 live run that executed explorer changes on inert NetworkSets in the owned namespace (not committed). Await Thomas's instruction before starting Step 11.

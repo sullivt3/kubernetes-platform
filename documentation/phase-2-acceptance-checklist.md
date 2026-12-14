@@ -45,7 +45,7 @@ records bounded live validation; Step 14 reconciles the final evidence matrix.
 | P2-06 Services / original + forms carryover | [Service form](../frontend/features/workloads/service-form.tsx), [shared builder](../frontend/features/workloads/deployment-manifest.ts), [exposure](../backend/app/modules/workloads/summaries.py) | Step 7 (06a–06c complete): shared Service builder, allocated-field edits, immutable cluster IP refusal and observed endpoints/addresses; 06d live connectivity pending Step 13 |
 | P2-07 ConfigMaps, Secrets / original + forms carryover | [ConfigMap/Secret forms](../frontend/features/workloads/config-form.tsx), [builders](../frontend/features/workloads/config-manifest.ts), [per-key review](../backend/app/modules/workloads/reviews.py) | Step 8 (07a–07c complete): ConfigMap/Secret forms, explicit keep/replace/delete per key, server-filled kept Secret values and hidden previews; 07d live consumers pending Step 13 |
 | P2-08 Explorer backend / generic API carryover | Apply discovery; [CRD service](../backend/app/modules/kubernetes/custom_resources.py), [CRD tests](../backend/tests/test_custom_resources.py) | Step 9 complete: [explorer service](../backend/app/modules/kubernetes/explorer.py), [explorer tests](../backend/tests/test_explorer.py); served catalog, bounded access and policy parity |
-| P2-09 Explorer UI / generic API and forms carryover | [CRD explorer](../frontend/features/custom-resources/explorer.tsx), [provider schema form](../frontend/components/common/schema-form.tsx), [schema tests](../frontend/tests/schema-form.test.ts) | Step 10: generic catalog workspace, declared structural subset and lossless fallback |
+| P2-09 Explorer UI / generic API and forms carryover | [API explorer](../frontend/features/explorer/explorer.tsx), [schema form model](../frontend/features/explorer/schema-model.ts), [explorer tests](../frontend/tests/explorer.test.ts), [browser runner](../scripts/check-phase2-explorer.py) | Step 10 verified 09a–09d (09d live, December 14) |
 | P2-10 Controller actions / existing workload surface | Workload service/routes and scale/restart/history/trigger tests | Step 11: reviewed identity, controller observation and HPA/owner feedback |
 | P2-11 Logs / original | [Pod I/O](../frontend/features/workloads/pod-io.tsx), log service/routes and log tests | Step 11: selection, current/previous/init logs, stream bounds and cleanup |
 | P2-12 Events / original | Resource detail, service event inventory, inventory coverage | Steps 2/11: UID, coverage and unreadable/empty distinction |
@@ -191,8 +191,8 @@ partial sources never look like a successful empty inventory.
 
 ## Measurable acceptance checklist
 
-Each group contains four criteria: **56 criteria total**. Steps 2–9 verified **29**
-(P2-01–P2-03, P2-04a–04c, P2-05, P2-06a–06c, P2-07a–07c and P2-08); **27 remain pending**.
+Each group contains four criteria: **56 criteria total**. Steps 2–10 verified **33**
+(P2-01–P2-03, P2-04a–04c, P2-05, P2-06a–06c, P2-07a–07c, P2-08 and P2-09); **23 remain pending**.
 The matrix above assigns implementation ownership; Step 12 supplies automated
 mapping and Step 13 supplies live evidence where the gate below requires it.
 
@@ -254,10 +254,10 @@ mapping and Step 13 supplies live evidence where the gate below requires it.
 
 ### P2-09 Explorer UI and schemas — Step 10
 
-- [ ] **09a:** Group/version/resource/scope choices retain identity/history, partial catalog selections and correct empty/denied/unsupported states across context switches.
-- [ ] **09b:** Every declared schema construct generates valid controls/manifests, including nested arrays/maps, required/nullable/optional values and constraints without invented defaults.
-- [ ] **09c:** Unsupported/missing/recursive schema uses explicit reviewed YAML fallback; unknown fields and sensitive content remain protected during conversion.
-- [ ] **09d:** A built-in outside the dedicated registry is discovered/inspected, and an eligible served sample CRD instance is created/edited/patched/deleted with existing CRD protections.
+- [x] **09a:** Group/version/resource/scope choices retain identity/history, partial catalog selections and correct empty/denied/unsupported states across context switches.
+- [x] **09b:** Every declared schema construct generates valid controls/manifests, including nested arrays/maps, required/nullable/optional values and constraints without invented defaults.
+- [x] **09c:** Unsupported/missing/recursive schema uses explicit reviewed YAML fallback; unknown fields and sensitive content remain protected during conversion.
+- [x] **09d:** A built-in outside the dedicated registry is discovered/inspected, and an eligible served sample CRD instance is created/edited/patched/deleted with existing CRD protections. *(Verified live on December 14, 2026 with inert Calico NetworkSets in the driver's owned namespace, through the API and the browser form.)*
 
 ### P2-10 Controller actions — Step 11
 
@@ -339,21 +339,22 @@ for inspection. A maintained browser acceptance runner must label fake vs real d
 
 ## Closure boundary and next authorized work
 
-Steps 1–9 are complete: the acceptance contract, four core-workspace criteria, four
+Steps 1–10 are complete: the acceptance contract, four core-workspace criteria, four
 shared-mutation criteria, four shared-container-form criteria, three StatefulSet/
 DaemonSet criteria, four batch-workload criteria, three Service criteria, three
-configuration/Secret criteria and four explorer-backend criteria have mapped evidence below. P2-04d (real PVC persistence),
-P2-06d (live Service connectivity) and P2-07d (live configuration consumers) wait for
-the Step 13 live gate. The other 27 criteria remain unchecked, including features with
-existing foundations. The next proposed step is Step 10, the explorer UI and schema-driven
-editing; **do not begin it without Thomas's instruction**.
+configuration/Secret criteria, four explorer-backend criteria and four explorer-UI
+criteria have mapped evidence below. P2-04d (real PVC persistence), P2-06d (live Service
+connectivity) and P2-07d (live configuration consumers) wait for the Step 13 live gate.
+The other 20 pending criteria remain unchecked,
+including features with existing foundations. The next proposed step is Step 11 (actions,
+logs, events and terminals); **do not begin it without Thomas's instruction**.
 
 Phase 1 stays closed under its existing contract. Full OpenAPI/operator-specific
 wizards, arbitrary auth plugins, new infrastructure/providers/controllers, writable
 Command Center profiles, storage migration/Velero restore qualification, notifications,
 physical HA certification and production release gates are separate. Independent
 backup replication remains deferred and validated backup schedules remain paused.
-Steps 6–8 were committed and pushed to branch `claude` on instruction; they are not merged.
+Steps 4–9 and Step 8b were committed and pushed to branch `claude` on instruction; they are not merged. Step 10 is not committed.
 
 ## Step 2 completion evidence — December 8, 2026
 
@@ -1193,3 +1194,164 @@ characters and 2 MiB, one object. These match the acceptance ceilings unchanged.
 
 No live mutation outside the owned temporary namespace, and no dependency or migration
 change, is included.
+
+## Step 10 completion evidence — December 10, 2026
+
+Implemented P2-09a–09d on branch `claude` (not committed). P2-09d was verified by an
+authorized Level 1 live run on December 14, 2026, which also found and fixed two UI defects
+(see below).
+The UI is **Kubernetes → API explorer** (`/kubernetes/explorer`). The code is in
+`frontend/features/explorer/`, with the client in `frontend/lib/api/explorer.ts`. The
+backend adds one audited endpoint, `POST /clusters/{id}/explorer/schema`. There is no
+migration.
+
+**Catalog workspace and identity (09a).**
+- The URL holds the cluster, type (`api`, `res`), namespace, name filter, catalog search,
+  and a UID-pinned object (`obj`, `objNs`, `uid`, `tab`). Type and object choices push a
+  history entry; filters and tabs replace it.
+- A link without a UID pins the first verified object. A replaced object hides every tab
+  and control for the old identity. A cluster change clears every explorer key. An
+  organization or project change keeps the existing cache and session reset.
+- The cluster-link rule moved from the workload list into a shared `LinkedClusterScope`:
+  a `?cluster=` link is honoured only for an authorized, connected cluster.
+- A selected type missing from the catalog stays selected and is never replaced. If the
+  catalog is partial, the failing source is named; otherwise it reads "not served".
+  Other served versions are offered as explicit choices.
+- Malformed links are ignored with a notice. A selected namespace missing from the
+  choices is kept and labelled. The catalog header shows the type count, cache
+  source/age or stale fallback, request count, ignored entries, partial sources and
+  truncation.
+- Lists load pages of 100, up to the 2,000-object server ceiling, and show coverage. A
+  failed refresh keeps the last-known rows and says so. Loading, empty, filtered-empty,
+  denied (403), removed and unreachable reads are distinct, as are types without `list`.
+- Controller owners link to the dedicated workspace for registry kinds, or to the
+  explorer when exactly one preferred type has that kind. Otherwise they stay plain text.
+
+**Schema-driven form (09b).**
+- The new endpoint (`secrets.reveal`, audited as `explorer.schema`) returns a bounded,
+  form-ready schema. CRDs use the definition's version schema. Built-ins use the group
+  version's `/openapi/v3/...` document matched by `x-kubernetes-group-version-kind`, with
+  `$ref`s inlined.
+- Ceilings: 8 MiB source document, 2 MiB result, 20,000 nodes and 32 levels. These are
+  new, explicitly documented limits; the existing ceilings are unchanged.
+- `status` and server metadata are left out. Metadata is limited to name, namespace,
+  labels and annotations; apiVersion and kind are fixed.
+- Controls cover objects, maps (`additionalProperties`), arrays of scalars, objects or
+  arrays (add, remove, reorder), strings, integers, numbers, booleans, enums,
+  integer-or-string (both the CRD `x-kubernetes-int-or-string` and the built-in
+  `format: int-or-string`) and scalar unions.
+- Fields are marked required or nullable. Optional fields can be unset; nullable fields
+  can be set to null.
+- Advisory checks cover required fields, type, enum, minimum/maximum (inclusive or
+  exclusive), multipleOf, int32 range, lengths, patterns (skipped if JavaScript cannot
+  compile them), item counts, uniqueness and `x-kubernetes-list-type` set/map keys, and
+  entry counts. Kubernetes stays authoritative through the review dry run.
+- Nothing is invented. A new object gets identity only. Defaults and examples are removed
+  on the server and only counted. CEL rules are counted, never sent. An emptied number is
+  unset, never 0. Containers start empty, and scalar list items or map entries need a
+  typed value. Invalid typed input is reported as "Not applied" and blocks review.
+
+**Fallback and conversion safety (09c).**
+- Missing schemas (no published schema, or a kind the document does not describe) and
+  unavailable ones (denied, too large, over the limits, not a structural object) offer
+  only the reviewed YAML editor, with the reason. A falsely complete form is never shown.
+- Recursive references, unions, embedded objects, free-form or preserved-unknown content,
+  untyped nodes and depth-limited nodes are listed as YAML-only paths. Their values are
+  shown as kept, never editable or dropped.
+- The form edits the parsed manifest itself, so fields the schema does not describe and
+  YAML-only values are kept exactly.
+- Parsing and writing use YAML 1.1, matching the server's PyYAML, so strings such as
+  `on`, `yes` and `0777` stay strings.
+- Conversion to the form is refused, with the reason, for multiple documents, aliases,
+  explicit tags, non-string keys, timestamps, binary or set values, integers beyond exact
+  JavaScript precision, non-finite numbers, and the plain `y`/`n` scalars that the two
+  parsers read differently. Comments are reported as not kept.
+- Withheld content needs the audited reveal before editing. Secrets never pass through
+  the explorer. Manifests are not stored in the URL or browser storage.
+
+**Changes (09d).**
+- Create, edit (guarded replace), merge patch and delete use the Step 9 reviews. The
+  review is bound to the exact request (and to the controller acknowledgement), so any
+  edit or expiry makes it stale.
+- Confirmation repeats the object name. A controller-owned object needs an explicit
+  acknowledgement, and the server's 428 answer is handled as well.
+- Kubernetes returns field paths only; values stay withheld. Delete is a background
+  request that closes the object view.
+- A built-in outside the registry (Lease) is discovered and inspected. A served CRD
+  instance goes through create, edit, merge patch and delete in the browser runner and in
+  the backend fake-cluster tests.
+- Live evidence: see the December 14 Level 1 run below.
+
+**Validation (December 10, 2026):**
+- **Backend:** the full suite passed against the disposable `kplatform_test` database (1,529 passed, 26m37s), and Ruff check, Ruff format (296 files) and Mypy (224 files) were clean. A first full run had one failure in `test_remediation_restarts.py`, an observed status of `observing` instead of `pending`, in code Step 10 does not touch. That file then passed three times on its own (39 tests each), and the full rerun passed. It is recorded as an existing timing flake. The explorer tests grew to 23, adding the schema resolver
+  (`$ref` inlining, recursion, withheld defaults/examples/CEL, int-or-string, scalar
+  unions, free-form objects, node and depth limits) and the endpoint (CRD and OpenAPI
+  sources, missing, denied, oversized, undescribed kind, unknown type 404, audit, viewer
+  403).
+- **Frontend (Linux image `kplatform-test-ui:phase2-step10`):** typecheck, lint and
+  production build passed, with 126 Vitest tests in 16 files. The new
+  `tests/explorer.test.ts` has 16 tests for URL identity and history, retained or partial
+  selections, catalog filtering, owner links, controls for every construct, immutable
+  nested edits, typed-input parsing, constraint validation, kept fields, the YAML 1.1
+  round trip and conversion refusals.
+- **Browser fixtures (`scripts/check-phase2-explorer.py`, candidate on :3001):** passed
+  for operator and viewer. Coverage: catalog coverage and partial sources; search,
+  selection and history; retained partial, missing and malformed selections; paging to
+  the end; filter retention; denied and empty states; a retained missing namespace; the
+  replaced-object guard; Lease inspection and audited reveal; owner links; the
+  schema-form create with an exact manifest (nothing invented); "Not applied" blocking;
+  the alias refusal; the missing-schema fallback; an edit that keeps undescribed and
+  YAML-only fields; merge patch with stale-review invalidation; delete; controller
+  acknowledgement; UID pinning; and the cluster-switch reset. The viewer sends no reveal,
+  schema or change requests.
+- **Regressions:** `check-phase2-workspaces.py` (three roles) and
+  `check-phase2-mutations.py` (all forms) passed against the candidate. The Help check
+  found the new "Explore every API resource" section and the Step 5–8 sections, and the
+  served PDF matched the repository copy.
+- **Local test UI and API (standing approval):** after the full suite passed and an idle check (no active operations or sessions, no enabled schedules), the local API was restarted to serve `/explorer/schema`. The :3000 test UI now runs `phase2-step10`, with `phase2-step8c` kept as the rollback. The Phase 1 UI suite passed for all three roles against it. Worker, beat and backup schedules were left unchanged (paused).
+
+**Level 1 live run (authorized December 14, 2026, Kubernetes v1.37.2).**
+- **Preflight:** API ready and workers responding (the first probe ran while workers
+  reconnected after a Docker restart); both nodes Ready; 17 active pods ready; no leftover
+  fixture namespaces; NetworkSet CRD served. OpenAPI v3 documents: core 1.53 MiB, apps
+  0.69 MiB, coordination 0.11 MiB, all under the 8 MiB limit.
+- **Scope:** the existing driver (`.tools/phase2-live-dryrun/live.py`) ran Steps 2–9 again
+  and added a Step 10 stage. Steps 2–9 still apply nothing outside the driver's fixtures.
+  Step 10 executed changes only on inert Calico NetworkSets (TEST-NET-1 192.0.2.0/24) in
+  the owned temporary namespace, through the scoped identity (no cluster-scoped writes:
+  GlobalNetworkSets, CRDs and Leases stay denied).
+- **Live schemas:** NetworkSet (CRD), Pod, Deployment and Lease (OpenAPI v3) all returned
+  `available`. No `status` property, and no default, example or CEL keys, reached the
+  browser. Sizes: Deployment 294 KiB (1,382 nodes, 274 defaults withheld), Pod 281 KiB;
+  only server-written `managedFields[].fieldsV1` was YAML-only. A viewer got 403; reads were
+  audited as `explorer.schema`.
+- **Executed through the API:** create; repeat execute returned the recorded result; edit
+  (guarded replace from the audited reveal, labels kept, field `change /spec/nets`); merge
+  patch; a review followed by an out-of-band change was refused at execute with 409 and
+  left the object unchanged; delete (the object was gone). Each step's live value was
+  checked against the cluster.
+- **Executed through the browser (:3000, real sign-in):** the generated form created a
+  NetworkSet (label and `nets` set through map and list controls, exact live spec), edited
+  it through the form after the audited content load, and deleted it. The Deployment form
+  (Pod template schema) rendered in 0.4 seconds without being sent.
+- **Result:** passed with no findings. Only the Step 9 fixture remained before cleanup; all
+  15 owned objects and the namespace were removed (UID-checked), the temporary registration
+  and credential were deleted, the original connection was unchanged, both nodes were
+  Ready, the 17 active pod UIDs were unchanged, and schedules stayed paused. An independent
+  post-run check confirmed no fixture namespaces, cluster roles, bindings or
+  GlobalNetworkSets remained, and the system was idle.
+- **Defects found and fixed (runs 1–3 stopped in the browser stage; cleanup passed each
+  time):**
+  1. After an executed change, the Change tab kept the resourceVersion from the earlier
+     audited reveal, so the next review was refused as a changed object (409). The change
+     panel now remounts on the re-read object after every executed change. The fixture
+     runner now bumps resourceVersions and enforces them in reviews; it fails on the old
+     image and passes on the fix.
+  2. The fixed `apiVersion`/`kind` fields offered **Unset**, and the Create button read
+     "Review edit (replace)" until a name was entered. Both are fixed, with fixture-runner
+     assertions. A third stop was the driver's own mistake: `replicas` appears only after
+     **Add spec**, by design.
+- **After the fixes:** frontend checks (126 Vitest tests, lint, typecheck, build), the
+  explorer fixture runner (both roles) and the Phase 1 UI suite (three roles) passed. The
+  :3000 test UI runs `phase2-step10c`, with `phase2-step10b` as the rollback. The backend
+  was unchanged after its full-suite pass, so the API was not restarted again.
