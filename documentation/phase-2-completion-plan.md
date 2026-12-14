@@ -498,8 +498,8 @@ Primary source anchors:
     By Thomas's decision, StatefulSet persistence used a claim pre-bound to a disposable
     64Mi hostPath PersistentVolume. That is a real bound PVC, not CSI or dynamic-provisioning
     evidence. Cleanup used UID checks and restored the 17 baseline Pods, the original
-    volumes, the connection and the paused schedules. Five empty host directories remain
-    on tsnode1. A repeat run (run 6) passed on the first attempt.
+    volumes, the connection and the paused schedules. The five empty host directories left
+    on tsnode1 were later removed by Thomas. A repeat run (run 6) passed on the first attempt.
 
     The run found two real defects, and both are fixed with regression tests. Reviewed Pods
     with the default token mount, and reviewed Jobs, could never be applied, because each

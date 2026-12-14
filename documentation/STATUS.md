@@ -39,9 +39,9 @@ See [`README.md`](../README.md) for product overview/setup and [`documentation/a
 
 - **Nothing is in progress.** Phase 2 closed on December 14, 2026 (Step 14): [closure record](phase-2-closure.md). Steps 13 and 14 are committed and pushed to branch `claude`.
   - Step 14 wrote the closure record, checked P2-14d (**56 of 56**), reconciled the plan, checklist, automated map, README, loose ends and AGENTS, and corrected two stale in-app Help statements (Help regenerated with `scripts/generate-help-guide.py`). No other application code changed.
-  - **Five empty Step 13 directories remain on tsnode1** under `/var/lib/kplatform-phase2/`; removing them needs host access.
+  - The five empty Step 13 directories on tsnode1 (`/var/lib/kplatform-phase2/`) were removed by Thomas on December 14, 2026.
   - Local stack: API pid 92286 (restarted in Step 13). The :3000 UI, worker, beat and backup schedules: see the [Step 14 section](phase-2-acceptance-checklist.md#step-14-completion-evidence--december-14-2026).
-  - The next work is not chosen; await Thomas's instruction.
+  - Proposed next: the [Phase 3 completion plan](phase-3-completion-plan.md) (12 steps: SSH machines, trust, credentials, inspection, discovery, provider connections, Local Docker, recovery, live validation, closure; Proxmox and cloud are future development). Plan only; no step is started. Await Thomas's instruction.
 
 ## 4. What Still Needs To Be Done
 

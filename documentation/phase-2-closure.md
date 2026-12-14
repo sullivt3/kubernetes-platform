@@ -64,8 +64,8 @@ resolving.
     on Kubernetes v1.37.2 with two Fedora nodes.
   - Final state: both nodes Ready; the same 17 healthy baseline Pods; only the four monitoring
     PersistentVolumes; the original connection unchanged; backup schedules paused.
-  - **Five empty directories remain on tsnode1** under `/var/lib/kplatform-phase2/`. They need
-    host access to remove.
+  - The five empty hostPath directories the runs left on tsnode1 under
+    `/var/lib/kplatform-phase2/` were removed afterwards by Thomas with host access.
 - **Defects found live and fixed during Phase 2:**
   - delete dry run sent as a real delete (Step 9);
   - stale resourceVersion after an explorer change, and form labels (Step 10);

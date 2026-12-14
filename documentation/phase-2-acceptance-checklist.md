@@ -1694,7 +1694,7 @@ tsnode1, from runs 2–6 (run 1 never mounted its volume):
 /var/lib/kplatform-phase2/phase2-step13-{e215bc7e,7ab92cd4,baee4bbf,df6ffdfc,a20e3e7b}
 ```
 
-The platform identity cannot remove host paths; removing them needs host access.
+The platform identity cannot remove host paths. Thomas removed them from the host on December 14, 2026 (reported by Thomas; not re-checked by the platform).
 
 **Product defects found live and fixed.** Both stopped any reviewed object of that shape from
 being created: execute failed with 409 "Admission/defaulting changed after review".
@@ -1798,5 +1798,5 @@ tagged, outline). `scripts/generate-help-guide.py` regenerated `guide.json` and 
 
 **Environment:**
 - API pid 92286 (unchanged since Step 13); worker, beat and backup schedules unchanged.
-- Five empty Step 13 directories remain on tsnode1 under `/var/lib/kplatform-phase2/`.
+- The five empty Step 13 directories on tsnode1 were later removed by Thomas with host access.
 - Step 14 was committed and pushed to branch `claude` on instruction.

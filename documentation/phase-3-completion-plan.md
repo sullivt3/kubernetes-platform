@@ -1,0 +1,427 @@
+# Phase 3 completion plan
+
+Recorded December 14, 2026, against baseline `6bbbe3a` (Phase 2 closed).
+**Status: plan only — no step started.** Phases 1 and 2 remain closed within their
+documented contracts ([Phase 1](phase-1-closure.md), [Phase 2](phase-2-closure.md)).
+Do not restart the project, replace the provider/host-execution architecture or begin
+Step 1 without Thomas's instruction. Each step needs its own authorization, as in Phase 2.
+
+The plan has **12 focused steps to finish Phase 3 and harden it for the first supported
+deployment**. Most of the backend, providers and UI already exist and some of it has live
+evidence. The work is to make it consistent, safe and demonstrably complete: an
+acceptance contract, then targeted fixes, then automated and live evidence, then a closure
+record. This is a delivery sequence, not a time estimate or a promise to finish in one turn.
+
+## Original requirements and closure scope
+
+The roadmap's Phase 3 is recorded in the [README](../README.md) and
+[architecture](architecture.md#providers-in-phase-3) as:
+
+- SSH machines: register existing Linux servers by address, with encrypted credentials and a
+  pinned host key.
+- Inspection: OS, hardware and Kubernetes prerequisites over SSH.
+- Network discovery: scan address ranges for SSH servers to register.
+- Local Docker provider: provision, power, destroy and discover container machines.
+- Proxmox VE (preview, **future development**): clone, configure, power, delete, discover and
+  network VMs.
+- Cloud foundations (preview, **future development**): AWS, Azure and GCP connection validation and read-only
+  instance inventory.
+
+The [loose-ends table](phases-1-8-loose-ends.md) adds a carryover: preview integrations need
+real-environment validation. The [production-readiness review](production-readiness-review.md)
+gates PR-09 (per-integration qualification) and PR-10 (credential lifecycle, least privilege)
+also apply to this surface.
+
+**In scope:** everything up to a machine being "ready": inventory, trust, credentials,
+inspection, connectivity health, address changes, removal, discovery, provider connections,
+and the machine lifecycle of the Local Docker provider. Proxmox and cloud work is
+[future development](#future-development-not-in-this-plan): there is no Proxmox host or cloud
+account to support it now.
+
+**Outside this phase:** these belong to Phases 4–5 and keep their own boundaries:
+- installing Kubernetes on machines (kubeadm, K3s, RKE2, Kind, k3d);
+- node add/remove and upgrades;
+- cloud VM provisioning;
+- managed EKS/AKS/GKE;
+- AWS load balancers;
+- vSphere.
+
+This phase may touch shared code they depend on (the machine model, `host_access`, the
+provider registry), but it must not change their behavior without saying so and testing it.
+
+Completion means that a user with the right role can:
+- register, trust, inspect, monitor, move and remove machines;
+- discover candidate servers;
+- manage provider connections;
+- provision and operate Local Docker machines;
+
+all through clear, authorized and recoverable flows with honest states. Proxmox and the cloud
+providers keep their existing code, simulator tests and **preview** label unchanged. This phase
+neither qualifies nor removes them; their contract work is future development.
+
+## Inspected starting point
+
+This table comes from reading the source, not from a new runtime test or a production claim.
+
+| Area | Implemented starting point | Completion work |
+|---|---|---|
+| Machine inventory | **Infrastructure → Machines** list and `/infrastructure/machines/[id]` detail. Status, connectivity, facts, prerequisite checks, provider and cluster assignment. Routes: list, register, get, inspect, address change, delete, power, network, destroy. | Consistent URL state, filters, detail identity and coverage, matching the Phase 1/2 workspaces. Clear states for requested, provisioning, ready, failed, unreachable and stale. |
+| SSH trust | Paramiko executor. The host key is **pinned on first contact (trust on first use)** and the fingerprint is shown afterwards. Re-trust is a type-to-confirm "Accept new host key" action. Address moves reject a different host key. Monitoring never establishes first trust. | Let users supply or verify the expected fingerprint *before* first trust. Report a changed key distinctly and audit re-trust. Review algorithm/key-type policy and the connect timeout. |
+| Credentials | Encrypted SSH key/password, Proxmox token, vSphere password, AWS, Azure and GCP credential types. Create, list, get, replace secret, delete. | Show which machines and connections use a credential. Guard deletion of credentials in use. Re-check after rotation. Confirm secret values never reach the browser, logs or operation output. |
+| Inspection | `facts.py` runs a detection script and evaluates OS, network, DNS and other checks with pass/warn/fail. Fedora 43–45 have DNF5/zram handling. Re-inspect is an operation. | Publish the supported OS matrix and the meaning of each check. Show how old the facts are and mark failed inspections distinctly. Make sure re-inspection after an OS change works and explains itself. |
+| Connectivity health | Background probe (default every 30 s). Stale results become unknown. One offline machine does not stop the fleet. Reused-IP and auth-failure cases are covered by tests. | Show freshness and source in the UI. Keep power state separate from SSH liveness. Bound probe concurrency for larger fleets. |
+| Address change / removal | Address moves keep identity and re-inspect; a different host key, a duplicate address or active work refuses the move. Removal is type-to-confirm and only forgets the machine; destroy applies only to provisioned machines. | Make the effect on cluster membership and on the server explicit in the UI. Name the blocking operation when a move or removal is refused. |
+| Network discovery | TCP connect plus SSH banner read; no credentials are sent. Private, loopback and link-local ranges only, unless `DISCOVERY_ALLOW_PUBLIC_RANGES` is set. At most 8,192 probes. Results live in the operation result and are matched to inventory. | A results view with explicit partial/timeout/refused states, cancellation, and register-from-result that runs normal trust and inspection. Make the bounds visible. |
+| Provider connections | Create, update, delete, validate and discover. Machines can be provisioned and imported from a connection. HTTPS with TLS always verified; Proxmox can supply a CA bundle or a SHA-256 pin. Vendor SDKs are not used (SigV4, Azure client credentials, GCP JWT). | Show validation freshness and a clear status. Refuse or explain deleting a connection that still owns machines. Credential binding and rotation. Explicit preview labels. |
+| Local Docker | Privileged systemd containers on the worker's Docker host: own network, fixed IPs, fixed loopback ports, content-hashed image. Ownership label; refuses unmanaged containers. Verified live once (single-node kubeadm). | Recovery after a Docker or worker restart; handling of resource limits and a full disk; destroy cleanup; discovery consistency; documented host requirements. |
+| Proxmox (preview; future development) | Full-clone cloud-init template, CPU/memory/user/key/network, disk grow, guest-agent IP. Never adopts or deletes foreign VMs. Simulator `tests/fake_proxmox.py`. | Check simulator parity against the documented API, task failure and timeout paths, and guest-agent absence. Live gate only if an environment exists. |
+| Cloud foundations (preview; future development) | AWS, Azure and GCP validate and discover (read-only inventory pages), with recorded-style responses. Provisioning code exists but is Phase 5. | Inventory pagination, regions and limits; error explanations; read-only UI states. Live gate only if an account is supplied. |
+| Operations | Provisioning workflow: create (idempotent) → address → SSH → pin key → inspect. The machine row exists from the start, so failures are visible and retryable. | Check crash recovery, cancellation, retry identity and target exclusivity for every machine/provider operation, and that interrupted work is reported honestly. |
+| Tests | Backend: providers (29), registry (9), addresses (8), health (9), provisioning API (6), plus lifecycle tests that use machines. | **No frontend unit tests and no browser runner for infrastructure.** No route-wide authorization test for Phase 3 routes. No acceptance map. |
+
+Primary source anchors:
+
+- [Machine routes](../backend/app/api/routes/machines.py),
+  [provider connection routes](../backend/app/api/routes/provider_connections.py),
+  [credential routes](../backend/app/api/routes/credentials.py).
+- [Machine service](../backend/app/modules/infrastructure/service.py),
+  [SSH executor](../backend/app/modules/infrastructure/ssh.py),
+  [host access](../backend/app/modules/infrastructure/access.py),
+  [inspection facts](../backend/app/modules/infrastructure/facts.py),
+  [health](../backend/app/modules/infrastructure/health.py),
+  [discovery](../backend/app/modules/infrastructure/discovery.py),
+  [connections](../backend/app/modules/infrastructure/connections.py),
+  [provider workflows](../backend/app/modules/infrastructure/provider_workflows.py).
+- [Provider registry](../backend/app/modules/providers/registry.py),
+  [base contract](../backend/app/modules/providers/base.py),
+  [HTTP client](../backend/app/modules/providers/http.py) and
+  [implementations](../backend/app/modules/providers/implementations/).
+- [Machines UI](../frontend/features/infrastructure/machines.tsx),
+  [connections](../frontend/features/infrastructure/connections.tsx),
+  [provisioning](../frontend/features/infrastructure/provisioning.tsx),
+  [discovery](../frontend/features/infrastructure/discovery.tsx),
+  [inventory](../frontend/features/infrastructure/inventory.tsx).
+- [Architecture](architecture.md#providers-in-phase-3), [Fedora hosts](fedora.md),
+  [cluster integrations](cluster-integrations.md#machine-networking-and-power).
+
+## Twelve-step delivery plan
+
+1. **Establish the Phase 3 acceptance checklist**
+
+   Write `phase-3-acceptance-checklist.md` in the same form as Phase 2's. Map each
+   requirement and carryover to measurable criteria, an owning step and the evidence needed.
+   Suggested groups:
+   - P3-01 machine inventory workspace;
+   - P3-02 SSH trust;
+   - P3-03 credentials;
+   - P3-04 inspection;
+   - P3-05 connectivity health;
+   - P3-06 address change and removal;
+   - P3-07 network discovery;
+   - P3-08 provider connections;
+   - P3-09 Local Docker;
+   - P3-10 operations and recovery;
+   - P3-11 authorization and tenancy;
+   - P3-12 qualification and closure.
+
+   Record the per-provider capability matrix, limits (probe caps, timeouts, sizes) and the
+   environmental gates. Proxmox and cloud are listed as preview / future development, with no
+   criteria in this phase.
+
+   Inspect source and tests only. No implementation, live run or infrastructure change.
+
+   **Done when:** every requirement has criteria with an owner and evidence type, and the
+   open environmental decisions are listed.
+
+2. **Make the machine inventory a consistent workspace**
+
+   Apply the Phase 1/2 workspace rules to machines:
+   - URL-held filters (provider, status, connectivity, cluster, project);
+   - UID-pinned detail and tabs, with Back/Forward history;
+   - explicit loading, empty, denied, failed and last-known states;
+   - observation time on facts and connectivity.
+
+   Distinguish lifecycle status, inspection result, SSH liveness and provider power state. Do
+   not merge them into one "health" colour. Link machines to their cluster assignment and
+   provider connection, and the reverse. Keep viewer controls read-only.
+
+   **Done when:** fixture browser checks for three roles cover filters, pinned detail,
+   history and every state, and backend tests cover tenancy on list and detail.
+
+3. **Harden SSH trust**
+
+   Let registration take an **optional** expected host-key fingerprint (Thomas's decision,
+   December 14, 2026; a required fingerprint was considered and not chosen):
+   - if it is given, refuse a mismatch before any credential is used;
+   - if it is not, keep trust on first use but show the pinned fingerprint and the time of
+     first contact, and say how to verify it.
+
+   Report a changed host key as its own state, separate from an unreachable host or an
+   authentication failure, with a clear next action.
+
+   Re-trust:
+   - stays type-to-confirm;
+   - is audited with the old and new fingerprints;
+   - must never happen automatically, including from the monitor, an address move or
+     provisioning retries.
+
+   Review the accepted key types and algorithms, the connect and command timeouts, and the
+   rule that SSH secrets go to installers over stdin only.
+
+   **Done when:** tests cover a supplied match, a supplied mismatch, trust on first use, a
+   changed key, a re-trust audit, and the monitor and retries never trusting. The UI shows
+   each state for all roles.
+
+4. **Complete the credential lifecycle**
+
+   Show where each credential is used (machines, provider connections, clusters).
+   - Deleting a credential in use is refused, naming the users.
+   - Replacing a secret re-validates the affected connections or machines, or offers to.
+   - Unused and failing credentials are visible.
+
+   Confirm with tests that secret values never appear in API responses, logs, operation
+   output, audit records or the browser. Confirm credentials are scoped to the
+   organization/project and that a viewer cannot read metadata beyond what the role
+   allows.
+
+   This stays within the existing encrypted store; Vault and external stores remain
+   outside the phase.
+
+   **Done when:** usage, deletion guards and rotation have backend tests and UI states,
+   and the redaction tests cover every credential type.
+
+5. **Make inspection and prerequisites explainable**
+
+   Publish the supported OS matrix (Fedora 43–45 and the other detected families) and what
+   each check means, with its pass, warn and fail thresholds.
+
+   Facts carry their inspection time, and a failed or partial inspection never shows the
+   last good facts as current. Re-inspection after an OS change or upgrade updates support
+   status and says why. Inspection stays read-only on the host and never installs anything.
+
+   **Done when:** parser and evaluation tests cover each supported family and the edge
+   cases (unknown OS, missing sudo, swap, low resources, no DNS). The UI shows check
+   explanations and the age of the facts.
+
+6. **Make connectivity health and address/removal lifecycle clear**
+
+   Show probe freshness and source. Keep SSH liveness separate from provider power state and
+   from Kubernetes node state. Bound probe concurrency and measure it with a fixture fleet,
+   such as 200 machines.
+
+   Address change and removal:
+   - name the blocking operation or cluster assignment when they are refused;
+   - say exactly what changes, which is only the platform record, never the server.
+
+   Destroy stays limited to machines the platform provisioned, with type-to-confirm.
+
+   **Done when:** tests cover freshness, separation of the states, bounded probing,
+   refusals with reasons, and that removal never contacts the host destructively.
+
+7. **Finish network discovery**
+
+   Give scan results a proper view:
+   - each target is listed as SSH found, refused, timed out or skipped, with the banner's OS
+     hint and any inventory match;
+   - a scan whose probes did not all finish is labelled partial;
+   - a running scan can be cancelled and stops promptly.
+
+   **Register from result** opens normal registration, so trust and inspection run as in
+   Step 3, with nothing trusted from the banner.
+
+   Keep these rules and make them visible:
+   - private ranges only, unless the setting is on;
+   - at most 8,192 probes;
+   - no credentials are sent.
+
+   Add a per-scan rate or concurrency bound, a per-user limit on concurrent scans, and audit
+   records for scans.
+
+   **Done when:** tests cover target parsing, the bounds, cancellation, partial results and
+   registering from a result. Fixture browser checks cover the results view for three roles.
+
+8. **Make provider connections a managed lifecycle**
+
+   Each connection shows:
+   - its provider and preview status;
+   - its credential, endpoint and TLS mode (CA bundle or pin);
+   - when it was last validated and the result;
+   - the machines it owns.
+
+   Behavior:
+   - validation is explicit, with clear errors that contain no secrets;
+   - a connection that still owns machines cannot be deleted without an explanation;
+   - updates that change identity (endpoint, account, project) are refused or need explicit
+     re-validation;
+   - discovery and import show the ownership marker and never adopt foreign resources.
+
+   **Done when:** every provider's connection flow has tests for validate, update, delete
+   guards and error explanations, and the UI makes preview status and validation age
+   visible.
+
+9. **Harden the Local Docker provider**
+
+   - Write down the host requirements: Docker Desktop or Engine, privileged containers,
+     resources and the address pool.
+   - After a Docker or worker restart, provisioned machines keep their fixed IPs, ports and
+     SSH identity, or are reported as needing attention.
+   - Handle failure cases with clear states and retryable operations: a full disk, a port
+     already in use, a missing image or a build failure.
+   - Destroy removes only labelled containers and their network once unused, and reports
+     anything left behind.
+   - Discovery matches the inventory.
+
+   **Done when:** fake-engine tests cover restart, conflict and cleanup paths. A bounded
+   live check on the local Docker host (Step 11) provisions, power-cycles, inspects and
+   destroys an owned machine with cleanup verified.
+
+10. **Make machine and provider operations recoverable**
+
+    For every operation (inspect, address move, provision, power, network, destroy, discover,
+    scan), check:
+    - target exclusivity: one active mutating operation per machine or connection;
+    - idempotent retry with the same identity;
+    - cancellation that stops at safe points;
+    - recovery after a worker crash, resuming or reporting an honest "unknown";
+    - logs and outputs carry no secrets.
+
+    Reuse the existing operation engine; do not add a second one.
+
+    **Done when:** crash/retry/cancel tests exist for each operation type, using the
+    existing fakes, and the UI shows interrupted and unknown outcomes clearly.
+
+11. **Add automated acceptance coverage, then run an isolated live validation**
+
+    Automated:
+    - an acceptance map like Phase 2's, so that every criterion names its tests;
+    - a route-wide authorization test with real principals for every Phase 3 route
+      (machines, credentials, provider connections, discovery), checking that another
+      project or organization gets 404 before any host or provider contact and that viewers
+      are refused writes;
+    - frontend unit tests for the infrastructure features;
+    - a fixture browser runner for three roles (`scripts/check-phase3-*.py`), added to a
+      combined runner.
+
+    Live, in an owned and labelled scope with UID or ID-checked cleanup:
+    - register worker1 through the new trust flow;
+    - inspect it, check health, and move and restore its address where it is safe;
+    - scan only 192.168.18.11 and 192.168.18.8;
+    - provision, power and destroy a Local Docker machine;
+    - check viewer denials.
+
+    Proxmox and cloud are not part of this run; they are future development.
+
+    Preflight and postflight must show that the existing machines, cluster and credentials
+    are unchanged and that backup schedules are still paused.
+
+    **Done when:** the map has no unmapped criteria; the backend, frontend and browser checks
+    pass; and the live run passes with cleanup verified. Environmental gaps are recorded
+    honestly.
+
+12. **Close Phase 3 in documentation**
+
+    Write `phase-3-closure.md`, like the Phase 1 and 2 closures. It should cover:
+    - the requirement/evidence matrix;
+    - the per-provider capability and qualification matrix (available, live-tested, or preview /
+      future development);
+    - trust and credential contracts;
+    - limits;
+    - usage;
+    - the work that remains outside Phase 3.
+
+    Reconcile README, architecture, loose ends, AGENTS, STATUS and the in-app Help (through
+    `scripts/generate-help-guide.py`). Mark Phase 3 complete only when no required item is
+    open. Proxmox and cloud are recorded as preview / future development, not as
+    silently deferred. Production readiness gates stay separate.
+
+    **Done when:** Phase 3 has a reviewable closure record with implemented behavior,
+    evidence and remaining work unambiguous.
+
+## Future development (not in this plan)
+
+Moved out of the plan on December 14, 2026, at Thomas's direction: there is no Proxmox host or
+cloud account to support this work now. The existing Proxmox, AWS, Azure and GCP code, simulator
+tests and inventory pages stay as they are, labelled **preview**. Phase 3 does not qualify them,
+and its closure records them as future development rather than a silently deferred requirement.
+Take these up as their own plan when an environment exists.
+
+### Proxmox VE preview: documented contract
+
+Check the simulator against Proxmox's documented API for:
+- clone, configure, resize, start and stop, delete and task status;
+- guest-agent IP lookup;
+- network change;
+- CA and fingerprint TLS.
+
+Cover these paths:
+- a failed or long task, with a bounded wait and a clear state;
+- a missing guest agent;
+- an IP that never appears;
+- storage or template errors;
+- insufficient permissions on the token.
+
+Confirm it never adopts, changes or deletes VMs without the ownership marker.
+
+Document the required token privileges and the template preparation. Keep the label
+**preview** until a real Proxmox environment is available for a live run.
+
+**Done when:** simulator tests cover each path and the user guide states the contract
+and limits. Live qualification needs a real Proxmox environment.
+
+### Cloud foundations preview (AWS, Azure, GCP): documented contract
+
+For AWS, Azure and GCP: validate a connection and list instances read-only.
+- Lists are paginated, cover the chosen regions or locations, and mark partial results.
+- Throttling and errors are explained without secrets.
+- Least-privilege permissions are documented for each provider.
+
+Inventory pages say "read-only" and how old the data is. Cloud VM provisioning, managed
+Kubernetes and load balancers stay in Phase 5 and are not changed here, beyond shared
+code that must keep their tests green.
+
+**Done when:** recorded-response tests cover pagination, multiple regions, throttling and
+permission errors for each provider. Live validation needs a real account with
+read-only access.
+
+## Decisions
+
+Decided:
+
+- **Host-key policy (December 14, 2026):** an expected fingerprint is **optional** at
+  registration. When given, a mismatch is refused before any credential is used. When
+  omitted, trust on first use continues, with the pinned fingerprint shown (Step 3).
+
+- **Live scope on the lab (December 14, 2026):** the Step 11 live run may re-register and
+  inspect **worker1** (192.168.18.8) only. Re-registration, inspection and any address move
+  change only the platform's records; on the host itself the run only reads over SSH.
+  Network discovery may scan **only 192.168.18.11 and 192.168.18.8**, port 22, with no
+  credentials sent. No wider range is authorized, and tsnode1 is scanned but not
+  re-registered.
+  Step 1 preflight must check how worker1 is already recorded. If it is already a machine or
+  a cluster member, the run registers it in a separate owned project, or skips the address
+  move, so the existing record and cluster are never changed. Any such choice is reported
+  before the run.
+
+No decisions are outstanding.
+
+## Boundaries and checkpoints
+
+- Steps 1–2 establish the contract and the shared workspace. Steps 3–8 fix one area at a
+  time. Step 9 is the Local Docker provider. Step 10 is cross-cutting recovery. Step 11 is the
+  evidence and Step 12 the closure.
+- Every step keeps these rules:
+  - preserve SSH host-key pinning and TLS verification;
+  - provider ownership markers are never relaxed, so the platform never adopts or destroys
+    unrelated resources;
+  - destructive actions need type-to-confirm on both server and UI;
+  - secrets never reach the browser, logs or command lines;
+  - server-side authorization is checked before any host or provider contact.
+- **Do not**, without explicit authorization:
+  - touch the existing lab cluster's nodes beyond read-only SSH inspection;
+  - reboot or power off hosts;
+  - change firewall or network settings;
+  - provision in a real cloud or Proxmox.
+- Run tests only against the `kplatform_test` database, one pytest run at a time. Keep
+  backup schedules paused. Commit or push only on instruction.
+- Each completed step gets a "Completed <date>:" paragraph here and an evidence section in
+  the checklist, as in Phase 2.
