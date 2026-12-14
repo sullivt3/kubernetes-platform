@@ -162,9 +162,25 @@ current proof even if the browser previously showed a confirmation.
 
 These are API-server object concurrency guards, not a cross-object transaction.
 For example, a CronJob can change after its checked read while a separate Job POST
-is in flight. Controller readiness, HPA interaction, downstream scheduling and
-full action/log/terminal outcome qualification remain Step 11; accepted mutation
-is not convergence. The implementation follows Kubernetes' documented
+is in flight. Accepted mutation is not convergence.
+
+Step 11 (December 14, 2026) added outcome and conflict handling on top of these guards:
+
+- Scale, restart and rollback return the new object `generation`; the detail view shows
+  "accepted" until the controller's `observedGeneration` reaches it, then the rollout
+  state. A refused or failed request never shows as accepted.
+- Direct scaling is refused (409) while any HorizontalPodAutoscaler targets the workload,
+  or when HPAs cannot be read; the detail lists every targeting HPA. A second HPA for one
+  Deployment is refused.
+- Retrying with the same stale proof after a success is refused (409) before any write,
+  so a retry cannot repeat a restart, scale or rollback. "Run now" sends a client
+  `run_token`: the Job is named from it, and a retry with the same token returns the Job
+  already created (`repeated: true`) rather than starting a second run.
+- Run now and Suspend/Resume now ask for confirmation in the UI, like every other action.
+- Kubernetes rejections name each failing field and a value-free reason (for example
+  `spec.ports[0].nodePort: outside the cluster's valid node port range (30000-32767)`),
+  in direct actions, reviews and executed apply results. Submitted values and Kubernetes'
+  free-text messages stay withheld; see `kubernetes/rejections.py`. The implementation follows Kubernetes' documented
 [conditional write semantics](https://kubernetes.io/docs/reference/using-api/api-concepts/).
 
 ## Sensitive data and partial failure

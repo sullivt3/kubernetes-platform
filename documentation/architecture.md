@@ -346,15 +346,36 @@ All node changes are audited (`node.cordon`, `node.labels`, `node.taints`, `node
 * **Secrets.** Secret values are replaced by `<redacted>` in every list, detail and YAML view. Apply refuses a
   manifest that still contains the redaction marker, so a redacted copy can never overwrite real data. Revealing
   values is a separate POST that is audited.
-* **Logs.** A snapshot endpoint returns the last N lines (current or previous container). The follow endpoint is
-  SSE: the API streams the Kubernetes `follow=true` log response line by line with heartbeats, and stops when the
-  browser disconnects or after 15 minutes.
+* **Logs.** Both endpoints first read the Pod and resolve exactly the chosen container (regular, init or
+  ephemeral) from its status, optionally pinned to the Pod UID; Kubernetes never picks a default. A missing
+  previous instance, a container that has not started, a replaced Pod and a denied read are distinct states
+  (`log_state`), and Kubernetes' own log error text is withheld, including the kubelet's 200 "log is gone"
+  replies, which become `no_previous` or `unavailable` instead of log output. The snapshot returns the last N lines (at most
+  2 MiB, with a truncation header). The follow endpoint is SSE: it streams the Kubernetes `follow=true` response
+  through a closable `LineStream`, so a browser disconnect shuts the upstream connection down at once. Sessions
+  are bounded (15 minutes, 16 MiB, 16 KiB lines, 16 per process and 4 per user, with expiring slots) and
+  re-check sign-in, permission and cluster access every 30 seconds while lines flow. Log contents are never
+  filtered or certified secret-free.
+* **Controller actions.** Scale, restart and rollback return the object's new `generation` next to its
+  `observedGeneration`; the UI keeps "accepted" apart from "observed by the controller" and the rollout state.
+  Scaling is refused while any HPA targets the workload (or HPAs cannot be read), and a second autoscaler for
+  one Deployment is refused. CronJob "Run now" takes a client run token that names the Job, so a retry returns
+  the Job the first request created. Kubernetes rejections are reduced by `kubernetes/rejections.py` to
+  `{field, reason, message}` causes whose explanations come only from reason codes and allowlisted patterns
+  (cluster limits, schema constants), never submitted values.
 * **Terminal.** A WebSocket (`/pods/{ns}/{name}/exec`) bridges the browser to the Kubernetes exec API
   (`v5.channel.k8s.io`, falling back to `v4`).
   * The browser speaks a small JSON protocol (`input`, `resize` in; `output`, `exit`, `error` out); the server
     translates it to the channel protocol, so cluster credentials never reach the browser.
   * The Origin header must match the host or an allowed CORS origin (cross-site WebSocket hijacking).
-  * The shell tries `bash`, then `sh`. Sessions end after one hour. Start and end are audited.
+  * A foreign Origin is refused at the handshake. A same-origin socket is accepted first so that refusals reach
+    the browser as readable close codes (a refused handshake is only 1006); the terminal route is therefore
+    mounted outside the router-wide authentication dependency and authenticates in its handler before anything
+    else. The server then resolves the Pod (and UID when given) and requires one running regular container;
+    init and ephemeral containers, stopped containers and replaced Pods are refused with explicit close codes
+    and audited as `pod.exec.refused`. No Kubernetes exec starts before these checks pass.
+  * The shell tries `bash`, then `sh`. Sign-in, `terminal.exec` and cluster access are re-checked every
+    10 seconds; sessions end after one hour. Start, end and refusals are audited with identity and outcome only.
   * Next.js rewrites proxy the WebSocket in development and production, so the browser only talks to the UI origin.
 * **Frontend.** `features/workloads/` holds the kind-driven list and detail dialog (overview, pods, history, YAML,
   events, logs, terminal tabs), the shared `YamlApplyPanel` (CodeMirror with YAML linting, dry-run results and

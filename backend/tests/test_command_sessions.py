@@ -539,11 +539,13 @@ def test_ordinary_resource_routes_cannot_access_runtime_credentials_or_shell(env
     assert response.status_code == 403
     listing = client.get(root + "/resources/pods").json()
     assert ns not in json.dumps(listing)
+    shell = root + "/pods/" + ns + "/runtime/exec"
     with (
-        pytest.raises(WebSocketDisconnect),
-        client.websocket_connect(root + "/pods/" + ns + "/runtime/exec", headers={"Origin": "http://localhost:3000"}),
+        client.websocket_connect(shell, headers={"Origin": "http://localhost:3000"}) as ws,
+        pytest.raises(WebSocketDisconnect) as refused,
     ):
-        pass
+        ws.receive_text()
+    assert refused.value.code == 4403 and "Command Center" in refused.value.reason
     from app.core.errors import PermissionDeniedError
     from app.modules.kubernetes.reserved import ReservedAPI
 

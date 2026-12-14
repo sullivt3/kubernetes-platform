@@ -26,6 +26,8 @@ SUBPROTOCOLS = ["v5.channel.k8s.io", "v4.channel.k8s.io"]
 # Prefer bash, fall back to sh (minimal images often have only sh).
 SHELL = ["/bin/sh", "-c", "if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi"]
 MAX_SESSION_SECONDS = 3600
+MAX_INPUT_CHARS = 65536
+MAX_TERMINAL_SIZE = 1000
 
 
 class BrowserSocket(Protocol):
@@ -49,6 +51,14 @@ def encode_input(data: str) -> bytes:
 
 def encode_resize(cols: int, rows: int) -> bytes:
     return bytes([RESIZE]) + json.dumps({"Width": max(1, cols), "Height": max(1, rows)}).encode()
+
+
+def resize_size(message: dict[str, Any]) -> tuple[int, int] | None:
+    """Validated terminal size from a browser message, or None for a malformed one."""
+    cols, rows = message.get("cols"), message.get("rows")
+    if not isinstance(cols, int) or not isinstance(rows, int) or isinstance(cols, bool) or isinstance(rows, bool):
+        return None
+    return min(max(1, cols), MAX_TERMINAL_SIZE), min(max(1, rows), MAX_TERMINAL_SIZE)
 
 
 def decode_frame(frame: bytes | str) -> dict[str, Any] | None:
@@ -125,10 +135,13 @@ async def bridge(
         while True:
             message = await browser.receive_json()
             kind = message.get("type") if isinstance(message, dict) else None
-            if kind == "input":
-                await k8s.send(encode_input(str(message.get("data", ""))[:65536]))
+            if kind == "input" and isinstance(message.get("data"), str):
+                await k8s.send(encode_input(message["data"][:MAX_INPUT_CHARS]))
             elif kind == "resize":
-                await k8s.send(encode_resize(int(message.get("cols", 80)), int(message.get("rows", 24))))
+                size = resize_size(message)
+                if size:
+                    await k8s.send(encode_resize(*size))
+            # Anything else is ignored: the browser cannot address other exec channels.
 
     tasks = [asyncio.create_task(from_cluster()), asyncio.create_task(from_browser())]
     try:

@@ -713,3 +713,40 @@ def redact_secret(obj: Obj) -> Obj:
         if isinstance(result.get(field), dict):
             result[field] = {k: REDACTED for k in result[field]}
     return result
+
+
+def container_states(pod: Obj) -> list[Obj]:
+    """Per-container log/exec facts from the Pod's own status (regular, init and ephemeral).
+
+    ``previous_logs`` is true only when Kubernetes recorded a terminated earlier instance,
+    which is when a previous-container log can exist; ``started`` is false while a
+    container has never run, so it has no current log yet.
+    """
+    spec, status = pod.get("spec") or {}, pod.get("status") or {}
+    statuses = {
+        s.get("name"): s
+        for group in ("initContainerStatuses", "containerStatuses", "ephemeralContainerStatuses")
+        for s in status.get(group) or []
+        if isinstance(s, dict)
+    }
+    rows: list[Obj] = []
+    for kind, group in (("init", "initContainers"), ("regular", "containers"), ("ephemeral", "ephemeralContainers")):
+        for container in spec.get(group) or []:
+            name = container.get("name")
+            if not name:
+                continue
+            observed = statuses.get(name) or {}
+            state = observed.get("state") or {}
+            current = next(iter(state), None)
+            rows.append(
+                {
+                    "name": name,
+                    "type": kind,
+                    "state": current or "unknown",
+                    "reason": (state.get(current) or {}).get("reason") if current else None,
+                    "started": current in {"running", "terminated"} or bool(observed.get("lastState")),
+                    "previous_logs": bool((observed.get("lastState") or {}).get("terminated")),
+                    "restarts": observed.get("restartCount", 0),
+                }
+            )
+    return rows

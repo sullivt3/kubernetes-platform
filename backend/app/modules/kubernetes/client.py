@@ -15,6 +15,7 @@ Tests replace the transport with :func:`set_client_factory`.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -219,8 +220,8 @@ class KubeClient:
             )
         return response.status, data
 
-    def stream(self, path: str, params: dict[str, Any] | None = None, *, max_seconds: float = 900) -> Any:
-        """Yield decoded lines from a long-lived response (e.g. pod logs with follow=true)."""
+    def stream(self, path: str, params: dict[str, Any] | None = None, *, max_seconds: float = 900) -> LineStream:
+        """Open a long-lived response (e.g. pod logs with follow=true) as closable lines."""
         url = self._base + path
         if params:
             url += "?" + urlencode({k: v for k, v in params.items() if v is not None})
@@ -234,7 +235,8 @@ class KubeClient:
                 url,
                 headers=headers,
                 preload_content=False,
-                timeout=urllib3.Timeout(connect=self._timeout.connect_timeout, read=max_seconds),
+                retries=False,
+                timeout=urllib3.Timeout(connect=self._connect_timeout, read=max_seconds),
             )
         except urllib3.exceptions.HTTPError as exc:
             raise ClusterUnreachableError(f"Cannot reach the Kubernetes API at {self.target.server}: {exc}") from exc
@@ -242,24 +244,12 @@ class KubeClient:
             data = response.read()
             response.release_conn()
             if response.status in (401, 403):
-                raise ClusterAuthError(f"The Kubernetes API rejected the request (HTTP {response.status})")
+                raise ClusterAuthError(
+                    f"The Kubernetes API rejected the request (HTTP {response.status})",
+                    details={"http_status": response.status},
+                )
             _raise_for(response.status, data, path)
-        started = time.monotonic()
-        buffer = b""
-        try:
-            for chunk in response.stream(4096):
-                buffer += chunk
-                *lines, buffer = buffer.split(b"\n")
-                for line in lines:
-                    yield line.decode(errors="replace")
-                if time.monotonic() - started > max_seconds:
-                    break
-            if buffer:
-                yield buffer.decode(errors="replace")
-        except (urllib3.exceptions.ReadTimeoutError, urllib3.exceptions.ProtocolError):
-            return
-        finally:
-            response.release_conn()
+        return LineStream(response, max_seconds)
 
     def close(self) -> None:
         self._pool.clear()
@@ -363,9 +353,57 @@ def forget(cluster_id: Any) -> None:
         previous.close()
 
 
+class LineStream:
+    """Lines of a streaming response. ``close`` may be called from another thread and
+    shuts the upstream connection down at once, unblocking a pending read."""
+
+    def __init__(self, response: Any, max_seconds: float) -> None:
+        self._response, self._max_seconds = response, max_seconds
+        self._closed = threading.Event()
+        self.ended_by_time = False
+
+    def __iter__(self) -> Any:
+        started = time.monotonic()
+        buffer = b""
+        try:
+            for chunk in self._response.stream(4096):
+                buffer += chunk
+                *lines, buffer = buffer.split(b"\n")
+                for line in lines:
+                    yield line.decode(errors="replace")
+                if len(buffer) > MAX_STREAM_LINE_BYTES:
+                    yield buffer.decode(errors="replace")
+                    buffer = b""
+                if time.monotonic() - started > self._max_seconds:
+                    self.ended_by_time = True
+                    break
+            if buffer and not self._closed.is_set():
+                yield buffer.decode(errors="replace")
+        except (urllib3.exceptions.ReadTimeoutError, urllib3.exceptions.ProtocolError, OSError, ValueError):
+            if not self._closed.is_set():
+                self.ended_by_time = True
+            return
+        finally:
+            self.close()
+
+    def close(self) -> None:
+        if self._closed.is_set():
+            return
+        self._closed.set()
+        # Best effort: the connection is being discarded.
+        with contextlib.suppress(Exception):
+            shutdown = getattr(self._response, "shutdown", None)
+            if shutdown:
+                shutdown()
+            self._response.close()
+        with contextlib.suppress(Exception):
+            self._response.release_conn()
+
+
 # --------------------------------------------------------------------------- writes & streaming
 
 MERGE_PATCH = "application/merge-patch+json"
+MAX_STREAM_LINE_BYTES = 64 * 1024
 JSON_PATCH = "application/json-patch+json"
 STRATEGIC_PATCH = "application/strategic-merge-patch+json"
 

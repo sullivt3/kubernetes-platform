@@ -149,11 +149,12 @@ def identity(monkeypatch: pytest.MonkeyPatch) -> Iterator[IdentityHarness]:
 def test_unauthenticated_api_and_terminal_are_rejected(identity: IdentityHarness) -> None:
     assert identity.client.get(f"{API}/auth/session").json()["authenticated"] is False
     assert identity.client.get(f"{API}/clusters").status_code == 401
+    # Accepted, then closed with a reason the browser can read (a refused handshake is only 1006).
     with (
+        identity.client.websocket_connect(f"{API}/clusters/{uuid.uuid4()}/pods/default/web/exec") as ws,
         pytest.raises(WebSocketDisconnect) as closed,
-        identity.client.websocket_connect(f"{API}/clusters/{uuid.uuid4()}/pods/default/web/exec"),
     ):
-        pass
+        ws.receive_text()
     assert closed.value.code == 4401
 
 
@@ -235,13 +236,13 @@ def test_viewer_cannot_write_administer_or_reveal(
 def test_viewer_terminal_denied_before_cluster_access(identity: IdentityHarness) -> None:
     identity.role("viewer")
     with (
-        pytest.raises(WebSocketDisconnect) as closed,
         identity.client.websocket_connect(
             f"{API}/clusters/{uuid.uuid4()}/pods/default/web/exec",
             headers=identity.bearer(),
-        ),
+        ) as ws,
+        pytest.raises(WebSocketDisconnect) as closed,
     ):
-        pass
+        ws.receive_text()
     assert closed.value.code == 4403
 
 

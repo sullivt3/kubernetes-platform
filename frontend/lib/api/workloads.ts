@@ -4,7 +4,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { api, apiRequest, buildUrl } from "./client";
+import { ApiError, api, apiRequest, buildUrl } from "./client";
 import type { InventoryCoverage, KubeEvent, KubePod } from "./kube";
 
 export type ResourceKind =
@@ -51,7 +51,16 @@ export interface Rollout {
 
 /** Observed Job outcome; an accepted Job is not a successful one. */
 export interface JobOutcome { state: "pending" | "running" | "succeeded" | "failed" | "suspended"; message: string; reason?: string }
-export interface TriggerResult { job: string; namespace?: string; uid?: string | null; owner?: { kind: string; name: string; uid?: string | null } }
+export interface TriggerResult { job: string; namespace?: string; uid?: string | null; owner?: { kind: string; name: string; uid?: string | null }; repeated?: boolean }
+
+/** What an accepted controller action changed; its rollout is observed separately. */
+export interface ActionResult { generation?: number | null; observed_generation?: number | null; resource_version?: string | null }
+
+/** A HorizontalPodAutoscaler whose scale target is the workload. */
+export interface Autoscaler { name: string; uid?: string; managed_by_platform: boolean; minimum: number; maximum: number | null; current_replicas?: number | null; desired_replicas?: number | null; able_to_scale?: string | null; scaling_limited: boolean; limited_reason?: string | null }
+
+/** Per-container facts for choosing a log or shell target (from the Pod's status). */
+export interface ContainerStateRow { name: string; type: "regular" | "init" | "ephemeral"; state: string; reason?: string | null; started: boolean; previous_logs: boolean; restarts: number }
 
 /** Observed StatefulSet service identity and per-Pod storage (detail endpoint). */
 export interface StatefulPrerequisites {
@@ -82,6 +91,8 @@ export interface ResourceDetail {
   events: KubeEvent[];
   capabilities: { scale: boolean; restart: boolean; delete: boolean; namespaced: boolean };
   scaling_policy?: Record<string, unknown> | null;
+  autoscalers?: Autoscaler[];
+  container_states?: ContainerStateRow[];
   rollout?: Rollout;
   history?: Revision[];
   pods?: KubePod[];
@@ -187,7 +198,7 @@ export function useScale(clusterId: string, kind: ResourceKind, expected?: Expec
   const invalidate = useInvalidate(clusterId);
   return useMutation({
     mutationFn: ({ namespace, name, replicas }: { namespace: string; name: string; replicas: number }) =>
-      api.post<{ replicas: number; previous: number }>(`${base(clusterId)}/resources/${kind}/${namespace}/${name}/scale`, { replicas, expected_target: expected }),
+      api.post<ActionResult & { replicas: number; previous: number }>(`${base(clusterId)}/resources/${kind}/${namespace}/${name}/scale`, { replicas, expected_target: expected }),
     onSuccess: invalidate,
   });
 }
@@ -214,7 +225,7 @@ export function useRestart(clusterId: string, kind: ResourceKind, expected?: Exp
   const invalidate = useInvalidate(clusterId);
   return useMutation({
     mutationFn: ({ namespace, name }: { namespace: string; name: string }) =>
-      api.post<{ restarted_at: string }>(`${base(clusterId)}/resources/${kind}/${namespace}/${name}/restart`, { expected_target: expected }),
+      api.post<ActionResult & { restarted_at: string }>(`${base(clusterId)}/resources/${kind}/${namespace}/${name}/restart`, { expected_target: expected }),
     onSuccess: invalidate,
   });
 }
@@ -232,7 +243,7 @@ export function useRollback(clusterId: string, expected?: ExpectedTarget) {
   const invalidate = useInvalidate(clusterId);
   return useMutation({
     mutationFn: ({ namespace, name, revision }: { namespace: string; name: string; revision: number }) =>
-      api.post<{ rolled_back_to: number; images: string[] }>(`${base(clusterId)}/deployments/${namespace}/${name}/rollback`, { revision, expected_target: expected }),
+      api.post<ActionResult & { rolled_back_to: number; images: string[] }>(`${base(clusterId)}/deployments/${namespace}/${name}/rollback`, { revision, expected_target: expected }),
     onSuccess: invalidate,
   });
 }
@@ -240,8 +251,8 @@ export function useRollback(clusterId: string, expected?: ExpectedTarget) {
 export function useCronJobTrigger(clusterId: string, expected?: ExpectedTarget) {
   const invalidate = useInvalidate(clusterId);
   return useMutation({
-    mutationFn: ({ namespace, name }: { namespace: string; name: string }) =>
-      api.post<TriggerResult>(`${base(clusterId)}/cronjobs/${namespace}/${name}/trigger`, { expected_target: expected }),
+    mutationFn: ({ namespace, name, runToken }: { namespace: string; name: string; runToken: string }) =>
+      api.post<TriggerResult>(`${base(clusterId)}/cronjobs/${namespace}/${name}/trigger`, { expected_target: expected, run_token: runToken }),
     onSuccess: invalidate,
   });
 }
@@ -274,37 +285,44 @@ export function useRevealSecret(clusterId: string) {
   });
 }
 
+export interface LogSnapshot { text: string; container: string | null; truncated: boolean }
+
+/** A bounded log snapshot of exactly one container; failures keep the server's log state. */
 export async function fetchLogs(
   clusterId: string,
   namespace: string,
   pod: string,
-  options: { container?: string; tail: number; previous: boolean; timestamps: boolean },
-): Promise<string> {
+  options: { container?: string; tail: number; previous: boolean; timestamps: boolean; uid?: string },
+  signal?: AbortSignal,
+): Promise<LogSnapshot> {
   const response = await fetch(
     buildUrl(`${base(clusterId)}/pods/${namespace}/${pod}/logs`, {
       container: options.container,
       tail: options.tail,
       previous: options.previous || undefined,
       timestamps: options.timestamps || undefined,
+      uid: options.uid,
     }),
+    { signal, cache: "no-store" },
   );
   if (!response.ok) {
-    let message = `Could not load logs (HTTP ${response.status})`;
+    let error = new ApiError(response.status, "request_failed", `Could not load logs (HTTP ${response.status})`);
     try {
-      message = (await response.json()).error.message;
+      const body = (await response.json()) as { error?: { code?: string; message?: string; details?: Record<string, unknown> } };
+      if (body.error?.message) error = new ApiError(response.status, body.error.code ?? "request_failed", body.error.message, body.error.details ?? {});
     } catch {
       /* keep default */
     }
-    throw new Error(message);
+    throw error;
   }
-  return response.text();
+  return { text: await response.text(), container: response.headers.get("x-log-container"), truncated: response.headers.get("x-log-truncated") === "true" };
 }
 
-export function logStreamUrl(clusterId: string, namespace: string, pod: string, container?: string, tail = 200): string {
-  return buildUrl(`${base(clusterId)}/pods/${namespace}/${pod}/logs/stream`, { container, tail });
+export function logStreamUrl(clusterId: string, namespace: string, pod: string, options: { container?: string; tail: number; timestamps: boolean; uid?: string }): string {
+  return buildUrl(`${base(clusterId)}/pods/${namespace}/${pod}/logs/stream`, { container: options.container, tail: options.tail, timestamps: options.timestamps, uid: options.uid });
 }
 
-export function terminalUrl(clusterId: string, namespace: string, pod: string, container?: string): string {
+export function terminalUrl(clusterId: string, namespace: string, pod: string, container?: string, uid?: string): string {
   const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return `${scheme}//${window.location.host}${buildUrl(`${base(clusterId)}/pods/${namespace}/${pod}/exec`, { container })}`;
+  return `${scheme}//${window.location.host}${buildUrl(`${base(clusterId)}/pods/${namespace}/${pod}/exec`, { container, uid })}`;
 }

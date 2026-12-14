@@ -141,6 +141,8 @@ def create_app() -> FastAPI:
     ):
         protected.include_router(module.router)
     app.include_router(protected, prefix=settings.api_prefix)
+    # Authenticates in its handler after accepting a same-origin socket (see workloads.terminal_router).
+    app.include_router(workloads.terminal_router, prefix=settings.api_prefix)
     return app
 
 

@@ -44,6 +44,7 @@ import {
 import { formatAge, formatDateTime } from "@/lib/format";
 import { JobOutcomeBadge, KIND_CONFIG, RolloutBadge } from "./kinds";
 import { PodLogs, PodTerminal } from "./pod-io";
+import { actionProgress, containerRows, errorText, newRunToken, type ActionRecord } from "./operations";
 import { YamlApplyPanel } from "./yaml-apply";
 import { WorkloadForm } from "./deployment-form";
 import { ConfigMapForm, SecretForm } from "./config-form";
@@ -53,19 +54,67 @@ import { controllerOwner, editBase, type WorkloadKind } from "./deployment-manif
 
 const FORM_KIND: Partial<Record<ResourceKind, WorkloadKind>> = { pods: "Pod", deployments: "Deployment", replicasets: "ReplicaSet", statefulsets: "StatefulSet", daemonsets: "DaemonSet", jobs: "Job", cronjobs: "CronJob" };
 
+/** Events of this object's current UID (read with the object itself, so never another incarnation's). */
 function Events({ detail }: { detail: ResourceDetail }) {
-  if (detail.coverage?.sources.events?.state === "unavailable") return <p className="text-sm text-amber-300">Events could not be read; see coverage above.</p>;
-  if (!detail.events.length) return <p className="text-sm text-muted-foreground">No recent events for this object.</p>;
+  const source = detail.coverage?.sources.events;
+  if (source?.state === "unavailable") {
+    return <p role="status" className={source.reason === "denied" ? "text-sm text-red-300" : "text-sm text-amber-300"}>{source.reason === "denied" ? "Kubernetes denied reading this object's events. The details on the other tabs are still current." : "Events could not be read right now. The details on the other tabs are still current; refresh to try again."}</p>;
+  }
   return (
-    <ul className="space-y-2 text-sm">
-      {detail.events.map((e, i) => (
-        <li key={i} className="flex gap-2">
-          <StatusPill tone={e.type === "Warning" ? "warning" : "neutral"}>{e.reason}</StatusPill>
-          <span className="flex-1 text-muted-foreground">{e.message}</span>
-          <span className="shrink-0 text-xs text-muted-foreground">{formatAge(e.last_seen)} ×{e.count}</span>
-        </li>
+    <div className="space-y-2">
+      {source?.truncated && <p className="text-xs text-amber-300">More events exist than were read; showing the {detail.events.length} most recent.</p>}
+      {!detail.events.length ? <p className="text-sm text-muted-foreground">Kubernetes returned no events for this object. Events expire after about an hour, so older activity is not shown.</p> : (
+        <ul className="space-y-2 text-sm" aria-label="Events">
+          {detail.events.map((e, i) => (
+            <li key={i} className="flex flex-wrap gap-2">
+              {e.type && <StatusPill tone={e.type === "Warning" ? "warning" : "neutral"}>{e.type}</StatusPill>}
+              {e.reason && <span className="font-medium">{e.reason}</span>}
+              <span className="min-w-[12rem] flex-1 text-muted-foreground">{e.message}</span>
+              <span className="shrink-0 text-xs text-muted-foreground">
+                {e.last_seen ? <time dateTime={e.last_seen} title={formatDateTime(e.last_seen)}>{formatAge(e.last_seen)}</time> : null}
+                {e.count && e.count > 1 ? ` · ${e.count} times${e.first_seen ? ` since ${formatAge(e.first_seen)}` : ""}` : ""}
+                {e.source ? ` · ${e.source}` : ""}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** Autoscalers that own this workload's replica count; direct scaling would be overridden. */
+function AutoscalerNotice({ detail }: { detail: ResourceDetail }) {
+  const source = detail.coverage?.sources.scaling_policy;
+  if (source?.state === "unavailable") return <p role="status" className="text-sm text-amber-300">Autoscalers could not be read, so Scale is unavailable: the platform will not change replicas it cannot confirm are unmanaged.</p>;
+  const scalers = detail.autoscalers ?? [];
+  if (!scalers.length) return null;
+  return (
+    <section aria-label="Autoscalers" className="space-y-1 rounded-md border border-amber-500/30 bg-amber-500/5 p-2 text-sm">
+      {scalers.map((a) => (
+        <p key={a.uid ?? a.name}>
+          HorizontalPodAutoscaler <span className="font-mono text-xs">{a.name}</span>{a.managed_by_platform ? " (this platform's scaling policy)" : " (managed outside this platform)"} sets replicas between {a.minimum} and {a.maximum ?? "?"}
+          {a.current_replicas != null ? `; now ${a.current_replicas}` : ""}{a.desired_replicas != null ? `, wants ${a.desired_replicas}` : ""}{a.scaling_limited ? ` (limited: ${a.limited_reason ?? "at a bound"})` : ""}.
+        </p>
       ))}
-    </ul>
+      <p className="text-xs text-muted-foreground">Direct scaling is refused while an autoscaler manages replicas{scalers.length > 1 ? ". Several autoscalers target this workload and conflict with each other; keep only one" : ""}.</p>
+    </section>
+  );
+}
+
+/** An accepted action, kept apart from what the controller has observed since. */
+function ActionNotice({ record, detail, onDismiss }: { record: ActionRecord; detail: ResourceDetail; onDismiss: () => void }) {
+  const progress = actionProgress(record, detail.object);
+  return (
+    <div role="status" className="flex items-start gap-2 rounded border border-sky-500/30 bg-sky-500/5 p-2 text-sm">
+      <p className="flex-1">
+        {record.label}: Kubernetes accepted the request{typeof record.generation === "number" ? ` (generation ${record.generation})` : ""}.{" "}
+        {progress === "observed" ? <>The controller has observed it{detail.rollout ? <>; rollout: <RolloutBadge rollout={detail.rollout} /> {detail.rollout.message}</> : "."}</>
+          : progress === "replaced" ? "The object was replaced since; this result no longer applies."
+          : "Waiting for the controller to observe it; acceptance is not a completed rollout."}
+      </p>
+      <Button size="xs" variant="ghost" onClick={onDismiss}>Dismiss</Button>
+    </div>
   );
 }
 
@@ -90,7 +139,7 @@ function PodsTable({ detail, clusterId }: { detail: ResourceDetail; clusterId: s
   );
 }
 
-function History({ clusterId, detail }: { clusterId: string; detail: ResourceDetail }) {
+function History({ clusterId, detail, onAccepted }: { clusterId: string; detail: ResourceDetail; onAccepted: (record: ActionRecord) => void }) {
   const canWrite = useCan("clusters.write");
   const rollback = useRollback(clusterId, resourceIdentity(detail));
   const [target, setTarget] = useState<number | null>(null);
@@ -121,14 +170,14 @@ function History({ clusterId, detail }: { clusterId: string; detail: ResourceDet
         onOpenChange={(open) => !open && setTarget(null)}
         destructive={false}
         title={`Roll back ${name} to revision ${target}?`}
-        description={<p>The pod template of revision {target} becomes current and a new rollout starts.</p>}
+        description={<p>The pod template of revision {target} becomes current and a new rollout starts. The request is refused if the Deployment changed since you opened it.</p>}
         confirmLabel="Roll back"
         pending={rollback.isPending}
         onConfirm={() =>
           target &&
           rollback.mutate(
             { namespace, name, revision: target },
-            { onSuccess: () => { toast.success(`Rolling back to revision ${target}`); setTarget(null); }, onError: (e) => toast.error("Rollback failed", { description: e.message }) },
+            { onSuccess: (r) => { onAccepted({ label: `Rollback to revision ${target}`, generation: r.generation }); setTarget(null); }, onError: (e) => toast.error("Rollback failed", { description: errorText(e) }) },
           )
         }
       />
@@ -364,7 +413,7 @@ function Overview({ detail }: { detail: ResourceDetail }) {
   );
 }
 
-function ScaleDialog({ open, onOpenChange, clusterId, kind, detail }: { open: boolean; onOpenChange: (o: boolean) => void; clusterId: string; kind: ResourceKind; detail: ResourceDetail }) {
+function ScaleDialog({ open, onOpenChange, clusterId, kind, detail, onAccepted }: { open: boolean; onOpenChange: (o: boolean) => void; clusterId: string; kind: ResourceKind; detail: ResourceDetail; onAccepted: (record: ActionRecord) => void }) {
   const scale = useScale(clusterId, kind, resourceIdentity(detail));
   const current = Number((detail.summary.replicas ?? detail.summary.desired ?? 1) as number);
   const [value, setValue] = useState(String(current));
@@ -383,8 +432,8 @@ function ScaleDialog({ open, onOpenChange, clusterId, kind, detail }: { open: bo
           <Button
             disabled={!valid || n === current || scale.isPending}
             onClick={() => scale.mutate({ namespace: detail.summary.namespace ?? "default", name: detail.summary.name, replicas: n }, {
-              onSuccess: () => { toast.success(`Scaled to ${n}`); onOpenChange(false); },
-              onError: (e) => toast.error("Scale failed", { description: e.message }),
+              onSuccess: (r) => { onAccepted({ label: `Scale to ${n}`, generation: r.generation }); onOpenChange(false); },
+              onError: (e) => toast.error("Scale failed", { description: errorText(e) }),
             })}
           >
             Scale to {valid ? n : "…"}
@@ -455,6 +504,9 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
   const [ownerAck, setOwnerAck] = useState(false);
   const [formNotice, setFormNotice] = useState<string | null>(null);
   const [runNotice, setRunNotice] = useState<TriggerResult | null>(null);
+  const [runToken, setRunToken] = useState<string | null>(null);
+  const [suspending, setSuspending] = useState(false);
+  const [action, setAction] = useState<ActionRecord | null>(null);
   const actualUid = (detail.data?.object.metadata as { uid?: unknown } | undefined)?.uid;
   if (!pinnedUid && detail.isFetchedAfterMount && !detail.isError && typeof actualUid === "string") setPinnedUid(actualUid);
   const replaced = Boolean(detail.data && (typeof actualUid !== "string" || !sameResource(pinnedUid, actualUid)));
@@ -467,11 +519,14 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
   const suspend = useCronJobSuspend(clusterId, expected);
   const isPod = kind === "pods";
   const onDelete = (d?.object.spec as { updateStrategy?: { type?: string } } | undefined)?.updateStrategy?.type === "OnDelete";
-  const containers = [...(d?.containers ?? []), ...(d?.init_containers ?? [])];
+  const containers = containerRows(d?.container_states, [...(d?.containers ?? []), ...(d?.init_containers ?? [])]);
+  const autoscaled = Boolean(d?.autoscalers?.length) || d?.coverage?.sources.scaling_policy?.state === "unavailable";
+  const foreignScaler = Boolean(d?.autoscalers?.some((a) => !a.managed_by_platform));
   // Controller-owned Pods/ReplicaSets: direct mutations need an explicit acknowledgement
   // (a browser intent prompt; the server's identity/RBAC/admission checks still apply).
   const owner = d && (kind === "pods" || kind === "replicasets") ? controllerOwner(d.object) : null;
   const ownerGate = Boolean(canWrite && owner && !ownerAck);
+  const scaleBlock = ownerGate ? "Acknowledge the owner notice first" : autoscaled ? "An autoscaler manages replicas (or autoscalers could not be read)" : undefined;
   const formKind = canWrite && !config.inspectOnly ? FORM_KIND[kind] : undefined;
   const serviceForm = canWrite && !config.inspectOnly && kind === "services";
   const configForm = canWrite && !config.inspectOnly && (kind === "configmaps" || kind === "secrets");
@@ -504,29 +559,26 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
               {canWrite && owner && <label className="mt-1 flex items-start gap-2 text-xs"><input type="checkbox" checked={ownerAck} onChange={(e) => setOwnerAck(e.target.checked)} /> <span>I understand {owner.kind}/{owner.name} manages this {config.singular.toLowerCase()}: ordinary changes belong on the owner, and direct scale, edit or delete can be reverted, replaced or superseded by it.</span></label>}
             </div>}
             <div className="flex flex-wrap gap-2">
-              {canWrite && d.capabilities.scale && <Button size="sm" variant="outline" disabled={ownerGate} title={ownerGate ? "Acknowledge the owner notice first" : undefined} onClick={() => setScaling(true)}><Scaling /> Scale</Button>}
-              {canWrite && kind === "deployments" && (!d.coverage?.sources.scaling_policy || d.coverage.sources.scaling_policy.state === "complete") && <Button size="sm" variant="outline" onClick={() => setPolicyDialog(true)}><Scaling /> {d.scaling_policy ? "Scaling policy" : "Autoscale"}</Button>}
+              {canWrite && d.capabilities.scale && <Button size="sm" variant="outline" disabled={Boolean(scaleBlock)} title={scaleBlock} onClick={() => setScaling(true)}><Scaling /> Scale</Button>}
+              {canWrite && kind === "deployments" && (!d.coverage?.sources.scaling_policy || d.coverage.sources.scaling_policy.state === "complete") && <Button size="sm" variant="outline" disabled={foreignScaler} title={foreignScaler ? "Another autoscaler already targets this Deployment" : undefined} onClick={() => setPolicyDialog(true)}><Scaling /> {d.scaling_policy ? "Scaling policy" : "Autoscale"}</Button>}
               {canWrite && d.capabilities.restart && <Button size="sm" variant="outline" onClick={() => setRestarting(true)}><RotateCw /> Restart</Button>}
               {canWrite && kind === "cronjobs" && (
                 <>
-                  <Button size="sm" variant="outline" disabled={trigger.isPending} onClick={() => trigger.mutate(target, { onSuccess: (r) => { setRunNotice(r); toast.success(`Created Job ${r.job}`, { description: "Its outcome is observed separately in the Jobs tab." }); }, onError: (e) => toast.error("Could not start job", { description: e.message }) })}><Zap /> Run now</Button>
-                  <Button size="sm" variant="outline" disabled={suspend.isPending} onClick={() => suspend.mutate({ ...target, suspend: !d.summary.suspend }, {
-                    onSuccess: (r) => r.suspend
-                      ? toast.success("Suspended: no new runs will start", { description: r.active_jobs?.length ? `${r.active_jobs.length} running Job(s) continue: ${r.active_jobs.join(", ")}` : "No Job is running now; suspension does not stop running Jobs." })
-                      : toast.success("Resumed: future runs follow the schedule", { description: "Missed runs start only if they are within the starting deadline." }),
-                    onError: (e) => toast.error("Failed", { description: e.message }),
-                  })}>
+                  <Button size="sm" variant="outline" disabled={trigger.isPending} onClick={() => setRunToken((t) => t ?? newRunToken())}><Zap /> Run now</Button>
+                  <Button size="sm" variant="outline" disabled={suspend.isPending} onClick={() => setSuspending(true)}>
                     {d.summary.suspend ? <><Play /> Resume</> : <><Pause /> Suspend</>}
                   </Button>
                 </>
               )}
               {canWrite && d.capabilities.delete && <Button size="sm" variant="outline" className="ml-auto" disabled={ownerGate} title={ownerGate ? "Acknowledge the owner notice first" : undefined} onClick={() => setDeleting(true)}><Trash2 className="text-red-400" /> Delete</Button>}
             </div>
+            {action && <ActionNotice record={action} detail={d} onDismiss={() => setAction(null)} />}
+            {d.capabilities.scale && <AutoscalerNotice detail={d} />}
             {runNotice && kind === "cronjobs" && (
               <p role="status" className="rounded border border-emerald-500/30 bg-emerald-500/5 p-2 text-sm">
                 Created Job{" "}
                 <Link className="font-mono underline" href={workloadHref(clusterId, "Job", { namespace: runNotice.namespace ?? target.namespace, name: runNotice.job, uid: runNotice.uid ?? undefined })!}>{runNotice.job}</Link>
-                {runNotice.owner ? `, owned by ${runNotice.owner.kind}/${runNotice.owner.name}` : ""}. That is not a successful run: follow its outcome there or in the Jobs tab.
+                {runNotice.owner ? `, owned by ${runNotice.owner.kind}/${runNotice.owner.name}` : ""}{runNotice.repeated ? " (this retry found the Job the first request already created; no second run was started)" : ""}. That is not a successful run: follow its outcome there or in the Jobs tab.
               </p>
             )}
             <Tabs value={tab} onValueChange={(tab) => { setLocalTab(tab); onTabChange?.(tab); }}>
@@ -551,10 +603,10 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
                 {kind === "services" && d.exposure && <ServicePanel clusterId={clusterId} detail={d} exposure={d.exposure} />}
                 {d.services && <WorkloadServices clusterId={clusterId} detail={d} canWrite={canWrite} />}
               </TabsContent>
-              {isPod && <TabsContent value="logs" className="pt-4"><PodLogs clusterId={clusterId} namespace={target.namespace} pod={target.name} containers={containers} /></TabsContent>}
-              {canExec && isPod && <TabsContent value="terminal" className="pt-4"><PodTerminal clusterId={clusterId} namespace={target.namespace} pod={target.name} containers={d.containers ?? []} /></TabsContent>}
+              {isPod && <TabsContent value="logs" className="pt-4"><PodLogs clusterId={clusterId} namespace={target.namespace} pod={target.name} uid={expected?.uid} containers={containers} /></TabsContent>}
+              {canExec && isPod && <TabsContent value="terminal" className="pt-4"><PodTerminal clusterId={clusterId} namespace={target.namespace} pod={target.name} uid={expected?.uid} containers={containers} /></TabsContent>}
               {d.pods && <TabsContent value="pods" className="pt-4">{d.coverage?.sources.pods?.state === "unavailable" ? <p>Related Pods could not be read; see coverage above.</p> : <PodsTable detail={d} clusterId={clusterId} />}</TabsContent>}
-              {d.history && <TabsContent value="history" className="pt-4">{d.coverage?.sources.history?.state === "unavailable" ? <p>History could not be read; see coverage above.</p> : <History clusterId={clusterId} detail={d} />}</TabsContent>}
+              {d.history && <TabsContent value="history" className="pt-4">{d.coverage?.sources.history?.state === "unavailable" ? <p>History could not be read; see coverage above.</p> : <History clusterId={clusterId} detail={d} onAccepted={setAction} />}</TabsContent>}
               {d.jobs && (
                 <TabsContent value="jobs" className="pt-4">
                   <ul className="space-y-1 text-sm">
@@ -603,7 +655,7 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
               )}
               {!config.inspectOnly && <TabsContent value="events" className="pt-4"><Events detail={d} /></TabsContent>}
             </Tabs>
-            {canWrite && d.capabilities.scale && scaling && <ScaleDialog open={scaling} onOpenChange={setScaling} clusterId={clusterId} kind={kind} detail={d} />}
+            {canWrite && d.capabilities.scale && scaling && <ScaleDialog open={scaling} onOpenChange={setScaling} clusterId={clusterId} kind={kind} detail={d} onAccepted={setAction} />}
             {canWrite && kind === "deployments" && policyDialog && <ScalingPolicyDialog open={policyDialog} onOpenChange={setPolicyDialog} clusterId={clusterId} detail={d} />}
             <ConfirmDialog
               open={canWrite && restarting}
@@ -616,8 +668,42 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
                 {kind === "statefulsets" && " Restarting does not back up or restore data."}</p>}
               confirmLabel="Restart"
               pending={restart.isPending}
-              onConfirm={() => restart.mutate(target, { onSuccess: () => { toast.success("Restart started"); setRestarting(false); }, onError: (e) => toast.error("Restart failed", { description: e.message }) })}
+              onConfirm={() => restart.mutate(target, { onSuccess: (r) => { setAction({ label: "Restart", generation: r.generation }); setRestarting(false); }, onError: (e) => { setRestarting(false); toast.error("Restart failed", { description: errorText(e) }); } })}
             />
+            {kind === "cronjobs" && (
+              <>
+                <ConfirmDialog
+                  open={canWrite && runToken !== null}
+                  onOpenChange={(open) => !open && setRunToken(null)}
+                  destructive={false}
+                  title={`Run ${target.name} now?`}
+                  description={<p>Creates one Job from the CronJob&apos;s current template, outside its schedule; it counts as a running Job for the schedule&apos;s concurrency policy. If the result is uncertain, confirming again reuses this run and never starts a second Job.</p>}
+                  confirmLabel={trigger.isError ? "Retry this run" : "Run now"}
+                  pending={trigger.isPending}
+                  onConfirm={() => runToken && trigger.mutate({ ...target, runToken }, {
+                    onSuccess: (r) => { setRunNotice(r); setRunToken(null); toast.success(r.repeated ? `Job ${r.job} already existed for this run` : `Created Job ${r.job}`, { description: "Its outcome is observed separately in the Jobs tab." }); },
+                    onError: (e) => toast.error("Could not start the run", { description: errorText(e) }),
+                  })}
+                />
+                <ConfirmDialog
+                  open={canWrite && suspending}
+                  onOpenChange={setSuspending}
+                  destructive={false}
+                  title={d.summary.suspend ? `Resume ${target.name}?` : `Suspend ${target.name}?`}
+                  description={<p>{d.summary.suspend ? "Future runs follow the schedule again. Missed runs start only if they are within the starting deadline." : "No new runs start until you resume it. Jobs that are already running continue; suspending never stops them."}</p>}
+                  confirmLabel={d.summary.suspend ? "Resume" : "Suspend"}
+                  pending={suspend.isPending}
+                  onConfirm={() => suspend.mutate({ ...target, suspend: !d.summary.suspend }, {
+                    onSuccess: (r) => {
+                      setSuspending(false);
+                      if (r.suspend) toast.success("Suspended: no new runs will start", { description: r.active_jobs?.length ? `${r.active_jobs.length} running Job(s) continue: ${r.active_jobs.join(", ")}` : "No Job is running now." });
+                      else toast.success("Resumed: future runs follow the schedule");
+                    },
+                    onError: (e) => toast.error(d.summary.suspend ? "Could not resume" : "Could not suspend", { description: errorText(e) }),
+                  })}
+                />
+              </>
+            )}
             <ConfirmDialog
               open={canWrite && deleting}
               onOpenChange={setDeleting}
@@ -633,7 +719,7 @@ function ResourceDetailBody({ clusterId, kind, target, onClose, onTabChange }: D
               confirmText={target.name}
               confirmLabel="Delete"
               pending={remove.isPending}
-              onConfirm={() => remove.mutate(target, { onSuccess: () => { toast.success(`Deleted ${target.name}`); setDeleting(false); onClose(); }, onError: (e) => toast.error("Delete failed", { description: e.message }) })}
+              onConfirm={() => remove.mutate(target, { onSuccess: () => { toast.success(`Deleted ${target.name}`); setDeleting(false); onClose(); }, onError: (e) => toast.error("Delete failed", { description: errorText(e) }) })}
             />
           </>
         )}

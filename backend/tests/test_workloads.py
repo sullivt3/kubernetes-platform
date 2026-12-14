@@ -506,7 +506,10 @@ class TestWorkloadApi:
         scaled = mutation(
             client, "POST", f"{API}/clusters/{cluster_id}/resources/deployments/default/web/scale", json={"replicas": 5}
         ).json()
-        assert scaled == {"replicas": 5, "previous": 2} and store.objects[path]["spec"]["replicas"] == 5
+        assert scaled["replicas"] == 5 and scaled["previous"] == 2 and store.objects[path]["spec"]["replicas"] == 5
+        # Request success carries the object generation; the controller's progress is observed separately.
+        assert scaled["generation"] == store.objects[path]["metadata"]["generation"]
+        assert scaled["observed_generation"] is None
         assert (
             mutation(
                 client,
@@ -1216,6 +1219,15 @@ class TestWorkloadApi:
         assert [(j["name"], j["outcome"]["state"]) for j in detail["jobs"]] == [("nightly-28000000", "succeeded")]
 
     def test_logs(self, client: TestClient, store: FakeStore, cluster_id: str) -> None:
+        store.put(
+            {
+                "apiVersion": "v1",
+                "kind": "Pod",
+                "metadata": {"name": "web-1", "namespace": "default"},
+                "spec": {"containers": [{"name": "nginx", "image": "nginx"}]},
+                "status": {"containerStatuses": [{"name": "nginx", "state": {"running": {}}}]},
+            }
+        )
         store.logs["/api/v1/namespaces/default/pods/web-1/log"] = "line one\nline two\n"
         text = client.get(
             f"{API}/clusters/{cluster_id}/pods/default/web-1/logs", params={"container": "nginx", "tail": 50}
@@ -1225,7 +1237,7 @@ class TestWorkloadApi:
         assert params["container"] == "nginx" and params["tailLines"] == 50
         with client.stream("GET", f"{API}/clusters/{cluster_id}/pods/default/web-1/logs/stream") as response:
             body = "".join(response.iter_text())
-        assert body.count("event: line") == 2 and body.rstrip().endswith("event: end\ndata: {}")
+        assert body.count("event: line") == 2 and body.rstrip().endswith('event: end\ndata: {"reason": "ended"}')
 
     def test_input_validation(self, client: TestClient, store: FakeStore, cluster_id: str) -> None:
         assert client.get(f"{API}/clusters/{cluster_id}/resources/widgets").status_code == 422

@@ -274,7 +274,7 @@ def run(browser, role):
             ).to_have_count(0 if role == "viewer" else 1)
             dialog.get_by_role("tab", name="Events", exact=False).click()
             expect(
-                dialog.get_by_text("No recent events for this object.")
+                dialog.get_by_text("Kubernetes returned no events for this object.", exact=False)
             ).to_be_visible()
             if key == "replicasets":
                 dialog.get_by_role("link", name="Deployment/owner").click()

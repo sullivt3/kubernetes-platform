@@ -23,6 +23,7 @@ from app.core.errors import (
     ConfirmationRequiredError,
     ConflictError,
     InvalidStateError,
+    PermissionDeniedError,
     PlatformError,
     ValidationFailedError,
 )
@@ -38,11 +39,52 @@ from app.modules.workloads.kinds import ADMISSION_API_VERSION, KINDS, RBAC_API_V
 Obj = dict[str, Any]
 NAME_RE = re.compile(r"^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$")
 MAX_LOG_BYTES = 2 * 1024 * 1024
+# The kubelet answers 200 with one of these messages, instead of log lines, when the container
+# runtime no longer holds the requested instance's log (for example an older crashed instance).
+RUNTIME_LOG_GONE = re.compile(
+    r"(unable to retrieve container logs for [a-z0-9-]+://[0-9a-f]{12,64}"
+    r'|failed to try resolving symlinks in path "[^"\n]{1,1024}": lstat [^\n]{1,1024}: no such file or directory)\s*'
+)
 
 
 def _check_name(value: str | None, what: str) -> None:
     if value is not None and not NAME_RE.match(value):
         raise ValidationFailedError(f"Invalid {what} '{value}'")
+
+
+HPA_API = "/apis/autoscaling/v2/namespaces/{namespace}/horizontalpodautoscalers"
+PLATFORM_LABEL = ("app.kubernetes.io/managed-by", "kubernetes-platform")
+RUN_TOKEN = re.compile(r"^[a-z0-9]{8,16}$")
+RUN_TOKEN_ANNOTATION = "kplatform.io/run-token"
+
+
+def autoscaler_view(hpa: Obj) -> Obj:
+    meta, spec, status = hpa.get("metadata") or {}, hpa.get("spec") or {}, hpa.get("status") or {}
+    conditions = {c.get("type"): c for c in status.get("conditions") or [] if isinstance(c, dict)}
+    limited = conditions.get("ScalingLimited") or {}
+    able = conditions.get("AbleToScale") or {}
+    return {
+        "name": meta.get("name"),
+        "uid": meta.get("uid"),
+        "managed_by_platform": (meta.get("labels") or {}).get(PLATFORM_LABEL[0]) == PLATFORM_LABEL[1],
+        "minimum": spec.get("minReplicas", 1),
+        "maximum": spec.get("maxReplicas"),
+        "current_replicas": status.get("currentReplicas"),
+        "desired_replicas": status.get("desiredReplicas"),
+        "able_to_scale": able.get("status"),
+        "scaling_limited": limited.get("status") == "True",
+        "limited_reason": limited.get("reason"),
+    }
+
+
+def observed(obj: Obj) -> Obj:
+    """Requested object generation next to what its controller has observed so far."""
+    meta, status = obj.get("metadata") or {}, obj.get("status") or {}
+    return {
+        "generation": meta.get("generation"),
+        "observed_generation": status.get("observedGeneration"),
+        "resource_version": meta.get("resourceVersion"),
+    }
 
 
 class WorkloadService:
@@ -92,6 +134,19 @@ class WorkloadService:
         )
         self.session.commit()
 
+    def _autoscalers(self, api: kclient.ClusterAPI, kind: str, namespace: str | None, name: str) -> list[Obj]:
+        """HorizontalPodAutoscalers in the namespace whose scale target is this object."""
+        try:
+            items, _ = kclient.list_items(api, HPA_API.format(namespace=namespace))
+        except kclient.NotFoundInClusterError:
+            return []  # autoscaling/v2 is not served: nothing can manage replicas
+        return [
+            hpa
+            for hpa in items
+            if ((hpa.get("spec") or {}).get("scaleTargetRef") or {}).get("kind") == kind
+            and ((hpa.get("spec") or {}).get("scaleTargetRef") or {}).get("name") == name
+        ]
+
     # ------------------------------------------------------------------ reads
 
     def list_resources(self, principal: Principal, cluster_id: uuid.UUID, key: str, namespace: str | None) -> Obj:
@@ -128,7 +183,14 @@ class WorkloadService:
                 )
                 event_coverage = inventory.source(limited)
             except PlatformError as exc:
-                event_coverage = {"state": "unavailable", "message": exc.message}
+                denied = (getattr(exc, "http_status", None) or (exc.details or {}).get("http_status")) == 403
+                event_coverage = {
+                    "state": "unavailable",
+                    "reason": "denied" if denied else "failed",
+                    "message": "Kubernetes denied reading events for this object"
+                    if denied
+                    else "Events could not be read; the object details are still current",
+                }
         result: Obj = {
             "kind": kind.kind,
             "summary": summaries.summarize(key, obj),
@@ -154,19 +216,16 @@ class WorkloadService:
                 sources[source] = {"state": "unavailable", "message": exc.message}
                 return []
 
+        hpas: list[Obj] = []
+        if kind.scalable:
+            hpas = related("scaling_policy", lambda: (self._autoscalers(api, kind.kind, namespace, name), False))
+            result["autoscalers"] = [autoscaler_view(hpa) for hpa in hpas]
         if key == "deployments":
-            hpas = related(
-                "scaling_policy",
-                lambda: kclient.list_items(
-                    api, f"/apis/autoscaling/v2/namespaces/{namespace}/horizontalpodautoscalers"
-                ),
-            )
             policy = next(
                 (
                     hpa
                     for hpa in hpas
-                    if ((hpa.get("spec") or {}).get("scaleTargetRef") or {}).get("kind") == "Deployment"
-                    and ((hpa.get("spec") or {}).get("scaleTargetRef") or {}).get("name") == name
+                    if ((hpa.get("metadata") or {}).get("labels") or {}).get(PLATFORM_LABEL[0]) == PLATFORM_LABEL[1]
                 ),
                 None,
             )
@@ -184,6 +243,7 @@ class WorkloadService:
             spec = obj.get("spec") or {}
             result["containers"] = [c.get("name") for c in spec.get("containers") or []]
             result["init_containers"] = [c.get("name") for c in spec.get("initContainers") or []]
+            result["container_states"] = summaries.container_states(obj)
         if key == "jobs":
             result["outcome"] = summaries.job_outcome(obj)
         if key == "services":
@@ -446,6 +506,21 @@ class WorkloadService:
         _check_name(namespace, "namespace")
         _check_name(name, "name")
         cluster, api = self._api(principal, cluster_id)
+        try:
+            managing = self._autoscalers(api, kind.kind, namespace, name)
+        except PlatformError:
+            raise InvalidStateError(
+                "Could not confirm whether a HorizontalPodAutoscaler manages this workload's replicas; "
+                "scaling was not attempted"
+            ) from None
+        if managing:
+            hpa = autoscaler_view(managing[0])
+            raise ConflictError(
+                f"HorizontalPodAutoscaler {hpa['name']} manages these replicas "
+                f"({hpa['minimum']}-{hpa['maximum']}); a direct scale would be overridden. "
+                "Change the autoscaler's bounds instead.",
+                details={"autoscaler": hpa["name"]},
+            )
         current = kclient.get_json(api, kind.item(namespace, name) + "/scale")
         before = (current.get("spec") or {}).get("replicas")
         kclient.send_json(
@@ -464,7 +539,7 @@ class WorkloadService:
             name,
             replicas={"from": before, "to": replicas},
         )
-        return {"replicas": replicas, "previous": before}
+        return {"replicas": replicas, "previous": before, **observed(kclient.get_json(api, kind.item(namespace, name)))}
 
     def set_scaling_policy(
         self,
@@ -493,6 +568,17 @@ class WorkloadService:
         kclient.get_json(api, KINDS["deployments"].item(namespace, name))
         suffix = hashlib.sha256(f"{namespace}/{name}".encode()).hexdigest()[:8]
         hpa_name = f"kplatform-{name[:50].rstrip('-')}-{suffix}"
+        others = [
+            hpa["metadata"]["name"]
+            for hpa in self._autoscalers(api, "Deployment", namespace, name)
+            if (hpa.get("metadata") or {}).get("name") != hpa_name
+        ]
+        if others:
+            raise ConflictError(
+                f"HorizontalPodAutoscaler {others[0]} already targets this Deployment; two autoscalers on one "
+                "workload conflict. Change or remove it through its owner.",
+                details={"autoscaler": others[0]},
+            )
         resource = "cpu" if metric == "cpu" else "memory"
         body = {
             "apiVersion": "autoscaling/v2",
@@ -600,9 +686,11 @@ class WorkloadService:
         cluster, api = self._api(principal, cluster_id)
         stamp = datetime.now(UTC).isoformat()
         body = {"spec": {"template": {"metadata": {"annotations": {"kubectl.kubernetes.io/restartedAt": stamp}}}}}
-        kclient.send_json(api, "PATCH", kind.item(namespace, name), body, content_type=kclient.STRATEGIC_PATCH)
+        updated = kclient.send_json(
+            api, "PATCH", kind.item(namespace, name), body, content_type=kclient.STRATEGIC_PATCH
+        )
         self._audit(principal, cluster, f"{key[:-1]}.restart", kind.kind, namespace, name)
-        return {"restarted_at": stamp}
+        return {"restarted_at": stamp, **observed(updated or {})}
 
     def rollback(self, principal: Principal, cluster_id: uuid.UUID, namespace: str, name: str, revision: int) -> Obj:
         """Roll a Deployment back to a previous revision (what `kubectl rollout undo` does)."""
@@ -620,7 +708,7 @@ class WorkloadService:
         rs = kclient.get_json(api, KINDS["replicasets"].item(namespace, target["replicaset"]))
         template = copy.deepcopy((rs.get("spec") or {}).get("template") or {})
         (template.get("metadata") or {}).get("labels", {}).pop("pod-template-hash", None)
-        kclient.send_json(
+        updated = kclient.send_json(
             api,
             "PATCH",
             kind.item(namespace, name),
@@ -628,16 +716,41 @@ class WorkloadService:
             content_type=kclient.JSON_PATCH,
         )
         self._audit(principal, cluster, "deployment.rollback", "Deployment", namespace, name, revision=revision)
-        return {"rolled_back_to": revision, "images": target["images"]}
+        return {"rolled_back_to": revision, "images": target["images"], **observed(updated or {})}
 
-    def cronjob_trigger(self, principal: Principal, cluster_id: uuid.UUID, namespace: str, name: str) -> Obj:
+    def cronjob_trigger(
+        self, principal: Principal, cluster_id: uuid.UUID, namespace: str, name: str, run_token: str | None = None
+    ) -> Obj:
+        """Create one Job from the CronJob's template.
+
+        A client run token names the Job deterministically, so retrying the same request
+        after an uncertain outcome returns the Job it already created instead of a second run.
+        """
         _check_name(namespace, "namespace")
         _check_name(name, "name")
+        if run_token is not None and not RUN_TOKEN.match(run_token):
+            raise ValidationFailedError("Run token must be 8-16 lowercase letters or digits")
+        suffix = run_token or f"{datetime.now(UTC):%Y%m%d%H%M%S}"
+        job_name = f"{name[: 63 - len('-manual-') - len(suffix)].rstrip('-')}-manual-{suffix}"
+        if run_token:
+            # A retry is answered before the target guard: the first run may have changed
+            # the CronJob's status (and so its resourceVersion) already.
+            _, reader = self.kubernetes.api(principal, cluster_id)
+            cronjob = kclient.get_json(reader, KINDS["cronjobs"].item(namespace, name))
+            owner_uid = (cronjob.get("metadata") or {}).get("uid")
+            existing = self._existing_run(reader, namespace, job_name, owner_uid, run_token)
+            if existing is not None:
+                return {
+                    "job": job_name,
+                    "namespace": namespace,
+                    "uid": (existing.get("metadata") or {}).get("uid"),
+                    "owner": {"kind": "CronJob", "name": name, "uid": owner_uid},
+                    "repeated": True,
+                }
         cluster, api = self._api(principal, cluster_id)
         cronjob = kclient.get_json(api, KINDS["cronjobs"].item(namespace, name))
         meta = cronjob.get("metadata") or {}
         job_template = (cronjob.get("spec") or {}).get("jobTemplate") or {}
-        job_name = f"{name}-manual-{datetime.now(UTC):%Y%m%d%H%M%S}"[:63].rstrip("-")
         template_meta = job_template.get("metadata") or {}
         job = {
             "apiVersion": "batch/v1",
@@ -649,6 +762,7 @@ class WorkloadService:
                 "annotations": {
                     **(template_meta.get("annotations") or {}),
                     "cronjob.kubernetes.io/instantiate": "manual",
+                    **({RUN_TOKEN_ANNOTATION: run_token} if run_token else {}),
                 },
                 "ownerReferences": [
                     {
@@ -670,7 +784,23 @@ class WorkloadService:
             "namespace": namespace,
             "uid": (created.get("metadata") or {}).get("uid"),
             "owner": {"kind": "CronJob", "name": name, "uid": meta.get("uid")},
+            "repeated": False,
         }
+
+    def _existing_run(
+        self, api: kclient.ClusterAPI, namespace: str, job_name: str, owner_uid: str | None, run_token: str
+    ) -> Obj | None:
+        """The Job an earlier request with this run token created, or None when there is none yet."""
+        try:
+            job = kclient.get_json(api, KINDS["jobs"].item(namespace, job_name))
+        except kclient.NotFoundInClusterError:
+            return None
+        meta = job.get("metadata") or {}
+        if (meta.get("annotations") or {}).get(RUN_TOKEN_ANNOTATION) != run_token or not any(
+            o.get("uid") == owner_uid for o in meta.get("ownerReferences") or []
+        ):
+            raise ConflictError("A different Job already uses this run's name; start a new run")
+        return job
 
     def cronjob_suspend(
         self, principal: Principal, cluster_id: uuid.UUID, namespace: str, name: str, suspend: bool
@@ -758,6 +888,83 @@ class WorkloadService:
 
     # ------------------------------------------------------------------ logs
 
+    def _log_target(
+        self,
+        api: kclient.ClusterAPI,
+        namespace: str,
+        pod: str,
+        container: str | None,
+        uid: str | None,
+        *,
+        previous: bool,
+        exec_target: bool = False,
+    ) -> Obj:
+        """Resolve exactly the container the user chose, from the Pod's current status.
+
+        Never lets Kubernetes pick a default container, and reports why a log or shell
+        cannot exist (no earlier instance, not started yet) instead of an opaque error.
+        """
+        obj = kclient.get_json(api, KINDS["pods"].item(namespace, pod))
+        meta = obj.get("metadata") or {}
+        if uid and meta.get("uid") != uid:
+            raise ConflictError(
+                "This Pod was replaced by a new Pod with the same name; open the current Pod",
+                details={"log_state": "replaced"},
+            )
+        states = summaries.container_states(obj)
+        if container is None:
+            regular = [row for row in states if row["type"] == "regular"]
+            if len(regular) != 1:
+                raise ValidationFailedError(
+                    "Choose a container: this Pod has more than one", details={"log_state": "choose_container"}
+                )
+            container = regular[0]["name"]
+        chosen = next((row for row in states if row["name"] == container), None)
+        if chosen is None:
+            raise ValidationFailedError(
+                f"Container '{container}' is not part of this Pod", details={"log_state": "unknown_container"}
+            )
+        if exec_target:
+            if chosen["type"] != "regular":
+                raise ValidationFailedError(
+                    f"Container '{container}' is an {chosen['type']} container; shells open only in regular containers",
+                    details={"log_state": "unsupported_container"},
+                )
+            if chosen["state"] != "running":
+                raise InvalidStateError(
+                    f"Container '{container}' is not running"
+                    + (f" ({chosen['reason']})" if chosen.get("reason") else ""),
+                    details={"log_state": "not_running"},
+                )
+        elif previous and not chosen["previous_logs"]:
+            raise InvalidStateError(
+                f"Container '{container}' has no previous instance: it has not restarted since this Pod started",
+                details={"log_state": "no_previous"},
+            )
+        elif not previous and not chosen["started"]:
+            raise InvalidStateError(
+                f"Container '{container}' has not started yet"
+                + (f" ({chosen['reason']})" if chosen.get("reason") else "")
+                + ", so it has no log",
+                details={"log_state": "not_started"},
+            )
+        return {**chosen, "pod_uid": meta.get("uid")}
+
+    @staticmethod
+    def _log_failure(exc: PlatformError) -> PlatformError:
+        status = getattr(exc, "http_status", None) or (exc.details or {}).get("http_status")
+        if status == 403:
+            return PermissionDeniedError(
+                "Kubernetes denied reading this container's log", details={"log_state": "denied"}
+            )
+        if isinstance(exc, kclient.KubernetesAPIError) and not isinstance(exc, kclient.NotFoundInClusterError):
+            # Kubernetes' own log errors can name nodes/paths; report the state, not the text.
+            return InvalidStateError(
+                "Kubernetes could not return this log now; refresh the Pod and try again",
+                details={"log_state": "unavailable"},
+            )
+        return exc
+
     def logs(
         self,
         principal: Principal,
@@ -769,31 +976,74 @@ class WorkloadService:
         tail: int,
         previous: bool,
         timestamps: bool,
-    ) -> str:
+        uid: str | None = None,
+    ) -> Obj:
         for value, what in ((namespace, "namespace"), (pod, "pod"), (container, "container")):
             _check_name(value, what)
         _, api = self._api(principal, cluster_id)
-        return kclient.get_text(
-            api,
-            f"/api/v1/namespaces/{namespace}/pods/{pod}/log",
-            {
-                "container": container,
-                "tailLines": tail,
-                "previous": "true" if previous else None,
-                "timestamps": "true" if timestamps else None,
-                "limitBytes": MAX_LOG_BYTES,
-            },
-            timeout=30,
-        )
+        try:
+            chosen = self._log_target(api, namespace, pod, container, uid, previous=previous)
+            text = kclient.get_text(
+                api,
+                f"/api/v1/namespaces/{namespace}/pods/{pod}/log",
+                {
+                    "container": chosen["name"],
+                    "tailLines": tail,
+                    "previous": "true" if previous else None,
+                    "timestamps": "true" if timestamps else None,
+                    "limitBytes": MAX_LOG_BYTES,
+                },
+                timeout=30,
+            )
+        except PlatformError as exc:
+            raise self._log_failure(exc) from None
+        if RUNTIME_LOG_GONE.fullmatch(text):
+            # Never show the kubelet's message as if the container had written it.
+            if previous:
+                raise InvalidStateError(
+                    f"Kubernetes no longer has the previous instance of container '{chosen['name']}': the container "
+                    "runtime removed its log. While a container is stopped, its most recent run is its current log.",
+                    details={"log_state": "no_previous"},
+                )
+            raise InvalidStateError(
+                f"Kubernetes could not return the log of container '{chosen['name']}': the container runtime no "
+                "longer holds it.",
+                details={"log_state": "unavailable"},
+            )
+        return {
+            "text": text,
+            "container": chosen["name"],
+            "pod_uid": chosen["pod_uid"],
+            "truncated": len(text.encode()) >= MAX_LOG_BYTES,
+        }
 
     def follow_logs(
-        self, principal: Principal, cluster_id: uuid.UUID, namespace: str, pod: str, *, container: str | None, tail: int
-    ) -> Iterator[str]:
+        self,
+        principal: Principal,
+        cluster_id: uuid.UUID,
+        namespace: str,
+        pod: str,
+        *,
+        container: str | None,
+        tail: int,
+        timestamps: bool = True,
+        uid: str | None = None,
+    ) -> tuple[Iterator[str], Obj]:
         for value, what in ((namespace, "namespace"), (pod, "pod"), (container, "container")):
             _check_name(value, what)
         _, api = self._api(principal, cluster_id)
-        return kclient.stream_lines(
-            api,
-            f"/api/v1/namespaces/{namespace}/pods/{pod}/log",
-            {"container": container, "tailLines": tail, "follow": "true", "timestamps": "true"},
-        )
+        try:
+            chosen = self._log_target(api, namespace, pod, container, uid, previous=False)
+            lines = kclient.stream_lines(
+                api,
+                f"/api/v1/namespaces/{namespace}/pods/{pod}/log",
+                {
+                    "container": chosen["name"],
+                    "tailLines": tail,
+                    "follow": "true",
+                    "timestamps": "true" if timestamps else None,
+                },
+            )
+        except PlatformError as exc:
+            raise self._log_failure(exc) from None
+        return lines, chosen

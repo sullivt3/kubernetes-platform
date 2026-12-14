@@ -409,7 +409,14 @@ def test_policy_update_preserves_fields_and_cannot_delete_foreign_policy(client,
     assert updated["status"]["currentReplicas"] == 2
     updated["metadata"]["labels"]["app.kubernetes.io/managed-by"] = "other-controller"
     assert mutation(client, "PUT", url, json=parameters).status_code == 409
-    assert mutation(client, "DELETE", url).status_code == 409
+    # A foreign autoscaler is listed, but it is not the platform's scaling policy: there is
+    # no policy identity to delete with, and the server refuses before any write.
+    detail = client.get(f"{API}/clusters/{cluster_id}/resources/deployments/default/web").json()
+    assert detail["scaling_policy"] is None
+    assert [(a["name"], a["managed_by_platform"]) for a in detail["autoscalers"]] == [
+        (updated["metadata"]["name"], False)
+    ]
+    assert mutation(client, "DELETE", url).status_code == 428
     assert path in store.objects
 
 

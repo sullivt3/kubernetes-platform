@@ -1,5 +1,6 @@
 "use client";
 
+import { errorText } from "./operations";
 import { ArrowLeft, FileUp, FlaskConical, Plus, Rocket, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
@@ -14,7 +15,6 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ClusterScope } from "@/features/kubernetes/shared";
-import { ApiError } from "@/lib/api/client";
 import { useClusterNamespaces } from "@/lib/api/kube";
 import { useApply, type ApplyResponse, type ExpectedTarget } from "@/lib/api/workloads";
 import { cn } from "@/lib/utils";
@@ -213,7 +213,7 @@ function SecretReview({ clusterId, built, namespace, expectedTarget, onBack, onA
           setPlanned(null);
           onApplied(response);
         },
-        onError: (e) => { setPlanned(null); setError(e instanceof ApiError ? `${e.message}${Array.isArray(e.details.fields) && e.details.fields.length ? ` Fields: ${e.details.fields.join(", ")}` : ""}` : "The request failed. Inspect current state before retrying."); },
+        onError: (e) => { setPlanned(null); setError(errorText(e)); },
         onSettled: () => apply.reset(),
       },
     );

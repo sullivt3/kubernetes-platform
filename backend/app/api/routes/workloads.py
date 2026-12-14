@@ -5,16 +5,17 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import threading
 import time
 import uuid
-from collections.abc import Iterator
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, Query, Response, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field, SecretStr, StringConstraints
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import HTTPConnection
 
 from app.api.auth import get_principal
 from app.api.deps import get_workload_service
@@ -31,6 +32,10 @@ from app.modules.workloads import terminal
 from app.modules.workloads.service import WorkloadService
 
 router = APIRouter(prefix="/clusters/{cluster_id}", tags=["workloads"])
+# The pod terminal authenticates inside its handler, after accepting a same-origin socket, so a
+# refusal reaches the browser as a close code and reason (a refused handshake is only 1006).
+# It is mounted outside the router-wide authentication dependency for that reason alone.
+terminal_router = APIRouter(prefix="/clusters/{cluster_id}", tags=["workloads"])
 
 NS = r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
 
@@ -68,6 +73,10 @@ class RollbackBody(GuardedBody):
 
 class SuspendBody(GuardedBody):
     suspend: bool
+
+
+class TriggerBody(GuardedBody):
+    run_token: str | None = Field(default=None, pattern=r"^[a-z0-9]{8,16}$")
 
 
 SECRET_KEY = r"^[-._a-zA-Z0-9]{1,253}$"
@@ -264,12 +273,12 @@ def trigger_cronjob(
     cluster_id: uuid.UUID,
     namespace: str,
     name: str,
-    body: GuardedBody,
+    body: TriggerBody,
     principal: Principal = Depends(get_principal),
     service: WorkloadService = Depends(get_workload_service),
 ) -> dict[str, Any]:
     guard_action(service, "cronjobs", namespace, name, body.expected_target)
-    return service.cronjob_trigger(principal, cluster_id, namespace, name)
+    return service.cronjob_trigger(principal, cluster_id, namespace, name, run_token=body.run_token)
 
 
 @router.post("/cronjobs/{namespace}/{name}/suspend")
@@ -323,6 +332,64 @@ def reveal_secret(
     return service.reveal_secret(principal, cluster_id, namespace, name)
 
 
+UID = r"^[A-Za-z0-9-]{1,128}$"
+FOLLOW_SECONDS = 900
+FOLLOW_MAX_BYTES = 16 * 1024 * 1024
+FOLLOW_MAX_LINE = 16 * 1024
+FOLLOW_SESSIONS = 16
+FOLLOW_SESSIONS_PER_USER = 4
+RECHECK_SECONDS = 30
+TERMINAL_RECHECK_SECONDS = 10
+_follow_lock = threading.Lock()
+_follow_open: dict[str, tuple[str, float]] = {}  # slot id -> (user, expiry)
+
+
+def acquire_follow(principal: Principal) -> str | None:
+    """Bound concurrent follow sessions overall and per user (each holds an upstream stream).
+
+    Slots expire after the longest possible session, so a response that never started
+    cannot hold one forever."""
+    user = str(principal.user_id or principal.subject)
+    now = time.monotonic()
+    with _follow_lock:
+        for slot, (_, expiry) in list(_follow_open.items()):
+            if expiry < now:
+                del _follow_open[slot]
+        mine = sum(1 for owner, _ in _follow_open.values() if owner == user)
+        if len(_follow_open) >= FOLLOW_SESSIONS or mine >= FOLLOW_SESSIONS_PER_USER:
+            return None
+        slot = uuid.uuid4().hex
+        _follow_open[slot] = (user, now + FOLLOW_SECONDS + 60)
+        return slot
+
+
+def release_follow(slot: str) -> None:
+    with _follow_lock:
+        _follow_open.pop(slot, None)
+
+
+def still_allowed(connection: HTTPConnection, permission: str, cluster_id: uuid.UUID) -> bool:
+    """Re-check a long-lived session: the login, the permission and access to the cluster."""
+    from app.modules.kubernetes.service import KubernetesService
+
+    try:
+        current = connection.app.state.authenticator.authenticate(connection)
+        require(current, permission)
+        with get_session_factory()() as session:
+            scope_session(session, current)
+            KubernetesService(session, get_secret_store(), None).cluster(current, cluster_id)  # type: ignore[arg-type]
+        return True
+    except PlatformError:
+        return False
+
+
+def sse(event: str, data: Any) -> str:
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+SSE_HEADERS = {"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"}
+
+
 @router.get("/pods/{namespace}/{name}/logs", response_class=PlainTextResponse)
 def pod_logs(
     cluster_id: uuid.UUID,
@@ -332,41 +399,105 @@ def pod_logs(
     tail: int = Query(default=500, ge=1, le=10000),
     previous: bool = False,
     timestamps: bool = False,
+    uid: str | None = Query(default=None, pattern=UID),
     principal: Principal = Depends(get_principal),
     service: WorkloadService = Depends(get_workload_service),
 ) -> PlainTextResponse:
-    text = service.logs(
-        principal, cluster_id, namespace, name, container=container, tail=tail, previous=previous, timestamps=timestamps
+    """A bounded log snapshot of exactly the chosen container (never a default one)."""
+    result = service.logs(
+        principal,
+        cluster_id,
+        namespace,
+        name,
+        container=container,
+        tail=tail,
+        previous=previous,
+        timestamps=timestamps,
+        uid=uid,
     )
-    return PlainTextResponse(text)
+    return PlainTextResponse(
+        result["text"],
+        headers={
+            "Cache-Control": "no-store",
+            "X-Log-Container": result["container"],
+            "X-Log-Truncated": "true" if result["truncated"] else "false",
+        },
+    )
 
 
 @router.get("/pods/{namespace}/{name}/logs/stream", response_class=StreamingResponse)
 def stream_pod_logs(
+    request: Request,
     cluster_id: uuid.UUID,
     namespace: str,
     name: str,
     container: str | None = None,
     tail: int = Query(default=200, ge=0, le=5000),
+    timestamps: bool = True,
+    uid: str | None = Query(default=None, pattern=UID),
     principal: Principal = Depends(get_principal),
     service: WorkloadService = Depends(get_workload_service),
 ) -> StreamingResponse:
-    """Follow logs (Server-Sent Events: `line` events, then `end`). Sessions are capped at 15 minutes."""
-    lines = service.follow_logs(principal, cluster_id, namespace, name, container=container, tail=tail)
+    """Follow one container's log as Server-Sent Events: ``open``, ``line``..., optional
+    ``error``, then ``end`` with its reason. Bounded to 15 minutes, 16 MiB and 16 KiB
+    per line; a disconnect closes the upstream stream, and the login, permission and
+    cluster access are re-checked every 30 seconds while lines flow."""
 
-    def events() -> Iterator[str]:
+    def refused(message: str, state: str) -> StreamingResponse:
+        body = iter([sse("error", {"message": message, "log_state": state}), sse("end", {"reason": state})])
+        return StreamingResponse(body, media_type="text/event-stream", headers=SSE_HEADERS)
+
+    slot = acquire_follow(principal)
+    if slot is None:
+        return refused("Too many log streams are open; stop another one first", "limit")
+    try:
+        lines, chosen = service.follow_logs(
+            principal, cluster_id, namespace, name, container=container, tail=tail, timestamps=timestamps, uid=uid
+        )
+    except PlatformError as exc:
+        release_follow(slot)
+        return refused(exc.message, str((exc.details or {}).get("log_state") or exc.code))
+
+    async def events() -> Any:
+        iterator = iter(lines)
+        started = last_check = time.monotonic()
+        sent = 0
+        reason = "ended"
         try:
-            for line in lines:
-                yield f"event: line\ndata: {json.dumps(line)}\n\n"
+            yield sse("open", {"container": chosen["name"], "pod_uid": chosen["pod_uid"]})
+            while True:
+                line = await run_in_threadpool(next, iterator, None)
+                if line is None:
+                    reason = "time" if getattr(lines, "ended_by_time", False) else "ended"
+                    break
+                now = time.monotonic()
+                if now - started > FOLLOW_SECONDS:
+                    reason = "time"
+                    break
+                if now - last_check > RECHECK_SECONDS:
+                    last_check = now
+                    if not await run_in_threadpool(still_allowed, request, "clusters.read", cluster_id):
+                        reason = "access"
+                        break
+                if len(line) > FOLLOW_MAX_LINE:
+                    line = line[:FOLLOW_MAX_LINE] + " … [line truncated]"
+                sent += len(line) + 1
+                if sent > FOLLOW_MAX_BYTES:
+                    reason = "limit"
+                    break
+                yield sse("line", line)
+            yield sse("end", {"reason": reason})
         except PlatformError as exc:
-            yield f"event: error\ndata: {json.dumps(exc.message)}\n\n"
-        yield "event: end\ndata: {}\n\n"
+            yield sse("error", {"message": exc.message, "log_state": "unavailable"})
+            yield sse("end", {"reason": "error"})
+        finally:
+            close = getattr(lines, "close", None)
+            if close:
+                with contextlib.suppress(Exception):
+                    close()
+            release_follow(slot)
 
-    return StreamingResponse(
-        events(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
-    )
+    return StreamingResponse(events(), media_type="text/event-stream", headers=SSE_HEADERS)
 
 
 # ---------------------------------------------------------------------------- terminal (WebSocket)
@@ -383,20 +514,47 @@ def _origin_allowed(websocket: WebSocket) -> bool:
     return urlsplit(origin).netloc == host
 
 
-@router.websocket("/pods/{namespace}/{name}/exec")
+EXEC_CLOSE = {
+    "not_found": 4404,
+    "not_found_in_cluster": 4404,
+    "conflict": 4409,
+    "invalid_state": 4409,
+    "permission_denied": 4403,
+}
+
+
+@terminal_router.websocket("/pods/{namespace}/{name}/exec")
 async def pod_terminal(
-    websocket: WebSocket, cluster_id: uuid.UUID, namespace: str, name: str, container: str | None = None
+    websocket: WebSocket,
+    cluster_id: uuid.UUID,
+    namespace: str,
+    name: str,
+    container: str | None = None,
+    uid: str | None = None,
 ) -> None:
+    """A shell in one running regular container of the exact Pod the user opened.
+
+    A foreign origin is refused at the handshake. A same-origin socket is accepted first and
+    every other refusal then closes it with a code and reason, because a browser cannot read
+    why a handshake was refused (it only sees 1006). Input, reserved runtimes, login,
+    ``terminal.exec``, the Pod (and UID when given) and the container are checked before any
+    Kubernetes exec starts; the container is resolved from the Pod's status, never defaulted
+    by Kubernetes. While open, the login, permission and cluster access are re-checked every
+    10 seconds; the session ends at one hour."""
     import re
+
+    from starlette.exceptions import WebSocketException
 
     if not _origin_allowed(websocket):
         await websocket.close(code=4403, reason="origin not allowed")
         return
+    await websocket.accept()
     valid = re.compile(NS)
     if (
         not valid.match(namespace)
         or not re.match(r"^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$", name)
         or (container and not valid.match(container))
+        or (uid and not re.match(UID, uid))
     ):
         await websocket.close(code=4400, reason="invalid pod reference")
         return
@@ -405,9 +563,13 @@ async def pod_terminal(
     if is_reserved(namespace):
         await websocket.close(code=4403, reason="use Command Center session attachment")
         return
-    principal = await run_in_threadpool(get_principal, websocket)
+    try:
+        principal = await run_in_threadpool(get_principal, websocket)
+    except WebSocketException as exc:
+        await websocket.close(code=exc.code, reason=(exc.reason or "")[:120])
+        return
 
-    def prepare() -> tuple[Any, Any]:
+    def prepare() -> tuple[Any, Any, str]:
         from app.modules.kubernetes.service import KubernetesService
 
         with get_session_factory()() as session:
@@ -415,6 +577,24 @@ async def pod_terminal(
             kubernetes = KubernetesService(session, get_secret_store(), None)  # type: ignore[arg-type]
             cluster = kubernetes.cluster(principal, cluster_id)
             target = connection_target(session, get_secret_store(), cluster)
+            details = {"cluster": cluster.name, "namespace": namespace, "container": container}
+            try:
+                _, api = kubernetes.api(principal, cluster_id)
+                chosen = WorkloadService(kubernetes)._log_target(
+                    api, namespace, name, container, uid, previous=False, exec_target=True
+                )
+            except PlatformError as exc:
+                audit.record(
+                    session,
+                    principal=principal,
+                    action="pod.exec.refused",
+                    resource_type="kubernetes.pod",
+                    resource_id=f"{cluster.id}/{namespace}/{name}",
+                    resource_name=f"{cluster.name}:{namespace}/{name}",
+                    details={**details, "reason": (exc.details or {}).get("log_state") or exc.code},
+                )
+                session.commit()
+                raise
             audit.record(
                 session,
                 principal=principal,
@@ -422,29 +602,28 @@ async def pod_terminal(
                 resource_type="kubernetes.pod",
                 resource_id=f"{cluster.id}/{namespace}/{name}",
                 resource_name=f"{cluster.name}:{namespace}/{name}",
-                details={"cluster": cluster.name, "namespace": namespace, "container": container, "event": "start"},
+                details={**details, "container": chosen["name"], "pod_uid": chosen["pod_uid"], "event": "start"},
             )
             session.commit()
-            return cluster, target
+            return cluster, target, chosen["name"]
 
     try:
-        cluster, target = await run_in_threadpool(prepare)
+        cluster, target, container = await run_in_threadpool(prepare)
     except PlatformError as exc:
-        await websocket.close(code=4404, reason=exc.message[:120])
+        await websocket.close(code=EXEC_CLOSE.get(exc.code, 4422), reason=exc.message[:120])
         return
 
-    await websocket.accept()
     started = time.monotonic()
     outcome = "closed"
     try:
         bridge = asyncio.create_task(terminal.bridge(websocket, target, namespace, name, container))
         try:
             while not bridge.done():
-                done, _ = await asyncio.wait({bridge}, timeout=10)
+                done, _ = await asyncio.wait({bridge}, timeout=TERMINAL_RECHECK_SECONDS)
                 if done:
                     break
-                current = await run_in_threadpool(websocket.app.state.authenticator.authenticate, websocket)
-                require(current, "terminal.exec")
+                if not await run_in_threadpool(still_allowed, websocket, "terminal.exec", cluster_id):
+                    raise PlatformError("access changed")
             outcome = await bridge
         finally:
             if not bridge.done():
@@ -471,5 +650,6 @@ async def pod_terminal(
                 session.commit()
 
         await run_in_threadpool(record_end)
-        with contextlib.suppress(RuntimeError):
+        # The browser may already have gone; closing then is a no-op, not an error.
+        with contextlib.suppress(RuntimeError, WebSocketDisconnect):
             await websocket.close()

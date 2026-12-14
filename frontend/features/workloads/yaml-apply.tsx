@@ -1,5 +1,6 @@
 "use client";
 
+import { errorText } from "./operations";
 import { CheckCircle2, ChevronRight, Download, FileUp, FlaskConical, Rocket, XCircle } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -13,7 +14,6 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ApiError } from "@/lib/api/client";
 import { useApply, type ApplyResponse, type PlanResult, type ExpectedTarget } from "@/lib/api/workloads";
 import { cn } from "@/lib/utils";
 
@@ -146,7 +146,7 @@ export function YamlApplyPanel({
             onApplied?.(response);
           }
         },
-        onError: (e) => { setPlanned(null); setError(e instanceof ApiError ? `${e.message}${Array.isArray(e.details.fields) && e.details.fields.length ? ` Fields: ${e.details.fields.join(", ")}` : ""}` : "The request failed. Inspect current state before retrying."); },
+        onError: (e) => { setPlanned(null); setError(errorText(e)); },
         onSettled: () => apply.reset(),
       },
     );

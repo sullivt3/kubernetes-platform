@@ -12,7 +12,9 @@ in `53cb885`, the Step 2 implementation baseline.
 **Step 7: complete — Service form, shared builder, allocated-field edits and observed endpoints/addresses recorded below (06d live connectivity pending Step 13).**
 **Step 8: complete — ConfigMap/Secret forms, explicit per-key intent and hidden Secret values recorded below (07d live consumers pending Step 13).**
 **Step 9: complete — generic explorer backend: bounded catalog, scoped reads and reviewed dynamic changes recorded below.**
-**Steps 10–14: unstarted. Phase 2 functional acceptance remains open.**
+**Step 10: complete — API explorer UI, audited form schemas and generated forms recorded below (09d verified live).**
+**Step 11: complete — workload actions, logs, events, pod terminals and value-free apply rejections recorded below.**
+**Steps 12–14: unstarted. Phase 2 functional acceptance remains open.**
 
 Thomas authorized establishing this checklist. This step inspected source and
 existing tests; it did not implement application behavior, execute those tests,
@@ -46,10 +48,10 @@ records bounded live validation; Step 14 reconciles the final evidence matrix.
 | P2-07 ConfigMaps, Secrets / original + forms carryover | [ConfigMap/Secret forms](../frontend/features/workloads/config-form.tsx), [builders](../frontend/features/workloads/config-manifest.ts), [per-key review](../backend/app/modules/workloads/reviews.py) | Step 8 (07a–07c complete): ConfigMap/Secret forms, explicit keep/replace/delete per key, server-filled kept Secret values and hidden previews; 07d live consumers pending Step 13 |
 | P2-08 Explorer backend / generic API carryover | Apply discovery; [CRD service](../backend/app/modules/kubernetes/custom_resources.py), [CRD tests](../backend/tests/test_custom_resources.py) | Step 9 complete: [explorer service](../backend/app/modules/kubernetes/explorer.py), [explorer tests](../backend/tests/test_explorer.py); served catalog, bounded access and policy parity |
 | P2-09 Explorer UI / generic API and forms carryover | [API explorer](../frontend/features/explorer/explorer.tsx), [schema form model](../frontend/features/explorer/schema-model.ts), [explorer tests](../frontend/tests/explorer.test.ts), [browser runner](../scripts/check-phase2-explorer.py) | Step 10 verified 09a–09d (09d live, December 14) |
-| P2-10 Controller actions / existing workload surface | Workload service/routes and scale/restart/history/trigger tests | Step 11: reviewed identity, controller observation and HPA/owner feedback |
-| P2-11 Logs / original | [Pod I/O](../frontend/features/workloads/pod-io.tsx), log service/routes and log tests | Step 11: selection, current/previous/init logs, stream bounds and cleanup |
-| P2-12 Events / original | Resource detail, service event inventory, inventory coverage | Steps 2/11: UID, coverage and unreadable/empty distinction |
-| P2-13 Pod terminal / retained surface | Pod I/O/routes/terminal framing and origin tests | Step 11: authorization, lifecycle and target/container safety |
+| P2-10 Controller actions / existing workload surface | Workload service/routes and scale/restart/history/trigger tests | Step 11 verified 10a–10d: [operations tests](../backend/tests/test_workload_operations.py), [rejections](../backend/app/modules/kubernetes/rejections.py), [browser runner](../scripts/check-phase2-operations.py) |
+| P2-11 Logs / original | [Pod I/O](../frontend/features/workloads/pod-io.tsx), log service/routes and log tests | Step 11 verified 11a–11d: container states, explicit log states, bounded follow and upstream close |
+| P2-12 Events / original | Resource detail, service event inventory, inventory coverage | Steps 2/11 verified 12a–12d: UID-scoped events, no invented fields, denied/failed/empty/truncated states |
+| P2-13 Pod terminal / retained surface | Pod I/O/routes/terminal framing and origin tests | Step 11 verified 13a–13d: target/container validation, access re-check, close codes and value-free audit |
 | P2-14 Acceptance and closure / completion plan | [Phase 1 model](phase-1-acceptance-checklist.md), [production gates](production-readiness-review.md) | Steps 12–14: role/tenant API tests, browser journeys, isolated live evidence and closure |
 
 Existing backend anchors below are in [test_workloads.py](../backend/tests/test_workloads.py):
@@ -191,8 +193,9 @@ partial sources never look like a successful empty inventory.
 
 ## Measurable acceptance checklist
 
-Each group contains four criteria: **56 criteria total**. Steps 2–10 verified **33**
-(P2-01–P2-03, P2-04a–04c, P2-05, P2-06a–06c, P2-07a–07c, P2-08 and P2-09); **23 remain pending**.
+Each group contains four criteria: **56 criteria total**. Steps 2–11 verified **49**
+(P2-01–P2-03, P2-04a–04c, P2-05, P2-06a–06c, P2-07a–07c and P2-08–P2-13); **7 remain pending**
+(P2-04d, P2-06d and P2-07d for the Step 13 live gate, and P2-14a–14d).
 The matrix above assigns implementation ownership; Step 12 supplies automated
 mapping and Step 13 supplies live evidence where the gate below requires it.
 
@@ -261,31 +264,31 @@ mapping and Step 13 supplies live evidence where the gate below requires it.
 
 ### P2-10 Controller actions — Step 11
 
-- [ ] **10a:** Scale/restart/Deployment history/rollback target current identity and supported revisions; actual generation/rollout progress is shown separately from request success.
-- [ ] **10b:** HPA/owner conflicts are visible; no forced takeover or misleading replica control for unsupported kinds.
-- [ ] **10c:** Trigger/suspend and controller mutations follow common authorization, confirmation, review and audit rules from every entry point.
-- [ ] **10d:** Controlled failing rollout, stale target, denied action and retry cases preserve truthful outcomes without duplicate unintended work. A Kubernetes rejection at apply, such as an out-of-range node port that passed its dry run (Step 7 live finding), shows the failing field and reason without submitted values.
+- [x] **10a:** Scale/restart/Deployment history/rollback target current identity and supported revisions; actual generation/rollout progress is shown separately from request success.
+- [x] **10b:** HPA/owner conflicts are visible; no forced takeover or misleading replica control for unsupported kinds.
+- [x] **10c:** Trigger/suspend and controller mutations follow common authorization, confirmation, review and audit rules from every entry point.
+- [x] **10d:** Controlled failing rollout, stale target, denied action and retry cases preserve truthful outcomes without duplicate unintended work. A Kubernetes rejection at apply, such as an out-of-range node port that passed its dry run (Step 7 live finding), shows the failing field and reason without submitted values. *(Reproduced from the recorded Kubernetes Status format with fixtures; not re-run against a live cluster in Step 11.)*
 
 ### P2-11 Logs — Step 11
 
-- [ ] **11a:** Current/previous and regular/init-container choices read the intended Pod/container; absent previous logs differ from denied or unavailable logs.
-- [ ] **11b:** Snapshot tail/timestamps and follow behave as declared; unsupported combinations are explicit and do not silently select another container.
-- [ ] **11c:** Output/session limits hold; tab/target/context changes and disconnect close upstream streams and bound browser memory.
-- [ ] **11d:** Viewer reads and denied/reserved/expired-session cases are tested; arbitrary application log contents are never certified secret-free.
+- [x] **11a:** Current/previous and regular/init-container choices read the intended Pod/container; absent previous logs differ from denied or unavailable logs.
+- [x] **11b:** Snapshot tail/timestamps and follow behave as declared; unsupported combinations are explicit and do not silently select another container.
+- [x] **11c:** Output/session limits hold; tab/target/context changes and disconnect close upstream streams and bound browser memory.
+- [x] **11d:** Viewer reads and denied/reserved/expired-session cases are tested; arbitrary application log contents are never certified secret-free.
 
 ### P2-12 Events — Steps 2/11
 
-- [ ] **12a:** Events refer to the current object's UID/namespace, not a different incarnation sharing its name.
-- [ ] **12b:** Time, type, reason, message and repetition/source information reflect returned events; unsupported fields are absent rather than fabricated.
-- [ ] **12c:** Empty, unreadable, failed and truncated event sources are distinct without hiding readable object details.
-- [ ] **12d:** Refresh/context changes clear obsolete event responses; tenant/reserved-resource authorization matches the object path.
+- [x] **12a:** Events refer to the current object's UID/namespace, not a different incarnation sharing its name.
+- [x] **12b:** Time, type, reason, message and repetition/source information reflect returned events; unsupported fields are absent rather than fabricated.
+- [x] **12c:** Empty, unreadable, failed and truncated event sources are distinct without hiding readable object details.
+- [x] **12d:** Refresh/context changes clear obsolete event responses; tenant/reserved-resource authorization matches the object path.
 
 ### P2-13 Pod terminal — Step 11
 
-- [ ] **13a:** API/WebSocket identity and permission checks reject viewers, inaccessible projects, reserved runtimes and foreign origins before exposing a session.
-- [ ] **13b:** Selected regular container, input/output framing, resize, exit and unavailable shell/container failures work with explicit states.
-- [ ] **13c:** Disconnect, context/target change, expiry and maximum duration close the upstream exec; reconnect requires deliberate action and fresh checks.
-- [ ] **13d:** Audits record identity/outcome without credentials or terminal contents; client transport cannot reveal the cluster kubeconfig/token.
+- [x] **13a:** API/WebSocket identity and permission checks reject viewers, inaccessible projects, reserved runtimes and foreign origins before exposing a session.
+- [x] **13b:** Selected regular container, input/output framing, resize, exit and unavailable shell/container failures work with explicit states.
+- [x] **13c:** Disconnect, context/target change, expiry and maximum duration close the upstream exec; reconnect requires deliberate action and fresh checks.
+- [x] **13d:** Audits record identity/outcome without credentials or terminal contents; client transport cannot reveal the cluster kubeconfig/token.
 
 ### P2-14 Qualification and closure — Steps 12–14
 
@@ -339,22 +342,21 @@ for inspection. A maintained browser acceptance runner must label fake vs real d
 
 ## Closure boundary and next authorized work
 
-Steps 1–10 are complete: the acceptance contract, four core-workspace criteria, four
+Steps 1–11 are complete: the acceptance contract, four core-workspace criteria, four
 shared-mutation criteria, four shared-container-form criteria, three StatefulSet/
 DaemonSet criteria, four batch-workload criteria, three Service criteria, three
-configuration/Secret criteria, four explorer-backend criteria and four explorer-UI
-criteria have mapped evidence below. P2-04d (real PVC persistence), P2-06d (live Service
+configuration/Secret criteria, four explorer-backend criteria, four explorer-UI
+criteria and sixteen action/log/event/terminal criteria have mapped evidence below. P2-04d (real PVC persistence), P2-06d (live Service
 connectivity) and P2-07d (live configuration consumers) wait for the Step 13 live gate.
-The other 20 pending criteria remain unchecked,
-including features with existing foundations. The next proposed step is Step 11 (actions,
-logs, events and terminals); **do not begin it without Thomas's instruction**.
+P2-14a–14d remain unchecked. The next proposed step is Step 12 (automated acceptance);
+**do not begin it without Thomas's instruction**.
 
 Phase 1 stays closed under its existing contract. Full OpenAPI/operator-specific
 wizards, arbitrary auth plugins, new infrastructure/providers/controllers, writable
 Command Center profiles, storage migration/Velero restore qualification, notifications,
 physical HA certification and production release gates are separate. Independent
 backup replication remains deferred and validated backup schedules remain paused.
-Steps 4–9 and Step 8b were committed and pushed to branch `claude` on instruction; they are not merged. Step 10 is not committed.
+Steps 4–10 and Step 8b were committed and pushed to branch `claude` on instruction; they are not merged. Step 11 is not committed.
 
 ## Step 2 completion evidence — December 8, 2026
 
@@ -1355,3 +1357,152 @@ migration.
   explorer fixture runner (both roles) and the Phase 1 UI suite (three roles) passed. The
   :3000 test UI runs `phase2-step10c`, with `phase2-step10b` as the rollback. The backend
   was unchanged after its full-suite pass, so the API was not restarted again.
+
+## Step 11 completion evidence — December 14, 2026
+
+Implemented P2-10a–13d on branch `claude` (committed and pushed). A Level 1 live run passed
+(below). There is no migration.
+
+**Controller actions (10a–10d).**
+- Scale, restart, rollback, Run now and suspend results carry `generation`,
+  `observed_generation` and `resource_version`. The detail view shows "Kubernetes accepted
+  the request (generation N)" separately from the controller's observation, and says when the
+  object was replaced instead of reporting progress.
+- HorizontalPodAutoscalers that target a scalable workload are listed in an Autoscalers
+  region. Direct scaling is refused (409) while one exists and refused as "could not confirm"
+  when autoscalers cannot be read; the UI disables Scale, and Autoscale when a foreign
+  autoscaler exists. The platform-managed policy is only the platform-labelled HPA; deleting
+  a foreign one through it is refused (428).
+- Run now and Suspend/Resume use confirmation dialogs. Run now sends a client run token
+  recorded as `kplatform.io/run-token`; a retry with the same token returns the existing Job
+  (`repeated: true`), and a foreign Job holding the name is a 409.
+- Apply and review rejections are reduced by `backend/app/modules/kubernetes/rejections.py`
+  to the field and an allowlisted reason (for example "outside the cluster's valid node port
+  range (30000-32767)", "cannot be changed after creation", admission webhook/policy names,
+  quota) without submitted values or raw messages, including echoed Secret values. The
+  node-port case is reproduced from the recorded Kubernetes Status format and was verified
+  in the Level 1 live run.
+- A failing rollout keeps its observed reason (existing `ProgressDeadlineExceeded` coverage);
+  stale targets are refused before any write; viewers are denied by the server.
+
+**Logs (11a–11d).**
+- Pods report `container_states` (regular, init, ephemeral, state, reason, previous-log
+  availability). A snapshot or follow reads exactly the chosen container; an ambiguous or
+  unknown choice is refused with a `log_state` rather than defaulted.
+  Not started, no previous instance, replaced (UID mismatch), not running, denied (403) and
+  unavailable states are distinct from an empty log.
+- Snapshots honor tail, previous and timestamps, return `X-Log-Container` and
+  `X-Log-Truncated`, and are bounded. Follow honors the capped tail and timestamps and is
+  bounded to 15 minutes, 16 MiB, 16 KiB per line, 16 sessions and 4 per user. Access is
+  re-checked every 30 seconds, refusals arrive as `error` then `end` events, and a disconnect
+  closes the upstream stream (`LineStream.close`). The browser keeps at most 5,000 lines and
+  4 MiB, cancels requests on change, closes the stream on tab, target or option change, and
+  keeps a finished session's output until the options change or Refresh is used.
+- Reserved runtimes are refused before Kubernetes is called, and a sibling project cannot see
+  the cluster (404, or a `not_found` stream event). The UI states that logs may contain
+  sensitive data; nothing certifies log contents as secret-free.
+
+**Events (12a–12d).**
+- Events are read for the current UID. Count is null when Kubernetes gives none,
+  `first_seen` and series last-observed times are shown, and no source is invented.
+  Denied and failed event reads are distinct from "Kubernetes returned no events for this
+  object", and truncation is reported without hiding object details.
+
+**Pod terminals (13a–13d).**
+- Before a session opens, the server checks the login, `terminal.exec`, origin, project
+  scope, reserved runtimes, the Pod UID and a running regular container (init and ephemeral
+  containers are refused). Refusals use
+  distinct close codes (4404 not found, 4409 changed/not running, 4403 denied, 4422
+  invalid). The session is audited (`pod.exec`, `pod.exec.refused`) with the container and
+  Pod UID, never contents. Access is re-checked every 10 seconds alongside the existing session
+  time limit, resize frames are integer-only and clamped, malformed frames are ignored, input
+  frames are capped at 64 Ki characters, and the UI never reconnects automatically.
+
+**Validation.**
+- Backend: `tests/test_workload_operations.py` (27 tests) plus updated workload, review
+  and explorer tests passed (147 focused). The full backend suite
+  passed (1,556) on a rerun with nothing else running. The first run had two Linux-installer
+  subprocess timeouts (30 s) while image builds and browser runners loaded the machine; that
+  file passed alone (48). Ruff, Ruff format and Mypy are clean (a Mypy typing fix in
+  `rejections.py` came before the rerun).
+- Frontend: image `kplatform-test-ui:phase2-step11` built with typecheck, lint, 138 Vitest
+  tests (17 files, including 12 new operation tests) and the production build passing.
+- Browser (fixture-only; nothing reaches FastAPI or a cluster):
+  `check-phase2-operations.py` passed for operator and viewer (four consecutive passes; one
+  earlier run had a click timeout while the backend suite and an image build were running).
+  It found and fixed two UI defects: a finished follow session was immediately replaced by
+  a snapshot reload, hiding its lines and end reason; and a refused Restart left its
+  confirmation open for a blind retry. `check-phase2-mutations.py`,
+  `check-phase2-workspaces.py` (three roles) and `check-phase2-explorer.py` passed against
+  the candidate.
+- Help: a "Workload actions, pod logs, events and shells" section was added and the Run now
+  text updated; the PDF was re-rendered as a tagged PDF with outline and
+  `scripts/generate-help-guide.py` regenerated `guide.json` and the served PDF (23 topics,
+  84 sections).
+- **Local test UI and API (standing approval):** after the full suite passed and an idle
+  check (no active operations or open connections), the local API was restarted to serve the
+  new log, stream, trigger and terminal contracts. The :3000 test UI now runs
+  `phase2-step11`, with `phase2-step10c` kept stopped as the rollback. The Help check (three
+  roles; served PDF matches the repository copy; search finds the new section) and the Phase 1
+  UI suite (three roles) passed against it. Worker, beat and backup schedules were left
+  unchanged (paused).
+
+**Level 1 live run (authorized December 14, 2026).** Run by
+`.tools/phase2-live-dryrun/step11.py` against `test-cluster` (Kubernetes v1.37.2, 2 nodes).
+It used a temporary ServiceAccount with no delete, no Secret reads, no HPA writes and no
+kube-system logs or exec, a temporary registration, and an owned labelled namespace. Busybox
+fixtures (a Pod with init, app, sidecar and crash-looping containers, a Deployment and a
+CronJob) were created through the reviewed apply. Final run: passed.
+- Logs: container-exact app and init output. Crash previous gave `no_previous`, with the
+  latest run in the current log. `choose_container` and `unknown_container` gave 422, a
+  wrong UID gave `replaced`, tail and timestamps were honored, a viewer could read, and
+  kube-system gave 403 `denied`. Follow opened with container and Pod UID, streamed
+  timestamped lines, released its slot five times in a row, and gave `error`/`end` for an
+  unknown container. In the browser: init, previous and a 101-line follow that closed on tab
+  change.
+- Events: after a same-name recreation, 5 old-incarnation events were excluded, and the shown
+  reasons matched Kubernetes for the current UID. Count, first/last seen and source were
+  present (BackOff count 2).
+- Terminal: a foreign origin got HTTP 403 at the handshake. Readable closes: viewer 4403,
+  init container 4422, wrong UID 4409. Kube-system was accepted, then got an error message
+  "Kubernetes refused the terminal: forbidden (RBAC)". A scoped scripted shell and a browser
+  shell (the chooser listed app, "crash · Error" and side) both ran a command and ended
+  "Success". `pod.exec` and `pod.exec.refused` audits carried no input.
+- Actions: viewer scale gave 403. Scale to 2 showed accepted generation 2 while observed was
+  still 1, then observed 2, ready 2 and the rollout complete. A stale scale gave 409 with
+  replicas unchanged. Restart and rollback (to revision 1, which removed the restart stamp)
+  both worked. With a driver-created HPA, it was listed, scale was refused (409, replicas
+  unchanged) and the UI Scale button was disabled.
+- CronJob: Run now returned `repeated: false`. A retry with the same token returned
+  `repeated: true` with the same UID, leaving one Job with the run-token annotation. The Job
+  succeeded with the expected log. Suspend and resume took effect in the spec; viewer
+  trigger gave 403.
+- Apply rejection: a Service with nodePort 40123 passed the dry run. Execute was rejected
+  with "spec.ports[0].nodePort: outside the cluster's valid node port range
+  (30000-32767)", with no value echoed and no Service created. The node-port case is
+  therefore now verified live.
+- Cleanup: all objects deleted with UID checks and the namespace removed. The original
+  connection was unchanged, 2 nodes were ready, the 17 baseline active Pod UIDs were
+  unchanged, and backup schedules stayed paused.
+- Defects found and fixed during the run:
+  1. For `previous=true` on a stopped crash-looping container, the kubelet returns HTTP 200
+     with "unable to retrieve container logs for containerd://…" (or a "failed to try
+     resolving symlinks … no such file or directory" message). This text was shown as log
+     output. It is now recognized and reported as `no_previous`/`unavailable`, with a test.
+  2. Terminal refusals were sent before `accept()`, which Starlette turns into an HTTP 403
+     handshake. Browsers then saw only code 1006 (TestClient had hidden this). The terminal
+     now accepts a same-origin socket first and closes with readable codes. It is mounted
+     outside the router-wide auth dependency and authenticates in its handler. A foreign
+     origin is still refused at the handshake. Tests were updated to require accept-then-close.
+- A browser-terminal failure through :3000 was first suspected to be WebSocket compression
+  through the Next.js proxy. Root-cause probes disproved this: Python, Chromium and the UI
+  terminal all worked through :3000 with permessage-deflate. The cause was the live driver's
+  Playwright frame listener, which did not fire in its long-lived page. The driver now reads
+  the terminal text instead. No product or configuration change was made for it.
+- Observation (no change): guarded actions use the resourceVersion. A controller status
+  update between a read and an action, such as a CronJob recording a finished Job, therefore
+  gives the by-design 409 "refresh" response.
+- After the fixes: the focused tests (137) passed, and then the full backend suite passed
+  (1,557, nothing else running). Ruff, Ruff format and Mypy are clean. The local API was
+  restarted under standing approval after an idle check. The frontend was unchanged, so
+  :3000 still runs `phase2-step11`.

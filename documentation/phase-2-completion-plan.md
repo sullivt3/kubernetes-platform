@@ -1,14 +1,14 @@
 # Phase 2 completion plan
 
 Recorded December 8, 2026, against baseline `2b484ea`.
-**Status: Steps 1–10 complete (live criteria P2-04d, P2-06d and P2-07d wait for Step 13); Steps 11–14 unstarted.**
+**Status: Steps 1–11 complete (live criteria P2-04d, P2-06d and P2-07d wait for Step 13); Steps 12–14 unstarted.**
 Thomas authorized establishing the [acceptance checklist](phase-2-acceptance-checklist.md).
-It defines 56 acceptance criteria (33 verified in Steps 2–10; 23 pending), per-kind
+It defines 56 acceptance criteria (49 verified in Steps 2–11; 7 pending), per-kind
 actions/common fields, explorer/schema limits, evidence ownership and environmental
 gates. No application
 implementation or live validation was performed in Step 1. Phase 1 remains closed
 within its [documented contract](phase-1-closure.md). Do not restart the project,
-replace its resource-management architecture or begin Step 11 automatically.
+replace its resource-management architecture or begin Step 12 automatically.
 Step 2 implementation and bounded evidence are recorded in
 [core resource workspaces](phase-2-workspaces.md); Step 3 is recorded in
 [reviewed mutations](phase-2-mutations.md); Step 4–8 evidence is in the
@@ -376,7 +376,31 @@ Primary source anchors:
     be discovered, inspected and managed through the agreed schema/YAML contract,
     with read-only/unsupported/denied actions clearly distinguished.
 
-11. **Finish workload actions, logs, events and pod-terminal consistency**
+11. **Finish workload actions, logs, events and pod-terminal consistency — complete**
+
+    Completed December 14, 2026: P2-10a–13d verified with API-level tests, unit tests and a
+    two-role fixture browser runner (`scripts/check-phase2-operations.py`), and by a Level 1
+    live run on December 14.
+    Scale, restart, rollback, Run now and suspend report the generation Kubernetes accepted
+    and, separately, whether the controller observed it. Autoscalers that target a workload
+    are listed, and direct scaling is refused (409) or disabled while one exists or when
+    autoscalers cannot be read. Run now is confirmed and carries a client run token, so a retry
+    returns the same Job instead of starting a second. Logs choose exactly one regular, init or
+    ephemeral container and give explicit states (not started, no previous instance,
+    replaced, not running, denied, unavailable, empty). Follow is bounded (15 minutes, 16 MiB,
+    16 KiB per line, 16 sessions, 4 per user), re-checks access every 30 seconds and closes the
+    upstream on disconnect. Events are UID-scoped, with denied and failed sources distinct
+    from empty, and no invented counts or sources. Terminals validate the Pod UID and a running
+    regular container before the session opens, audit the container and Pod UID without
+    contents, re-check access every 10 seconds and use distinct close codes; nothing
+    reconnects automatically. Apply and review rejections name the field and an allowlisted
+    reason (for example the node port range) without submitted values or raw messages. The
+    Level 1 live run (owned scoped identity and namespace, UID-checked cleanup) passed. It
+    verified the node-port case and fixed two defects: kubelet "log is gone" text shown as
+    previous-log output, and terminal refusals that browsers could not read because they
+    were sent before accept.
+    Evidence: [checklist Step 11 section](phase-2-acceptance-checklist.md#step-11-completion-evidence--december-14-2026).
+
 
     Exercise scale/restart/history/rollback and CronJob trigger/suspend with the
     target controller generation and current status; ownership and HPA conflicts
@@ -483,4 +507,4 @@ No existing production-readiness finding is closed by Phase 2 functionality.
 Independent backup replication stays deferred and the validated monitoring backup
 schedule stays paused. Thomas subsequently authorized Step 2 implementation and validation. It changed
 shared read workspaces and reloaded the local test UI/idle API; it did not authorize
-managed workload/host/access changes, a live drill, commit or push. Step 4 was subsequently authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 5 was authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 6 was authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 7 was authorized and completed, then verified by an authorized Level 1 live dry run (Steps 2–7, nothing applied) and committed to branch `claude` on instruction (P2-06d live connectivity waits for Step 13). Step 8 was authorized and completed, then committed to branch `claude` on instruction. A later authorized Level 1 live dry run led to the guarded replace for ConfigMap/Secret form edits; that follow-up (Step 8b) was committed to branch `claude` on instruction (P2-07d live consumers wait for Step 13). Step 9 was authorized and completed (the explorer backend; no UI yet), then verified by an authorized Level 1 live dry run (nothing applied outside the owned temporary namespace) and committed to branch `claude` on instruction. Step 10 was authorized and completed (explorer UI and schema-driven editing), then verified by an authorized Level 1 live run that executed explorer changes on inert NetworkSets in the owned namespace (not committed). Await Thomas's instruction before starting Step 11.
+managed workload/host/access changes, a live drill, commit or push. Step 4 was subsequently authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 5 was authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 6 was authorized and completed without a live drill, then committed to branch `claude` on instruction. Step 7 was authorized and completed, then verified by an authorized Level 1 live dry run (Steps 2–7, nothing applied) and committed to branch `claude` on instruction (P2-06d live connectivity waits for Step 13). Step 8 was authorized and completed, then committed to branch `claude` on instruction. A later authorized Level 1 live dry run led to the guarded replace for ConfigMap/Secret form edits; that follow-up (Step 8b) was committed to branch `claude` on instruction (P2-07d live consumers wait for Step 13). Step 9 was authorized and completed (the explorer backend; no UI yet), then verified by an authorized Level 1 live dry run (nothing applied outside the owned temporary namespace) and committed to branch `claude` on instruction. Step 10 was authorized and completed (explorer UI and schema-driven editing), then verified by an authorized Level 1 live run that executed explorer changes on inert NetworkSets in the owned namespace, and committed and pushed to branch `claude` on instruction. Step 11 was authorized and completed (actions, logs, events, terminals and value-free apply rejections), then verified by an authorized Level 1 live run in an owned temporary namespace (which found and fixed two defects), and committed and pushed to branch `claude` on instruction. Await Thomas's instruction before starting Step 12.

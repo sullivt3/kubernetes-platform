@@ -103,7 +103,9 @@ export interface KubeEvent {
   reason: string;
   message: string;
   object: string;
-  count: number;
+  /** Absent when Kubernetes did not record a count. */
+  count: number | null;
+  first_seen?: string | null;
   last_seen: string | null;
   source: string | null;
 }
@@ -150,7 +152,7 @@ export function isUnreachable(error: unknown): boolean {
 const live = (key: string, id: string, extra: unknown[] = []) => ["clusters", id, "live", key, ...extra] as const;
 const LIVE_OPTIONS = { refetchInterval: 15_000, retry: false, staleTime: 5_000 } as const;
 
-export interface InventoryCoverage { observed_at: string; partial: boolean; sources: Record<string, { state: string; truncated?: boolean; message?: string | null }> }
+export interface InventoryCoverage { observed_at: string; partial: boolean; sources: Record<string, { state: string; truncated?: boolean; message?: string | null; reason?: string | null }> }
 export interface Inventory<T> { items: T[]; truncated: boolean; coverage: InventoryCoverage }
 
 export function useClusterHealth(id: string | null) {

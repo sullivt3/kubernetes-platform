@@ -36,6 +36,7 @@ from app.modules.credentials.models import Credential
 from app.modules.infrastructure.models import ProviderConnection
 from app.modules.kubernetes import apply as ka
 from app.modules.kubernetes import client as kc
+from app.modules.kubernetes import rejections
 from app.modules.kubernetes.custom_resource_models import CustomResourceReview
 from app.modules.kubernetes.reserved import check_manifest
 from app.modules.organizations.policy import require
@@ -306,20 +307,16 @@ def response(method: str, status: int, raw: bytes) -> Obj:
         raise unknown("Kubernetes response exceeded the size limit; inspect live state before retrying")
     if status == 404 and method == "GET":
         raise kc.NotFoundInClusterError("Resource not found")
-    safe_fields: list[str] = []
+    explained: Obj = {"causes": []}
     immutable = False
     ownership_conflict = False
     if status >= 400:
-        try:
-            value = json.loads(raw)
-            for cause in value.get("details", {}).get("causes", [])[:50]:
-                field = cause.get("field", "")
-                if isinstance(field, str) and re.fullmatch(r"[A-Za-z0-9_.\[\]-]{1,256}", field):
-                    safe_fields.append(field)
-                immutable = immutable or "immutable" in str(cause.get("message", "")).lower()
-                ownership_conflict = ownership_conflict or cause.get("reason") == "FieldManagerConflict"
-        except (ValueError, TypeError, AttributeError):
-            pass
+        explained = rejections.explain(raw)
+        immutable = any(c["message"] == "cannot be changed after creation" for c in explained["causes"])
+        ownership_conflict = any(c.get("reason") == "FieldManagerConflict" for c in explained["causes"])
+    safe_fields = [c["field"] for c in explained["causes"] if c.get("field")]
+    details: Obj = {"http_status": status, "fields": safe_fields, **explained}
+    reason = rejections.summary(explained)
     if status in {409, 410}:
         message = (
             "Field ownership conflict; force is off by default. Review ownership before overriding."
@@ -327,9 +324,14 @@ def response(method: str, status: int, raw: bytes) -> Obj:
             else "Target changed, already exists, or has a field ownership conflict; refresh/review again. "
             "Force is off by default."
         )
-        raise ConflictError(message, details={"fields": safe_fields})
+        raise ConflictError(message, details=details)
     if status in {401, 403}:
-        raise PermissionDeniedError("Kubernetes denied this action (credentials, RBAC or admission); values withheld")
+        raise PermissionDeniedError(
+            "Kubernetes denied this action (credentials, RBAC or admission)"
+            + (f": {reason}" if reason else "")
+            + ". Submitted values and raw messages are withheld.",
+            details=details,
+        )
     if status >= 500:
         raise unknown(
             "Kubernetes request outcome is uncertain; inspect live state before retrying. Response values withheld."
@@ -337,11 +339,13 @@ def response(method: str, status: int, raw: bytes) -> Obj:
     if status >= 400:
         message = (
             "Kubernetes rejected an immutable-field change; use an explicitly named replacement, "
-            "never automatic recreation."
+            "never automatic recreation"
             if immutable
-            else "Kubernetes rejected the change (validation or admission); values withheld"
+            else "Kubernetes rejected the change (validation or admission)"
         )
-        raise ValidationFailedError(message, details={"http_status": status, "fields": safe_fields})
+        if reason:
+            message += f": {reason}"
+        raise ValidationFailedError(message + ". Submitted values and raw messages are withheld.", details=details)
     try:
         parsed = json.loads(raw) if raw else {}
         if not isinstance(parsed, dict):
@@ -724,6 +728,7 @@ class ApplyReviews:
                 result.update(
                     action="error",
                     error=exc.message,
+                    causes=list((exc.details or {}).get("causes") or [])[: rejections.MAX_CAUSES],
                     applied=None if isinstance(exc, MutationOutcomeUnknown) else False,
                     note="Inspect live state before retrying; this outcome is unknown."
                     if isinstance(exc, MutationOutcomeUnknown)

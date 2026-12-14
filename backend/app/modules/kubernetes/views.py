@@ -230,8 +230,16 @@ def event_view(event: Obj) -> Obj:
         "reason": event.get("reason"),
         "message": event.get("message") or event.get("note"),
         "object": f"{involved.get('kind', '?')}/{involved.get('name', '?')}",
-        "count": event.get("count") or (event.get("series") or {}).get("count") or 1,
-        "last_seen": event.get("lastTimestamp") or event.get("eventTime") or meta.get("creationTimestamp"),
+        # A count Kubernetes did not record is absent, not assumed; an events.k8s.io
+        # event without a series happened once.
+        "count": event.get("count")
+        or (event.get("series") or {}).get("count")
+        or (1 if event.get("eventTime") and not event.get("series") else None),
+        "first_seen": event.get("firstTimestamp") or event.get("eventTime"),
+        "last_seen": event.get("lastTimestamp")
+        or (event.get("series") or {}).get("lastObservedTime")
+        or event.get("eventTime")
+        or meta.get("creationTimestamp"),
         "source": (event.get("source") or {}).get("component") or event.get("reportingController"),
     }
 
