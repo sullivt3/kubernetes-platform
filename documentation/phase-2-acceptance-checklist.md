@@ -7,14 +7,16 @@ in `53cb885`, the Step 2 implementation baseline.
 **Step 2: complete — core resource workspace consistency and bounded validation recorded below.**
 **Step 3: complete — server-bound reviews, guarded direct mutations and bounded validation recorded below.**
 **Step 4: complete — shared Pod/Deployment/ReplicaSet forms, lossless edits and owner acknowledgement recorded below.**
-**Step 5: complete — StatefulSet/DaemonSet forms and observed rollout recorded below (04d pending Step 13).**
+**Step 5: complete — StatefulSet/DaemonSet forms and observed rollout recorded below (04d verified live in Step 13).**
 **Step 6: complete — Job/CronJob forms, run feedback and observed outcomes recorded below.**
-**Step 7: complete — Service form, shared builder, allocated-field edits and observed endpoints/addresses recorded below (06d live connectivity pending Step 13).**
-**Step 8: complete — ConfigMap/Secret forms, explicit per-key intent and hidden Secret values recorded below (07d live consumers pending Step 13).**
+**Step 7: complete — Service form, shared builder, allocated-field edits and observed endpoints/addresses recorded below (06d verified live in Step 13).**
+**Step 8: complete — ConfigMap/Secret forms, explicit per-key intent and hidden Secret values recorded below (07d verified live in Step 13).**
 **Step 9: complete — generic explorer backend: bounded catalog, scoped reads and reviewed dynamic changes recorded below.**
 **Step 10: complete — API explorer UI, audited form schemas and generated forms recorded below (09d verified live).**
 **Step 11: complete — workload actions, logs, events, pod terminals and value-free apply rejections recorded below.**
-**Steps 12–14: unstarted. Phase 2 functional acceptance remains open.**
+**Step 12: complete — automated acceptance map, route-wide authorization tests and combined browser runner recorded below.**
+**Step 13: complete — isolated live workload validation recorded below.**
+**Step 14: unstarted. Phase 2 functional acceptance remains open (P2-14d).**
 
 Thomas authorized establishing this checklist. This step inspected source and
 existing tests; it did not implement application behavior, execute those tests,
@@ -42,10 +44,10 @@ records bounded live validation; Step 14 reconciles the final evidence matrix.
 | P2-01 Core read workspaces / all ten resource kinds | [Registry](../backend/app/modules/workloads/kinds.py), [service](../backend/app/modules/workloads/service.py), [list](../frontend/features/workloads/resource-list.tsx), [detail](../frontend/features/workloads/resource-detail.tsx); workload list/detail tests | Step 2: URL/context/UID, coverage and consistent states; backend and browser evidence |
 | P2-02 YAML and mutation contract / YAML editor + all mutation paths | [Apply](../backend/app/modules/kubernetes/apply.py), [routes](../backend/app/api/routes/workloads.py), [review UI](../frontend/features/workloads/yaml-apply.tsx); plan/apply/action tests | Step 3: server/browser guarantees, ownership policy, concurrency, sensitive diffs and multi-object outcomes |
 | P2-03 Pods, Deployments, ReplicaSets / original + forms carryover | [Shared form](../frontend/features/workloads/deployment-form.tsx), [builder/parser](../frontend/features/workloads/deployment-manifest.ts), [frontend tests](../frontend/tests/workloads.test.ts) | Step 4 (complete): shared multi-container form, direct Pod/standalone ReplicaSet, lossless edits and ownership handling |
-| P2-04 StatefulSets, DaemonSets / original + forms carryover | [Shared form](../frontend/features/workloads/deployment-form.tsx), [builder/parser](../frontend/features/workloads/deployment-manifest.ts), [rollout/prerequisites](../backend/app/modules/workloads/service.py) | Step 5 (04a–04c complete): StatefulSet/DaemonSet forms, observed rollout and storage/service prerequisites; 04d real PVC evidence pending Step 13 |
+| P2-04 StatefulSets, DaemonSets / original + forms carryover | [Shared form](../frontend/features/workloads/deployment-form.tsx), [builder/parser](../frontend/features/workloads/deployment-manifest.ts), [rollout/prerequisites](../backend/app/modules/workloads/service.py) | Step 5 (04a–04c complete): StatefulSet/DaemonSet forms, observed rollout and storage/service prerequisites; 04d real bound claim persistence verified live in Step 13 |
 | P2-05 Jobs, CronJobs / original + forms carryover | [Shared form](../frontend/features/workloads/deployment-form.tsx), [builder/schedule validation](../frontend/features/workloads/deployment-manifest.ts), [outcome/trigger/suspend](../backend/app/modules/workloads/service.py) | Step 6 (05a–05d complete): Job/CronJob forms, schedule/timeZone validation, trigger identity, suspend scope, observed outcomes and template immutability |
-| P2-06 Services / original + forms carryover | [Service form](../frontend/features/workloads/service-form.tsx), [shared builder](../frontend/features/workloads/deployment-manifest.ts), [exposure](../backend/app/modules/workloads/summaries.py) | Step 7 (06a–06c complete): shared Service builder, allocated-field edits, immutable cluster IP refusal and observed endpoints/addresses; 06d live connectivity pending Step 13 |
-| P2-07 ConfigMaps, Secrets / original + forms carryover | [ConfigMap/Secret forms](../frontend/features/workloads/config-form.tsx), [builders](../frontend/features/workloads/config-manifest.ts), [per-key review](../backend/app/modules/workloads/reviews.py) | Step 8 (07a–07c complete): ConfigMap/Secret forms, explicit keep/replace/delete per key, server-filled kept Secret values and hidden previews; 07d live consumers pending Step 13 |
+| P2-06 Services / original + forms carryover | [Service form](../frontend/features/workloads/service-form.tsx), [shared builder](../frontend/features/workloads/deployment-manifest.ts), [exposure](../backend/app/modules/workloads/summaries.py) | Step 7 (06a–06c complete): shared Service builder, allocated-field edits, immutable cluster IP refusal and observed endpoints/addresses; 06d live connectivity verified in Step 13 |
+| P2-07 ConfigMaps, Secrets / original + forms carryover | [ConfigMap/Secret forms](../frontend/features/workloads/config-form.tsx), [builders](../frontend/features/workloads/config-manifest.ts), [per-key review](../backend/app/modules/workloads/reviews.py) | Step 8 (07a–07c complete): ConfigMap/Secret forms, explicit keep/replace/delete per key, server-filled kept Secret values and hidden previews; 07d live consumers verified in Step 13 |
 | P2-08 Explorer backend / generic API carryover | Apply discovery; [CRD service](../backend/app/modules/kubernetes/custom_resources.py), [CRD tests](../backend/tests/test_custom_resources.py) | Step 9 complete: [explorer service](../backend/app/modules/kubernetes/explorer.py), [explorer tests](../backend/tests/test_explorer.py); served catalog, bounded access and policy parity |
 | P2-09 Explorer UI / generic API and forms carryover | [API explorer](../frontend/features/explorer/explorer.tsx), [schema form model](../frontend/features/explorer/schema-model.ts), [explorer tests](../frontend/tests/explorer.test.ts), [browser runner](../scripts/check-phase2-explorer.py) | Step 10 verified 09a–09d (09d live, December 14) |
 | P2-10 Controller actions / existing workload surface | Workload service/routes and scale/restart/history/trigger tests | Step 11 verified 10a–10d: [operations tests](../backend/tests/test_workload_operations.py), [rejections](../backend/app/modules/kubernetes/rejections.py), [browser runner](../scripts/check-phase2-operations.py) |
@@ -193,9 +195,8 @@ partial sources never look like a successful empty inventory.
 
 ## Measurable acceptance checklist
 
-Each group contains four criteria: **56 criteria total**. Steps 2–12 verified **51**
-(P2-01–P2-03, P2-04a–04c, P2-05, P2-06a–06c, P2-07a–07c, P2-08–P2-13 and P2-14a–14b); **5 remain pending**
-(P2-04d, P2-06d and P2-07d for the Step 13 live gate, P2-14c for Step 13 and P2-14d for Step 14).
+Each group contains four criteria: **56 criteria total**. Steps 2–13 verified **55**
+(P2-01–P2-13 and P2-14a–14c); **1 remains pending**: P2-14d, the Step 14 closure review.
 The matrix above assigns implementation ownership; Step 12 supplies automated
 mapping and Step 13 supplies live evidence where the gate below requires it.
 
@@ -225,7 +226,7 @@ mapping and Step 13 supplies live evidence where the gate below requires it.
 - [x] **04a:** StatefulSet form covers its declared identity/template/replica/update/PVC fields, including headless Service prerequisites and invalid immutable edits.
 - [x] **04b:** DaemonSet form covers node targeting/update behavior; no misleading replica control; template changes preserve scheduling fields.
 - [x] **04c:** Readiness and rollout reflect observed controller state; missing storage/service prerequisites and OnDelete behavior have actionable explanations.
-- [ ] **04d:** With a real bound disposable PVC, data survives the supported StatefulSet Pod recreation; controller deletion/retention behavior is recorded without a backup or universal CSI claim. *(Pending: requires Step 13's live gate. Step 5 adds the retention UI and fixture/unit evidence only; emptyDir or fixtures are not persistence evidence.)*
+- [x] **04d:** With a real bound disposable PVC, data survives the supported StatefulSet Pod recreation; controller deletion/retention behavior is recorded without a backup or universal CSI claim. *(Verified live in Step 13 on a claim bound to a disposable hostPath PersistentVolume — not CSI or dynamic provisioning evidence. Step 5 added the retention UI and fixture/unit evidence.)*
 
 ### P2-05 Batch workloads — Step 6
 
@@ -239,14 +240,14 @@ mapping and Step 13 supplies live evidence where the gate below requires it.
 - [x] **06a:** Standalone and Deployment-attached creation share the declared Service builder, selectors, named/numeric ports/protocols and supported types/headless behavior.
 - [x] **06b:** Editing preserves allocated fields; invalid type/port/immutable transitions surface API conflicts without hidden recreation.
 - [x] **06c:** Endpoints and assigned/pending addresses are observed independently of submission; missing LoadBalancer infrastructure is explained without installation.
-- [ ] **06d:** Live selected-Pod connectivity is checked in the disposable fixture; no-endpoint/mismatched selector and ExternalName YAML-only states are demonstrated with controlled fixtures where appropriate. *(Pending: live selected-Pod connectivity requires Step 13's live gate. Step 7 demonstrates the no-endpoint, unready, undeclared-target-port and ExternalName YAML-only states with unit and fixture evidence only.)*
+- [x] **06d:** Live selected-Pod connectivity is checked in the disposable fixture; no-endpoint/mismatched selector and ExternalName YAML-only states are demonstrated with controlled fixtures where appropriate. *(Verified live in Step 13: both selected Pods answered through the Service; the mismatched-selector Service had no endpoints and failed; ExternalName stayed YAML-only. Step 7 added unit and fixture evidence for the other states.)*
 
 ### P2-07 Configuration and Secrets — Step 8
 
 - [x] **07a:** ConfigMap data/binaryData and common Secret types meet field/type/key/size/encoding validation; immutable updates fail clearly.
 - [x] **07b:** Leave-unchanged, replace and delete are explicit per key; masked/withheld keys survive edits and redaction markers can never be applied as values.
 - [x] **07c:** Reveal requires permission and value-free audit; sensitive inputs/diffs/reviews/errors/exports respect the shared data contract, including browser persistence checks.
-- [ ] **07d:** Form/YAML round trips preserve unrelated keys/fields; disposable consumers observe intended configuration without recording real credentials. *(Step 8 covers the lossless round trips in unit, backend and browser tests; consumers observing the configuration need the Step 13 live gate.)*
+- [x] **07d:** Form/YAML round trips preserve unrelated keys/fields; disposable consumers observe intended configuration without recording real credentials. *(Step 8 covers the lossless round trips; Step 13 verified live that a consumer Pod saw form edits to a ConfigMap and a Secret, with synthetic values recorded only as hashes.)*
 
 ### P2-08 Explorer backend — Step 9
 
@@ -294,7 +295,7 @@ mapping and Step 13 supplies live evidence where the gate below requires it.
 
 - [x] **14a:** Automated acceptance maps all 56 IDs to named tests and gaps; backend API authorization is tested with real principals, not only mocked UI hiding.
 - [x] **14b:** Reproducible browser journeys cover authorized admin/operator and denied viewer mutations, form/review/explorer flows, context/history and stream cleanup.
-- [ ] **14c:** Isolated live validation records prerequisites, owned fixtures, outcomes, UID-safe cleanup and postflight state; blocked required gates stay open.
+- [x] **14c:** Isolated live validation records prerequisites, owned fixtures, outcomes, UID-safe cleanup and postflight state; blocked required gates stay open. *(Step 13; see its evidence section.)*
 - [ ] **14d:** Closure reconciles plan/README/loose ends/AGENTS, supported fields/actions/schema and evidence; no required item is silently deferred or described as production/HA qualification.
 
 ## Baseline checks and later execution gates
@@ -342,23 +343,23 @@ for inspection. A maintained browser acceptance runner must label fake vs real d
 
 ## Closure boundary and next authorized work
 
-Steps 1–12 are complete: the acceptance contract, four core-workspace criteria, four
+Steps 1–13 are complete: the acceptance contract, four core-workspace criteria, four
 shared-mutation criteria, four shared-container-form criteria, three StatefulSet/
 DaemonSet criteria, four batch-workload criteria, three Service criteria, three
 configuration/Secret criteria, four explorer-backend criteria, four explorer-UI
 criteria, sixteen action/log/event/terminal criteria and two automated-acceptance criteria
 (14a–14b) have mapped evidence below; the [automated acceptance map](phase-2-automated-acceptance.md)
-names the tests for all 56. P2-04d (real PVC persistence), P2-06d (live Service
-connectivity) and P2-07d (live configuration consumers) wait for the Step 13 live gate.
-P2-14c (Step 13) and P2-14d (Step 14) remain unchecked. The next proposed step is Step 13
-(isolated live workload validation); **do not begin it without Thomas's instruction**.
+names the tests for all 56. Step 13 verified P2-04d (real bound claim persistence, on a
+hostPath PersistentVolume), P2-06d (live Service connectivity), P2-07d (live configuration
+consumers) and P2-14c (isolated live validation). Only P2-14d remains unchecked. The next
+proposed step is Step 14 (Phase 2 closure review); **do not begin it without Thomas's instruction**.
 
 Phase 1 stays closed under its existing contract. Full OpenAPI/operator-specific
 wizards, arbitrary auth plugins, new infrastructure/providers/controllers, writable
 Command Center profiles, storage migration/Velero restore qualification, notifications,
 physical HA certification and production release gates are separate. Independent
 backup replication remains deferred and validated backup schedules remain paused.
-Steps 4–12 and Step 8b were committed and pushed to branch `claude` on instruction; they are not merged.
+Steps 4–13 and Step 8b were committed and pushed to branch `claude` on instruction; they are not merged.
 
 ## Step 2 completion evidence — December 8, 2026
 
@@ -1564,3 +1565,181 @@ intercepted; the summary labels the data as fixture data, not live qualification
   backend tests do.
 - Environment: no API, worker, beat or UI change. Backup schedules stay paused.
 
+
+## Step 13 completion evidence — December 14, 2026
+
+Thomas authorized Step 13. It is the isolated live workload validation on the lab cluster,
+driven through the platform API, terminals and the :3000 UI. One run (`phase2-step13-df6ffdfc`)
+passed every check and cleaned up. Four earlier runs stopped early. Two of them found real
+product defects, which were fixed with regression tests. The other two found driver bugs.
+P2-04d, P2-06d, P2-07d and P2-14c are now verified, giving **55 of 56**. Only P2-14d (Step 14) remains.
+
+**Storage decision.** The cluster has no StorageClass or CSI driver. Thomas chose a disposable
+hostPath PersistentVolume:
+
+- 64Mi, `DirectoryOrCreate` at `/var/lib/kplatform-phase2/<run>` on tsnode1;
+- ReadWriteOnce, reclaim Retain, labelled with the fixture;
+- `claimRef` pre-bound to the StatefulSet claim `data-p2-db-0`.
+
+This is a real bound PVC. It is **not** evidence of dynamic provisioning, CSI behavior,
+backup or multi-node storage.
+
+**Prerequisites (preflight):**
+
+- Platform: API ready (database, redis, workers, secret_store ok); beat process running; UI 200.
+- Cluster: Kubernetes v1.37.2, UID `0f4ace3b-…`; tsnode1 (192.168.18.11, 4 CPU / 7.9 GiB) and
+  worker1 (192.168.18.8, 2 CPU / 1.9 GiB) Ready; CNI and DNS ready.
+- Baseline: 17 active Pods with their UIDs recorded; no StorageClass or CSI driver; backup
+  schedules paused.
+- Image: `busybox:1.37.0` pinned by digest `sha256:a7dbc319…89ec`. It was already present on
+  tsnode1, so fixtures were pinned there with `imagePullPolicy: Never`, with CPU and memory
+  limits on every container.
+
+**Owned fixtures:**
+
+- An owned disposable namespace and fixture labels.
+- A temporary platform registration that uses an owned ServiceAccount identity:
+  - cluster-wide reads;
+  - namespace-only writes, delete, Secret reads and exec;
+  - nothing in `default` or `kube-system`;
+  - no PersistentVolume, namespace or HPA writes (checked with access reviews before use).
+- The hostPath PV, created by the driver identity.
+- Synthetic ConfigMap and Secret values only; the Secret values are recorded as SHA-256 prefixes.
+
+**Outcomes (run `phase2-step13-df6ffdfc`).** The fixtures were built with the real form builders
+(`deployment-manifest.ts`, `config-manifest.ts`) and applied through reviews.
+
+1. **Create across ten kinds.** One batch review applied the ConfigMap, Secret, Deployment +
+   ClusterIP Service and an orphan Service, with every per-object action matching the dry run.
+   Separate reviews applied the following, all 200/ok:
+   - the two-container Pod;
+   - the ReplicaSet;
+   - the StatefulSet with its headless Service and claim template (Retain/Retain);
+   - the DaemonSet;
+   - the Job (2 completions);
+   - the CronJob;
+   - an ExternalName Service, through YAML.
+2. **Observed outcomes.** A viewer read all ten kinds (200). Deployment, StatefulSet and
+   DaemonSet rollouts completed and the Job succeeded. Secret values were withheld. The
+   StatefulSet showed headless storage, with claim `data-p2-db-0` Bound at 64Mi to the PV.
+3. **P2-06d.**
+   - The p2-web Service selected 2 ready endpoints. From the consumer's terminal,
+     `wget http://p2-web:8080` reached both selected Pods (`mode=live`).
+   - The orphan Service had no selection and no endpoints, and the same request failed.
+   - The ExternalName Service showed exposure `external_name` with endpoints not applicable.
+     The Service form refused it (YAML-only).
+4. **P2-07d.**
+   - The consumer first printed `cfg=live env=live` and the token/extra hashes.
+   - Two form edits returned 200:
+     - a ConfigMap guarded replace;
+     - a Secret edit that kept `token` (its value never sent to the browser) and replaced `extra`.
+   - A stale edit returned 409.
+   - Within 41 s the mounted volumes showed `cfg=edited`, the same token hash and a new extra
+     hash. The env value stayed `live` until restart, as documented.
+   - Admin reveal returned 200; viewer reveal returned 403.
+5. **Actions.**
+   - Deployment form edit: 200, keeping 2 unsupported fields; new Pods served `mode=edited`.
+   - Operator scale to 3: 200, generation 3; at acceptance 2 replicas were observed, then the
+     rollout completed.
+   - Rollback to revision 1 removed the form annotation.
+   - DaemonSet restart replaced its Pod; ReplicaSet scale to 2 by the operator returned 200.
+   - CronJob Run now: 200, `repeated` false, owner CronJob; the Job succeeded with log
+     `cron run …`. Suspend returned 200, with `spec.suspend` true.
+   - Viewer scale, delete and apply review returned 403, and the viewer terminal closed with
+     4403. Replicas stayed 3.
+6. **P2-04d.**
+   - A token was written to `/data` through the platform terminal.
+   - Platform delete of `p2-db-0` returned 204. The Pod was recreated with a new UID on the
+     same node; its boot log showed the same `first=` timestamp and token, and a read-back
+     matched. The claim stayed Bound.
+   - Events showed only the current Pod UID; 7 events from the previous Pod were excluded.
+   - After the StatefulSet delete, the claim was retained (Retain) and Bound.
+7. **Logs and explorer.**
+   - Follow on the consumer gave `open` and then lines.
+   - Explorer create, merge-patch and delete of an inert Calico `NetworkSet` returned 200 each.
+     A viewer review returned 403.
+8. **Browser** (:3000): the StatefulSet showed its Bound claim, the Service endpoints linked to
+   their Pods, and a viewer had no Scale or Edit form controls.
+9. **Deletes.** For each of the ten kinds, delete without confirmation returned 428 and confirmed
+   delete returned 204. All objects and workload Pods were gone afterwards.
+
+**UID-safe cleanup and postflight:**
+
+- A pinned Pod emptied the volume (Succeeded, 0 entries left).
+- The claim and then the PV were deleted with UID preconditions. The PV went Released (Retain)
+  before its delete.
+- The temporary registration, credential, ServiceAccount, bindings and namespace were removed
+  with UID checks.
+- Postflight:
+  - 2 nodes Ready;
+  - the same 17 Pod UIDs, all healthy;
+  - PVs back to the four monitoring volumes;
+  - the original cluster connection unchanged;
+  - schedules paused.
+- Every earlier run also cleaned up and passed postflight.
+
+**Confirmation run.** Thomas then asked for a repeat run to show a clean first-attempt pass.
+Run 6 (`phase2-step13-a20e3e7b`) used the same driver, API and UI with nothing changed in
+between. Every stage passed on the first attempt, with no findings:
+- P2-07d propagation took 48 s;
+- cleanup passed;
+- 2 nodes were Ready, with the same 17 baseline Pod UIDs, all healthy;
+- PVs were back to the four monitoring volumes, the connection was unchanged and schedules
+  stayed paused.
+
+**Host leftovers.** hostPath leaves its directory behind. Five empty directories remain on
+tsnode1, from runs 2–6 (run 1 never mounted its volume):
+
+```text
+/var/lib/kplatform-phase2/phase2-step13-{e215bc7e,7ab92cd4,baee4bbf,df6ffdfc,a20e3e7b}
+```
+
+The platform identity cannot remove host paths; removing them needs host access.
+
+**Product defects found live and fixed.** Both stopped any reviewed object of that shape from
+being created: execute failed with 409 "Admission/defaulting changed after review".
+
+1. **Pod with the default token mount.** ServiceAccount admission adds a projected volume named
+   `kube-api-access-<5 random>` on every dry run, so the reviewed and execute-time hashes never
+   matched.
+2. **Job.** A create dry run assigns a fresh UID and copies it into `spec.selector` and the
+   template labels (`batch.kubernetes.io/controller-uid`, `controller-uid`).
+
+**Fix.** `drift_comparable()` in `backend/app/modules/kubernetes/apply.py` is used only for the
+review and explorer drift hashes; diffs and the GitOps fingerprint are unchanged. It normalizes:
+
+- the generated token volume name and its mounts, on Pods, and only for volumes with a projected
+  `serviceAccountToken` source;
+- the object's own UID value.
+
+Any other difference still refuses the review.
+
+**Regression tests** in `backend/tests/test_workload_reviews.py` (each fails without the fix):
+
+- `test_reviewed_pod_with_admission_generated_token_volume_can_be_applied`
+- `test_drift_comparison_ignores_only_the_generated_token_volume_name`
+- `test_reviewed_job_whose_dry_run_generates_its_uid_can_be_applied`
+- `test_drift_comparison_ignores_only_the_objects_own_generated_uid`
+
+[phase-2-mutations.md](phase-2-mutations.md) documents the normalization.
+
+**Driver bugs (not product defects).** Each was fixed in the private driver
+(`.tools/phase2-live-dryrun/step13.py`, not committed):
+
+- Run 1 expected action `created` instead of `create`.
+- Run 3 scaled with a stale resourceVersion; this 409 is by design. The driver now reads fresh
+  and retries once.
+- Run 4 read the wrong key of the Run now response (`job`).
+
+**Validation:**
+
+- The four new tests and 216 related review, workload, explorer, custom-resource, acceptance and
+  GitOps tests passed.
+- Ruff, format and Mypy (225 files) are clean.
+- The full backend suite passed: 1,567 tests, 1 warning, 31 min. The 6 acceptance tests, including the map check, were then rerun against the final docs and passed.
+- The frontend is unchanged, so the :3000 UI (`phase2-step11`) was not swapped.
+
+**Environment:**
+
+- The local API was restarted after idle checks to load the fix (current pid 92286).
+- Worker, beat, the backup schedules and the original cluster connection are unchanged.

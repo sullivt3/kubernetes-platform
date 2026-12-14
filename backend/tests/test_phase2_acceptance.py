@@ -180,7 +180,7 @@ def test_roles_reach_reads_and_only_writers_reach_writes_reveal_and_exec(identit
 REPO = Path(__file__).resolve().parents[2]
 MAP = REPO / "documentation/phase-2-automated-acceptance.md"
 CHECKLIST = REPO / "documentation/phase-2-acceptance-checklist.md"
-NOT_AUTOMATED = {"14c", "14d"}  # Step 13 live gate and Step 14 closure review
+NOT_AUTOMATED = {"14c", "14d"}  # Step 13 live run and Step 14 closure review
 
 
 def defined_tests(path: Path) -> set[str]:

@@ -518,7 +518,7 @@ class ApplyReviews:
                 "path": path,
                 "identity": current,
                 "desired": desired,
-                "planned_hash": digest(ka.comparable(planned)),
+                "planned_hash": digest(ka.drift_comparable(planned)),
                 "action": action,
                 "method": edit_mode if live is not None else "apply",
             }
@@ -660,7 +660,7 @@ class ApplyReviews:
             if stamp(live) != target["identity"]:
                 raise ConflictError("A target changed after review; dry-run again")
             planned = dry_run(api, target["path"], target["desired"], live, force, target.get("method", "apply"))
-            if digest(ka.comparable(planned)) != target["planned_hash"]:
+            if digest(ka.drift_comparable(planned)) != target["planned_hash"]:
                 raise ConflictError("Admission/defaulting changed after review; dry-run again")
         if row.expires_at <= utcnow():
             row.ciphertext, row.result = b"", {"state": "expired"}

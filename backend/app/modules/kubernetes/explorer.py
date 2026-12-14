@@ -47,7 +47,7 @@ from app.core.secrets import SealedSecret
 from app.modules.auditing import service as audit
 from app.modules.kubernetes import client as kc
 from app.modules.kubernetes import custom_resources as cr
-from app.modules.kubernetes.apply import FIELD_MANAGER, comparable
+from app.modules.kubernetes.apply import FIELD_MANAGER, drift_comparable
 from app.modules.kubernetes.custom_resource_models import CustomResourceReview
 from app.modules.kubernetes.reserved import check_manifest
 from app.modules.organizations.policy import permissions, require
@@ -1294,7 +1294,7 @@ class Explorer:
                 else None,
                 "connection": reviews.connection_stamp(self, cluster),
                 "definition_stamp": definition_stamp,
-                "planned_hash": reviews.digest(comparable(planned)) if body.action != "delete" else None,
+                "planned_hash": reviews.digest(drift_comparable(planned)) if body.action != "delete" else None,
                 "acknowledge_controller": body.acknowledge_controller,
                 "attempted": False,
             },
@@ -1381,7 +1381,7 @@ class Explorer:
         desired = json.loads(self.store.unseal(SealedSecret(record.key_id, record.ciphertext)))
         if action != "delete":
             planned = self._send(api, d, action, namespace, name, desired, dry=True)
-            if reviews.digest(comparable(planned)) != spec["planned_hash"]:
+            if reviews.digest(drift_comparable(planned)) != spec["planned_hash"]:
                 raise ConflictError("Admission now produces a different result; review again")
         spec["attempted"] = True
         record.specification = spec

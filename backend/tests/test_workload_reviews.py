@@ -392,6 +392,111 @@ def test_admission_drift_requires_new_review_before_any_write(client, store, clu
     assert not any(path.endswith("/review-config") for path in store.objects)
 
 
+def admitted_token_volume(value: dict) -> dict:
+    """What the ServiceAccount admission plugin adds to a Pod: a fresh random suffix every time."""
+    volume = f"kube-api-access-{uuid.uuid4().hex[:5]}"
+    spec = value.setdefault("spec", {})
+    spec.setdefault("volumes", []).append(
+        {"name": volume, "projected": {"sources": [{"serviceAccountToken": {"path": "token"}}]}}
+    )
+    for container in spec.get("containers", []):
+        container.setdefault("volumeMounts", []).append(
+            {"name": volume, "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount", "readOnly": True}
+        )
+    return value
+
+
+def test_reviewed_pod_with_admission_generated_token_volume_can_be_applied(client, store, cluster_id, monkeypatch):
+    """Step 13 live finding: each dry run of a Pod names its token volume afresh, which is not drift."""
+    original = store.request
+
+    def admitted(method, path, **kwargs):
+        status, raw = original(method, path, **kwargs)
+        if method in ("POST", "PATCH") and "/pods" in path and status < 300:
+            return status, json.dumps(admitted_token_volume(json.loads(raw))).encode()
+        return status, raw
+
+    monkeypatch.setattr(store, "request", admitted)
+    pod = {
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {"name": "client"},
+        "spec": {"containers": [{"name": "app", "image": "busybox:1.37.0"}]},
+    }
+    data, _ = reviewed(client, cluster_id, body(pod))
+    response = execute(client, cluster_id, data)
+    assert response.status_code == 200, response.text
+    assert [r["action"] for r in response.json()["results"]] == ["create"]
+    assert "/api/v1/namespaces/default/pods/client" in store.objects
+
+
+def admitted_job(value: dict) -> dict:
+    """What a create dry run of a Job returns: a new UID, copied into its selector and template labels."""
+    uid = str(uuid.uuid4())
+    value.setdefault("metadata", {})["uid"] = uid
+    generated = {"batch.kubernetes.io/controller-uid": uid, "controller-uid": uid}
+    spec = value.setdefault("spec", {})
+    spec["selector"] = {"matchLabels": {"batch.kubernetes.io/controller-uid": uid}}
+    spec.setdefault("template", {}).setdefault("metadata", {}).setdefault("labels", {}).update(generated)
+    return value
+
+
+def test_reviewed_job_whose_dry_run_generates_its_uid_can_be_applied(client, store, cluster_id, monkeypatch):
+    """Step 13 live finding: each create dry run of a Job carries a new UID in its labels."""
+    original = store.request
+
+    def admitted(method, path, **kwargs):
+        status, raw = original(method, path, **kwargs)
+        dry = (kwargs.get("params") or {}).get("dryRun")
+        if dry and method in ("POST", "PATCH") and "/jobs" in path and status < 300:
+            return status, json.dumps(admitted_job(json.loads(raw))).encode()
+        return status, raw
+
+    monkeypatch.setattr(store, "request", admitted)
+    template = {"spec": {"restartPolicy": "Never", "containers": [{"name": "run", "image": "busybox:1.37.0"}]}}
+    job = {"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": "once"}, "spec": {"template": template}}
+    data, _ = reviewed(client, cluster_id, body(job))
+    response = execute(client, cluster_id, data)
+    assert response.status_code == 200, response.text
+    assert [r["action"] for r in response.json()["results"]] == ["create"]
+
+
+def test_drift_comparison_ignores_only_the_generated_token_volume_name():
+    from app.modules.kubernetes.apply import drift_comparable
+
+    def pod(**spec):
+        meta, containers = {"name": "p"}, [{"name": "a"}]
+        return {"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": {"containers": containers, **spec}}
+
+    first, second = admitted_token_volume(pod()), admitted_token_volume(pod())
+    assert first != second and drift_comparable(first) == drift_comparable(second)
+    # Any other difference is still drift: a changed token path, or a non-token volume with a look-alike name.
+    changed = copy.deepcopy(second)
+    changed["spec"]["volumes"][0]["projected"]["sources"][0]["serviceAccountToken"]["path"] = "other"
+    assert drift_comparable(first) != drift_comparable(changed)
+    look_alike = pod(volumes=[{"name": "kube-api-access-abcde", "emptyDir": {}}])
+    other = pod(volumes=[{"name": "kube-api-access-vwxyz", "emptyDir": {}}])
+    assert drift_comparable(look_alike) != drift_comparable(other)
+    # Other kinds are compared exactly as before.
+    config_map = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "kube-api-access-abcde"}}
+    renamed = {**config_map, "metadata": {"name": "kube-api-access-vwxyz"}}
+    assert drift_comparable(config_map) != drift_comparable(renamed)
+
+
+def test_drift_comparison_ignores_only_the_objects_own_generated_uid():
+    from app.modules.kubernetes.apply import drift_comparable
+
+    def job():
+        return {"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": "j"}, "spec": {"template": {"spec": {}}}}
+
+    first, second = admitted_job(job()), admitted_job(job())
+    assert drift_comparable(first) == drift_comparable(second)
+    # A label that differs in anything but the object's own UID is still drift.
+    changed = copy.deepcopy(second)
+    changed["spec"]["template"]["metadata"]["labels"]["controller-uid"] = str(uuid.uuid4())
+    assert drift_comparable(first) != drift_comparable(changed)
+
+
 def test_policy_update_preserves_fields_and_cannot_delete_foreign_policy(client, store, cluster_id):
     apply(client, cluster_id, json.dumps(DEPLOYMENT))
     url = f"{API}/clusters/{cluster_id}/deployments/default/web/scaling-policy"

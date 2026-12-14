@@ -82,7 +82,12 @@ review: inspect live state and obtain a new one.
 Every target is read and dry-run again before the first write. Expiry and connection/
 project binding are checked again before claiming and before each later write.
 Existing objects carry UID/resourceVersion into the server-side apply request;
-new objects use create-only POST so a racing object is never adopted. Admission
+new objects use create-only POST so a racing object is never adopted. The drift
+re-check compares the new dry run with the reviewed one after normalizing only values
+each dry run regenerates: the name of an admission-added `kube-api-access-<5>`
+service-account token volume (and its mounts) on a Pod, and the object's own dry-run
+UID (which a Job also copies into its selector and template labels). Every other
+difference still refuses the review. Admission
 cannot silently rename/rescope the reviewed target; unexpected identity in a write
 response is reported as uncertain. New write
 dispatch stops when the review expires or its dispatch budget is exhausted. Already
