@@ -23,6 +23,7 @@ WORKSPACES = runpy.run_path(str(ROOT / "scripts/check-phase2-workspaces.py"))
 MUTATIONS = runpy.run_path(str(ROOT / "scripts/check-phase2-mutations.py"))
 A = WORKSPACES["A"]
 BASE = os.environ.get("PHASE2_UI_BASE", "http://127.0.0.1:3001")
+ROLES = tuple(os.environ.get("PHASE2_ROLES", "platform-admin,operator,viewer").split(","))
 NODE_PORT = "outside the cluster's valid node port range (30000-32767)"
 
 
@@ -416,7 +417,7 @@ if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
         try:
-            for role in ("operator", "viewer"):
+            for role in ROLES:
                 run(browser, role)
         finally:
             browser.close()

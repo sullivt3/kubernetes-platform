@@ -193,9 +193,9 @@ partial sources never look like a successful empty inventory.
 
 ## Measurable acceptance checklist
 
-Each group contains four criteria: **56 criteria total**. Steps 2–11 verified **49**
-(P2-01–P2-03, P2-04a–04c, P2-05, P2-06a–06c, P2-07a–07c and P2-08–P2-13); **7 remain pending**
-(P2-04d, P2-06d and P2-07d for the Step 13 live gate, and P2-14a–14d).
+Each group contains four criteria: **56 criteria total**. Steps 2–12 verified **51**
+(P2-01–P2-03, P2-04a–04c, P2-05, P2-06a–06c, P2-07a–07c, P2-08–P2-13 and P2-14a–14b); **5 remain pending**
+(P2-04d, P2-06d and P2-07d for the Step 13 live gate, P2-14c for Step 13 and P2-14d for Step 14).
 The matrix above assigns implementation ownership; Step 12 supplies automated
 mapping and Step 13 supplies live evidence where the gate below requires it.
 
@@ -292,8 +292,8 @@ mapping and Step 13 supplies live evidence where the gate below requires it.
 
 ### P2-14 Qualification and closure — Steps 12–14
 
-- [ ] **14a:** Automated acceptance maps all 56 IDs to named tests and gaps; backend API authorization is tested with real principals, not only mocked UI hiding.
-- [ ] **14b:** Reproducible browser journeys cover authorized admin/operator and denied viewer mutations, form/review/explorer flows, context/history and stream cleanup.
+- [x] **14a:** Automated acceptance maps all 56 IDs to named tests and gaps; backend API authorization is tested with real principals, not only mocked UI hiding.
+- [x] **14b:** Reproducible browser journeys cover authorized admin/operator and denied viewer mutations, form/review/explorer flows, context/history and stream cleanup.
 - [ ] **14c:** Isolated live validation records prerequisites, owned fixtures, outcomes, UID-safe cleanup and postflight state; blocked required gates stay open.
 - [ ] **14d:** Closure reconciles plan/README/loose ends/AGENTS, supported fields/actions/schema and evidence; no required item is silently deferred or described as production/HA qualification.
 
@@ -342,21 +342,23 @@ for inspection. A maintained browser acceptance runner must label fake vs real d
 
 ## Closure boundary and next authorized work
 
-Steps 1–11 are complete: the acceptance contract, four core-workspace criteria, four
+Steps 1–12 are complete: the acceptance contract, four core-workspace criteria, four
 shared-mutation criteria, four shared-container-form criteria, three StatefulSet/
 DaemonSet criteria, four batch-workload criteria, three Service criteria, three
 configuration/Secret criteria, four explorer-backend criteria, four explorer-UI
-criteria and sixteen action/log/event/terminal criteria have mapped evidence below. P2-04d (real PVC persistence), P2-06d (live Service
+criteria, sixteen action/log/event/terminal criteria and two automated-acceptance criteria
+(14a–14b) have mapped evidence below; the [automated acceptance map](phase-2-automated-acceptance.md)
+names the tests for all 56. P2-04d (real PVC persistence), P2-06d (live Service
 connectivity) and P2-07d (live configuration consumers) wait for the Step 13 live gate.
-P2-14a–14d remain unchecked. The next proposed step is Step 12 (automated acceptance);
-**do not begin it without Thomas's instruction**.
+P2-14c (Step 13) and P2-14d (Step 14) remain unchecked. The next proposed step is Step 13
+(isolated live workload validation); **do not begin it without Thomas's instruction**.
 
 Phase 1 stays closed under its existing contract. Full OpenAPI/operator-specific
 wizards, arbitrary auth plugins, new infrastructure/providers/controllers, writable
 Command Center profiles, storage migration/Velero restore qualification, notifications,
 physical HA certification and production release gates are separate. Independent
 backup replication remains deferred and validated backup schedules remain paused.
-Steps 4–10 and Step 8b were committed and pushed to branch `claude` on instruction; they are not merged. Step 11 is not committed.
+Steps 4–12 and Step 8b were committed and pushed to branch `claude` on instruction; they are not merged.
 
 ## Step 2 completion evidence — December 8, 2026
 
@@ -1506,3 +1508,59 @@ CronJob) were created through the reviewed apply. Final run: passed.
   (1,557, nothing else running). Ruff, Ruff format and Mypy are clean. The local API was
   restarted under standing approval after an idle check. The frontend was unchanged, so
   :3000 still runs `phase2-step11`.
+
+## Step 12 completion evidence — December 14, 2026
+
+Implemented P2-14a–14b on branch `claude` (committed and pushed). No application code changed;
+this step adds tests, a map, a combined browser runner and documentation. No live run is
+part of Step 12.
+
+**Criterion map (14a).** [phase-2-automated-acceptance.md](phase-2-automated-acceptance.md)
+names the backend tests, frontend test titles and browser checks for each of the 56 IDs,
+and what each set does not establish. P2-04d, P2-06d, P2-07d and P2-14c are marked as
+Step 13 live gates; P2-14d is the Step 14 review.
+`test_phase2_acceptance.py::test_acceptance_map_names_existing_tests` reads the map and
+fails on a missing, repeated or out-of-order criterion, a criterion without an automated
+reference (except 14c/14d), or a reference that no longer resolves. During writing it
+caught one wrong test name in the draft.
+
+**Real authorization across every route (14a).** `backend/tests/test_phase2_acceptance.py`
+uses signed OIDC tokens, real memberships and the isolated PostgreSQL database; only the
+identity provider's HTTP and the Kubernetes transport are fixtures.
+- The route table (24 HTTP routes: workload and explorer routes plus the shared Pod,
+  event and namespace reads) must equal what the application serves, and the pod terminal
+  must be the only Phase 2 WebSocket. A new route without these checks fails the suite.
+- Two projects in one organization and a second organization, with a duplicated
+  registration name: from each scope, every route and the terminal for every other scope's
+  cluster give 404 (or a `not_found` stream event, or close code 4404) and nothing reaches
+  the Kubernetes transport.
+- Viewer, operator and platform-admin call every route with a valid body. Viewers get 403
+  on every write, reveal, schema and review route and 4403 on the terminal, without a
+  Kubernetes request; writers are never refused with 401, 403 or 422.
+- Writing the test confirmed two designed behaviors, now recorded in the map: the
+  explorer's schema route requires `secrets.reveal` (schemas can carry values), and a
+  delete without an expected target is refused (428) before scope is resolved, without
+  reaching Kubernetes or revealing the cluster.
+
+**Browser journeys (14b).** `scripts/check-phase2-acceptance.py` runs the workspace,
+mutation/form, explorer and operations runners in order and writes an allowlisted summary
+to the ignored `.tools/phase2-step12/`. Each runner now takes its roles from
+`PHASE2_ROLES` (default platform-admin, operator and viewer), so the explorer and
+operations runners also run as platform-admin. Every request and terminal socket is
+intercepted; the summary labels the data as fixture data, not live qualification.
+
+**Validation (December 14, 2026).**
+- Backend: `test_phase2_acceptance.py` (6 tests) and the focused Phase 2 command in the
+  map (10 files, 270 passed). Ruff check, Ruff format (299 files) and Mypy (225 source
+  files) are clean. Application code is unchanged since the Step 11 full suite (1,557
+  passed), so the full suite was not rerun.
+- Frontend: typecheck, lint and 138 Vitest tests (17 files) passed. The frontend source is
+  unchanged, so the `phase2-step11` production build stands.
+- Browser: the combined runner passed against the :3000 UI (`phase2-step11`) for
+  platform-admin, operator and viewer: workspaces 110 s, mutations 124 s, explorer 54 s,
+  operations 49 s.
+- Gaps kept open: the Step 13 live gates above. Mobile and keyboard paths are checked in
+  the workspace runner only. Browser runners do not establish server authorization; the
+  backend tests do.
+- Environment: no API, worker, beat or UI change. Backup schedules stay paused.
+

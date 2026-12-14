@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 WORKSPACES = runpy.run_path(str(ROOT / "scripts/check-phase2-workspaces.py"))
 A = WORKSPACES["A"]
 BASE = os.environ.get("PHASE2_UI_BASE", "http://127.0.0.1:3001")
+ROLES = tuple(os.environ.get("PHASE2_ROLES", "platform-admin,operator,viewer").split(","))
 CONFIG = json.dumps(
     {
         "apiVersion": "v1",
@@ -1232,7 +1233,7 @@ if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
         try:
-            for role in ("platform-admin", "operator", "viewer"):
+            for role in ROLES:
                 run(browser, role)
                 run_forms(browser, role)
         finally:

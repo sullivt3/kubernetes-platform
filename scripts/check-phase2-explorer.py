@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 WORKSPACES = runpy.run_path(str(ROOT / "scripts/check-phase2-workspaces.py"))
 A, B = WORKSPACES["A"], WORKSPACES["B"]
 BASE = os.environ.get("PHASE2_UI_BASE", "http://127.0.0.1:3001")
+ROLES = tuple(os.environ.get("PHASE2_ROLES", "platform-admin,operator,viewer").split(","))
 SENTINEL = "fixture-revealed-content-sentinel"
 GROUP = "validation.example.com"
 WRITE = ["create", "update", "merge_patch", "delete"]
@@ -521,7 +522,7 @@ if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
         try:
-            for role in ("operator", "viewer"):
+            for role in ROLES:
                 run(browser, role)
                 results.append(role)
         finally:

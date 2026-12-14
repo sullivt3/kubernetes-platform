@@ -30,6 +30,7 @@ KINDS = {
     "secrets": ("Secret", "configuration"),
 }
 BASE = os.environ.get("PHASE2_UI_BASE", "http://127.0.0.1:3001")
+ROLES = tuple(os.environ.get("PHASE2_ROLES", "platform-admin,operator,viewer").split(","))
 
 
 def coverage(partial=False):
@@ -417,7 +418,7 @@ if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
         try:
-            for role in ("platform-admin", "operator", "viewer"):
+            for role in ROLES:
                 run(browser, role)
         finally:
             browser.close()
