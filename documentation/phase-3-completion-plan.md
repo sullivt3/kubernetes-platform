@@ -1,7 +1,7 @@
 # Phase 3 completion plan
 
 Recorded December 14, 2026, against baseline `6bbbe3a` (Phase 2 closed).
-**Status: plan only — no step started.** Phases 1 and 2 remain closed within their
+**Status: Step 1 complete ([acceptance checklist](phase-3-acceptance-checklist.md), 48 criteria); Steps 2–12 unstarted.** Phases 1 and 2 remain closed within their
 documented contracts ([Phase 1](phase-1-closure.md), [Phase 2](phase-2-closure.md)).
 Do not restart the project, replace the provider/host-execution architecture or begin
 Step 1 without Thomas's instruction. Each step needs its own authorization, as in Phase 2.
@@ -67,7 +67,7 @@ This table comes from reading the source, not from a new runtime test or a produ
 |---|---|---|
 | Machine inventory | **Infrastructure → Machines** list and `/infrastructure/machines/[id]` detail. Status, connectivity, facts, prerequisite checks, provider and cluster assignment. Routes: list, register, get, inspect, address change, delete, power, network, destroy. | Consistent URL state, filters, detail identity and coverage, matching the Phase 1/2 workspaces. Clear states for requested, provisioning, ready, failed, unreachable and stale. |
 | SSH trust | Paramiko executor. The host key is **pinned on first contact (trust on first use)** and the fingerprint is shown afterwards. Re-trust is a type-to-confirm "Accept new host key" action. Address moves reject a different host key. Monitoring never establishes first trust. | Let users supply or verify the expected fingerprint *before* first trust. Report a changed key distinctly and audit re-trust. Review algorithm/key-type policy and the connect timeout. |
-| Credentials | Encrypted SSH key/password, Proxmox token, vSphere password, AWS, Azure and GCP credential types. Create, list, get, replace secret, delete. | Show which machines and connections use a credential. Guard deletion of credentials in use. Re-check after rotation. Confirm secret values never reach the browser, logs or operation output. |
+| Credentials | Encrypted SSH key/password, Proxmox token, vSphere password, AWS, Azure and GCP credential types. Create, list, get, replace secret, delete. Deleting a credential in use is already refused, naming its users; `rotated_at` and `last_used_at` are recorded. | Show where a credential is used before any delete attempt. Re-check after rotation. Confirm secret values never reach the browser, logs or operation output. |
 | Inspection | `facts.py` runs a detection script and evaluates OS, network, DNS and other checks with pass/warn/fail. Fedora 43–45 have DNF5/zram handling. Re-inspect is an operation. | Publish the supported OS matrix and the meaning of each check. Show how old the facts are and mark failed inspections distinctly. Make sure re-inspection after an OS change works and explains itself. |
 | Connectivity health | Background probe (default every 30 s). Stale results become unknown. One offline machine does not stop the fleet. Reused-IP and auth-failure cases are covered by tests. | Show freshness and source in the UI. Keep power state separate from SSH liveness. Bound probe concurrency for larger fleets. |
 | Address change / removal | Address moves keep identity and re-inspect; a different host key, a duplicate address or active work refuses the move. Removal is type-to-confirm and only forgets the machine; destroy applies only to provisioned machines. | Make the effect on cluster membership and on the server explicit in the UI. Name the blocking operation when a move or removal is refused. |
@@ -133,6 +133,28 @@ Primary source anchors:
    **Done when:** every requirement has criteria with an owner and evidence type, and the
    open environmental decisions are listed.
 
+   Completed December 15, 2026: [phase-3-acceptance-checklist.md](phase-3-acceptance-checklist.md)
+   defines 48 criteria in twelve groups (P3-01–P3-12) with owning steps.
+
+   It records, read from source:
+   - the provider capability matrix;
+   - the role-to-permission mapping;
+   - the destructive-action guards;
+   - the limits.
+
+   Source showed that deleting a credential in use is already refused, so this plan's
+   credential row was corrected.
+
+   One read-only database query found that worker1 (and tsnode1) are already registered in
+   the Default organization as `test-cluster` nodes. Names and addresses are unique per
+   organization, so the live run will register worker1 in a disposable organization and
+   never change the existing record.
+
+   Projects do not partition machines or connections today. Thomas decided (December 15) to
+   keep this; Step 2 states and tests it as the contract.
+
+   No code, tests, services or infrastructure changed.
+
 2. **Make the machine inventory a consistent workspace**
 
    Apply the Phase 1/2 workspace rules to machines:
@@ -174,8 +196,9 @@ Primary source anchors:
 
 4. **Complete the credential lifecycle**
 
-   Show where each credential is used (machines, provider connections, clusters).
-   - Deleting a credential in use is refused, naming the users.
+   Show where each credential is used (machines, provider connections, clusters) before any
+   delete attempt.
+   - Deleting a credential in use stays refused, naming the users (already implemented).
    - Replacing a secret re-validates the affected connections or machines, or offers to.
    - Unused and failing credentials are visible.
 
@@ -397,10 +420,14 @@ Decided:
   Network discovery may scan **only 192.168.18.11 and 192.168.18.8**, port 22, with no
   credentials sent. No wider range is authorized, and tsnode1 is scanned but not
   re-registered.
-  Step 1 preflight must check how worker1 is already recorded. If it is already a machine or
-  a cluster member, the run registers it in a separate owned project, or skips the address
-  move, so the existing record and cluster are never changed. Any such choice is reported
-  before the run.
+  Step 1 preflight (December 15) found worker1 already registered in the Default organization
+  as a `test-cluster` worker. The run therefore registers it in a disposable, owned
+  **organization**, because names and addresses are unique per organization and projects do
+  not separate machines. The run never changes the existing record. The positive address move
+  runs only if a second address reaches worker1; otherwise only the refusal case is tested.
+
+- **Project separation (December 15, 2026):** keep infrastructure organization-wide for now; see
+  the [checklist decisions](phase-3-acceptance-checklist.md#decisions).
 
 No decisions are outstanding.
 
