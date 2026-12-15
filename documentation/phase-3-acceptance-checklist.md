@@ -35,7 +35,7 @@ their code, simulator tests and **preview** label, and they have no criteria her
 | P3-08 Provider connections | [Connection service](../backend/app/modules/infrastructure/connections.py), [connections UI](../frontend/features/infrastructure/connections.tsx) | Step 8: delete of a connection that owns machines is **already refused**; missing are validation age, identity-changing update rules and a usage view |
 | P3-09 Local Docker | [Local provider](../backend/app/modules/providers/implementations/local.py); `test_infrastructure_providers.py` (fake engine) | Step 9: restart recovery, conflict and full-disk paths, cleanup reporting, host requirements |
 | P3-10 Operations and recovery | [Provider workflows](../backend/app/modules/infrastructure/provider_workflows.py), [machine workflows](../backend/app/modules/infrastructure/workflows.py) | Step 10: exclusivity, retry identity, cancellation and crash recovery checked for every operation type |
-| P3-11 Authorization and tenancy | [Role policy](../backend/app/modules/organizations/policy.py), service organization filters | Steps 2–11: no route-wide test for Phase 3 routes; tenancy decision below |
+| P3-11 Authorization and tenancy | [Role policy](../backend/app/modules/organizations/policy.py), service organization filters | Steps 2–11: no route-wide test for Phase 3 routes yet; Step 2 tests machine tenancy (see "Tenancy") |
 | P3-12 Qualification and closure | [Phase 2 model](phase-2-acceptance-checklist.md), [production gates](production-readiness-review.md) | Steps 11–12: acceptance map, browser runner, live run, closure |
 
 ## Supported contract (current behavior, from source)
@@ -65,14 +65,22 @@ The role policy maps each request to one permission before any handler runs:
 | viewer | read | read (metadata only; secret values are never returned) |
 | member | none | none |
 
-**Tenancy (current).** Machines, provider connections and credentials are filtered by
-**organization**. Another organization's objects return 404. Machine and connection names are
-unique per organization, and so is a machine's address. Credentials carry an optional
-`project_id`, but machines and connections have no project column, so **projects do not
-partition infrastructure**.
+**Tenancy (current; corrected in Step 2).** Machines, provider connections and credentials
+all carry an optional `project_id` and follow the platform's tenant scope. With a project
+active, API reads see only that project's rows, and new rows join it. The "entire
+organization" context (no project selected) sees every row of the organization. A sibling
+project or another organization gets an empty list and 404 on details and actions. Step 1
+wrongly said that projects do not partition infrastructure. Step 2 found the real behaviour
+and tested it (`test_phase3_inventory.py`).
 
-Thomas decided on December 15, 2026 to keep this, so Step 2 states it as the contract, with a
-test (see "Decisions").
+Uniqueness rules after Step 2 (migration `0024`):
+- Provider connection names are unique per project, so each project gets its own built-in SSH
+  connection.
+- Machine names and addresses stay unique across the whole organization. A name or address
+  already used in another project is refused with a clear 409.
+
+Thomas decided on December 15, 2026 to keep this model ("keep how it is"), so it is the
+contract (see "Decisions").
 
 ### Destructive-action guards (current)
 
@@ -102,14 +110,14 @@ in that step's evidence and must not silently weaken the contract.
 
 ## Measurable acceptance checklist
 
-There are twelve groups of four criteria: **48 criteria in total**. None are verified yet.
+There are twelve groups of four criteria: **48 criteria in total**. **4 are verified** (01a–01d; Step 2).
 
 ### P3-01 Machine inventory workspace — Step 2
 
-- [ ] **01a:** Filters (provider, lifecycle, connectivity, cluster, search) and the selected machine/tab are kept in the URL. Reload, Back and Forward restore them; an organization change resets them.
-- [ ] **01b:** Lifecycle state, inspection result, SSH liveness and provider power state are shown as separate facts, each with its own time; no single merged "health" claim.
-- [ ] **01c:** Loading, empty, denied, failed and last-known states are distinct. A removed or replaced machine is reported, never silently swapped for another.
-- [ ] **01d:** Machines link to their cluster assignment and provider connection and back; viewers see no mutating controls.
+- [x] **01a:** Filters (provider, lifecycle, connectivity, cluster, search) and the selected machine/tab are kept in the URL. Reload, Back and Forward restore them; an organization change resets them.
+- [x] **01b:** Lifecycle state, inspection result, SSH liveness and provider power state are shown as separate facts, each with its own time; no single merged "health" claim.
+- [x] **01c:** Loading, empty, denied, failed and last-known states are distinct. A removed or replaced machine is reported, never silently swapped for another.
+- [x] **01d:** Machines link to their cluster assignment and provider connection and back; viewers see no mutating controls.
 
 ### P3-02 SSH trust — Step 3
 
@@ -178,7 +186,7 @@ There are twelve groups of four criteria: **48 criteria in total**. None are ver
 
 - [ ] **11a:** Every Phase 3 route returns 404 for another organization's objects before any host or provider contact (route-wide test with real principals).
 - [ ] **11b:** Viewers are refused every Phase 3 write before any host or provider contact; members cannot read infrastructure or credentials.
-- [ ] **11c:** The project rule for machines, connections and credentials is stated and tested: organization-wide, by decision (see "Decisions").
+- [ ] **11c:** The project rule for machines, connections and credentials is stated and tested: project-scoped with an entire-organization view, by decision (see "Tenancy" and "Decisions"). Step 2 added the tests for machines; Step 11 completes this for every Phase 3 route.
 - [ ] **11d:** A route-table test equals the served Phase 3 routes, so a new route cannot bypass these tests.
 
 ### P3-12 Qualification and closure — Steps 11–12
@@ -226,17 +234,21 @@ Consequences for the live run (scope authorized by Thomas on December 14, 2026):
 ## Decisions
 
 1. **Project separation for infrastructure — decided December 15, 2026: keep it as it is.**
-   Machines and provider connections belong to the organization and are visible across its
-   projects; credentials keep their optional project. Steps 2 and 11 state and test this as the
-   contract. Project-level separation would be a separate, future change: schema, migration
-   and UI.
+   Infrastructure stays project-scoped as described under "Tenancy", with the
+   entire-organization view; there is no model change. Steps 2 and 11 state and test this as
+   the contract. (Step 1 wrongly described the model as organization-wide; the commit message
+   of `f52b6d4` repeats that error. Step 2 corrected it.)
+2. **Name and address conflicts across projects — decided December 15, 2026: uniqueness per
+   project.** Registering a machine from a project while the built-in SSH connection existed
+   only at organization level failed with a server error (500). Migration `0024` makes
+   connection names unique per project. Machine names and addresses stay unique across the
+   organization, and a conflict is a clear 409. Live records are unchanged.
 
 ## Closure boundary and next authorized work
 
-Step 1 is complete: the contract above defines 48 criteria, their owners and the live gates.
-The next proposed step is Step 2 (machine inventory workspace); **do not begin it without
-Thomas's instruction**. Phases 1 and 2 stay closed under their contracts. Proxmox and cloud
-remain preview / future development, and production readiness gates stay separate.
+Steps 1 and 2 are complete. The live database is at `0025`. The next proposed step is Step 3 (SSH trust); **do not begin it without Thomas's instruction**.
+Phases 1 and 2 stay closed under their contracts. Proxmox and cloud remain preview / future
+development, and production readiness gates stay separate.
 
 ## Step 1 completion evidence — December 15, 2026
 
@@ -258,3 +270,138 @@ remain preview / future development, and production readiness gates stay separat
   corrected, and P3-03 now covers the remaining gaps.
 - No application code, tests, services or infrastructure changed. Step 1 was committed and
   pushed to branch `claude` on instruction.
+
+## Step 2 completion evidence — December 15, 2026
+
+**Verified: 01a–01d.**
+
+- **Defect found and fixed.** Registering a machine with a project selected, while the
+  built-in SSH connection existed only at organization level (as on the lab), failed with a
+  server error (500). The per-organization unique rule on connection names was the cause.
+  Thomas chose uniqueness per project:
+  - Migration `0024` makes connection names unique per project (`NULLS NOT DISTINCT`, so the
+    organization-level rows keep their old rule).
+  - The built-in SSH connection is looked up in exactly the current scope.
+  - Machine names and addresses are checked across the whole organization (a Core query past
+    the project filter), so a conflict from another project is a clear 409.
+- **Tenancy corrected.** Step 1 described infrastructure as organization-wide. It is
+  project-scoped, with an entire-organization view; the "Tenancy" section and "Decisions" were
+  corrected.
+- **API.** Machine list and detail responses now carry `cluster_id` next to the cluster name
+  and role.
+- **UI (`/infrastructure/machines`):**
+  - Search, provider, lifecycle, SSH liveness, cluster (including Unassigned) and connection
+    filters live in the URL and replace the history entry. Opening a machine pushes
+    `?machine=<id>`, so Back and Forward restore it, and so does reload. Rows open with Enter
+    or Space. An organization change reloads at the root, which clears them.
+  - Lifecycle (with registration time), inspection (check counts, inspection time), SSH
+    liveness (check time; older than its window it reads Unknown, "too old to trust") and
+    power are separate columns. Power reads "Not managed" for registered servers.
+  - The states are distinct: loading, empty, filtered-empty, denied (403), failed, and
+    last-known (a failed refresh keeps the list under a dated warning). A selected machine
+    hidden by filters, or no longer present, is reported; no other machine opens instead.
+  - Links: cluster → cluster page; a provisioned machine's connection → its row on the
+    providers page; the connection's machine count → the filtered inventory; the cluster
+    page's nodes → the inventory with that machine open; the machine page ↔ the inventory.
+    The built-in SSH connection is shown as text, because the providers page does not list
+    it.
+  - Viewers see no Register button and no action menus.
+  - The machine page (`/infrastructure/machines/[id]`) shows the same four facts, keeps the
+    last copy (with a warning) if refreshing fails or the machine disappears, and reports a
+    missing machine as "Machine not found".
+- **Power observation time (01b; Thomas asked for it the same day).** Migration `0025` adds
+  `machines.power_observed_at`. It is written wherever the provider reports power: at
+  provisioning, while waiting for an address, and after a power action. The API returns it.
+  The UI shows "Reported by the provider <time>". If there has been no report it reads
+  Unknown / "No provider report yet", never a remembered state without a time. Existing rows
+  stay NULL; no time is invented.
+- **Not done:** a "project" filter. The project context is already chosen in the header and
+  scopes the API.
+- **Backend:**
+  - `test_phase3_inventory.py` (4 tests): project and organization isolation on list,
+    detail and every machine action; cluster links; project registration using its own SSH
+    connection; cross-project 409. The two project tests failed without the fix.
+  - `test_provisioning_api.py` now checks the power observation time at provisioning and that
+    it advances after a stop. Registered servers have none.
+  - Related files: 200 passed.
+  - **Full suite: 1571 passed**, twice: after the inventory work and again with the power
+    time.
+  - Ruff, format and Mypy clean.
+- **Frontend:** typecheck, lint, **146 Vitest tests** (8 new, in
+  `tests/machine-inventory.test.ts`) and the production build passed. The images
+  `kplatform-test-ui:phase3-step2` and, with the power time, `phase3-step2b` passed the same
+  checks in Linux.
+- **Browser:** `scripts/check-phase3-machines.py` (fixtures, no mutations) passed for
+  platform-admin, operator and viewer. The first combined attempt timed out while the full
+  backend suite and a build ran together (load average 89). It passed on the rerun.
+- **Local stack (Thomas asked to apply both migrations):**
+  - `0024`, then `0025`, were applied to the live database. Each was applied after an idle
+    check that found no active operations. The unique constraint is now the per-project one;
+    the 1 connection and 2 machines were unchanged. Readiness is `ok` on all components.
+  - The API was restarted on the final code: pid 10826.
+  - The :3000 UI runs `kplatform-test-ui:phase3-step2b`. After the swap, the Help check and
+    the Phase 1 UI suite passed for all three roles.
+  - The worker and beat were restarted on the final code after the Level 1 run, on Thomas's
+    instruction and after an idle check (no active operations, schedules paused). New pids:
+    worker 12051, beat 12052. Readiness is `ok`, with 1 worker responding.
+  - Backup schedules stay paused.
+
+**Level 1 live run (authorized by Thomas, December 15, 2026).**
+
+Run by the private driver `.tools/phase3-live/level1_step2.py` against the local stack (live
+database at `0025`, API pid 10826, :3000 UI `phase3-step2b`) and worker1 (192.168.18.8)
+only.
+
+**How it ran:**
+- Real Keycloak sign-ins for platform-admin, operator and viewer.
+- All changes went through the API. The database was read only in read-only transactions,
+  except the cluster connection lookup, which records credential use, as in the Phase 2
+  drivers.
+- On the host, only the platform's read-only SSH inspection ran.
+- The SSH key was copied in-process from worker1's existing credential into a temporary
+  credential. It was never printed or written anywhere else.
+
+**Preflight:** API ready, no active operations, backup schedules paused, both
+`test-cluster` nodes Ready, 17 active Pods.
+
+**Run: 35 of 35 checks passed.**
+- A new live-test organization, "Phase 3 live tests" (`kplatform-phase3-live`), was created.
+  The operator and viewer got temporary memberships there.
+- worker1 was registered **from a project** and got 201. This is the path that failed with
+  a 500 before migration `0024`.
+- The machine got its own project SSH connection. Inspection succeeded: Fedora Linux 45
+  Server; checks all pass except disk and existing-cluster warnings, both expected on a
+  cluster node.
+- The machine was Ready and reachable, with check and inspection times. Its host key matched
+  the existing Default record exactly.
+- Power read "unknown" with no time (not managed), and there was no cluster link.
+- The viewer could list it. The viewer's inspect and delete were refused (403).
+- The entire-organization view included it. The Default organization did not list it, and
+  its detail returned 404 there. The same address again gave a clear 409.
+- Re-inspection succeeded, and the inspection time advanced.
+
+**Browser (:3000):**
+- Operator: the row shows the separate facts. The selection is in the URL, survives reload,
+  and Back closes it. The machine page renders.
+- Viewer: no Register button or action menu.
+- Admin in Default with the foreign machine's ID: "no longer in this inventory", and nothing
+  else opened.
+
+**Cleanup:**
+- The driver's own cleanup ran after its browser had closed (a driver bug, since fixed), so
+  a separate API cleanup finished it with fresh sign-ins:
+  - the machine was deleted (204);
+  - the credential was deleted with typed confirmation (204);
+  - the operator and viewer memberships were revoked (204).
+- The live-test organization now has no machines, credentials or temporary members. It is
+  kept, because its operations and audit events block deletion, and those must not be
+  erased. Its built-in SSH connection is kept too, because the API refuses to delete it by
+  design. Later Phase 3 live runs reuse this organization.
+
+**Postflight** (repeated after cleanup):
+- The Default organization's machines (tsnode1 and worker1), credentials and connections are
+  unchanged.
+- Both nodes are Ready; the 17 active Pod UIDs were unchanged, and 17 Pods are still active.
+- Backup schedules stay paused, and there are no active operations.
+- The worker and beat were not restarted during the run; they were restarted afterwards (see
+  "Local stack").

@@ -362,11 +362,14 @@ export interface Machine {
   provider_connection_id: string;
   external_id: string;
   power_state: "unknown" | "running" | "stopped" | "suspended";
+  /** When the provider last reported power_state; null if it never has. */
+  power_observed_at?: string | null;
   provisioned: boolean;
   requested_spec: { cpu_cores?: number; memory_mb?: number; disk_gb?: number };
   provider_metadata: Record<string, string>;
   connection_name: string | null;
   provider_type: string | null;
+  cluster_id: string | null;
   cluster_name: string | null;
   cluster_role: string | null;
 }

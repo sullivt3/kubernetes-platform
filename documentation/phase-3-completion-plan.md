@@ -150,8 +150,10 @@ Primary source anchors:
    organization, so the live run will register worker1 in a disposable organization and
    never change the existing record.
 
-   Projects do not partition machines or connections today. Thomas decided (December 15) to
-   keep this; Step 2 states and tests it as the contract.
+   Thomas decided (December 15) to keep the current tenancy model; Step 2 states and tests it
+   as the contract. (Step 1 described that model wrongly as organization-wide. Step 2 found it
+   is project-scoped, with an entire-organization view; see the
+   [checklist tenancy section](phase-3-acceptance-checklist.md).)
 
    No code, tests, services or infrastructure changed.
 
@@ -169,6 +171,28 @@ Primary source anchors:
 
    **Done when:** fixture browser checks for three roles cover filters, pinned detail,
    history and every state, and backend tests cover tenancy on list and detail.
+
+   Completed December 15, 2026: the machine inventory keeps filters and the open
+   machine in the URL, with Back/Forward and reload. It shows lifecycle, inspection, SSH
+   liveness and power as separate timed facts, and has distinct loading, empty,
+   filtered-empty, denied, failed and last-known states. A missing or filtered-out selection is
+   reported, never swapped. Machines link to clusters and connections and back, and viewers
+   have no mutating controls.
+
+   The work found a real defect: registering from a project returned a 500. Thomas chose
+   uniqueness per project, so migration `0024` makes connection names unique per project, and
+   machine names and addresses stay organization-wide with a clear 409. Tenancy was corrected
+   to project-scoped.
+
+   Power now has its own observation time: migration `0025` adds `power_observed_at`,
+   written wherever the provider reports power.
+
+   Checks: backend 1571 tests, frontend 146 tests and build, and the new
+   `check-phase3-machines.py` for three roles. `0024` and `0025` were applied to the live
+   database, the API, worker and beat were restarted, and the :3000 UI was swapped. A Level 1
+   live run on worker1 passed 35 of 35 checks.
+
+   See the [Step 2 evidence](phase-3-acceptance-checklist.md#step-2-completion-evidence--december-15-2026).
 
 3. **Harden SSH trust**
 
@@ -422,12 +446,14 @@ Decided:
   re-registered.
   Step 1 preflight (December 15) found worker1 already registered in the Default organization
   as a `test-cluster` worker. The run therefore registers it in a disposable, owned
-  **organization**, because names and addresses are unique per organization and projects do
-  not separate machines. The run never changes the existing record. The positive address move
+  **organization**, because machine names and addresses are unique per organization (also
+  after Step 2). The run never changes the existing record. The positive address move
   runs only if a second address reaches worker1; otherwise only the refusal case is tested.
 
-- **Project separation (December 15, 2026):** keep infrastructure organization-wide for now; see
-  the [checklist decisions](phase-3-acceptance-checklist.md#decisions).
+- **Project separation (December 15, 2026):** keep the current model (project-scoped with an
+  entire-organization view); see the [checklist decisions](phase-3-acceptance-checklist.md#decisions).
+- **Cross-project conflicts (December 15, 2026):** uniqueness per project for connection names
+  (migration `0024`); machine names and addresses stay unique per organization with a clear 409.
 
 No decisions are outstanding.
 

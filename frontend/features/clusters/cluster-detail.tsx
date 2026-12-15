@@ -58,7 +58,7 @@ function InstallationNodes({ cluster }: { cluster: ClusterDetail }) {
             <TableBody>
               {cluster.nodes.map((n) => (
                 <TableRow key={n.machine_id}>
-                  <TableCell className="font-medium">{n.machine_name}</TableCell>
+                  <TableCell className="font-medium"><Link className="underline-offset-4 hover:underline" href={`/infrastructure/machines?machine=${n.machine_id}`}>{n.machine_name}</Link></TableCell>
                   <TableCell className="text-sm">{n.role === "control_plane" ? "Control plane" : "Worker"}</TableCell>
                   <TableCell className="font-mono text-xs">{n.address ?? "—"}</TableCell>
                   <TableCell className="text-sm text-muted-foreground">{n.os ?? "—"}</TableCell>

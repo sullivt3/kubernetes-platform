@@ -292,7 +292,7 @@ export function ConnectionsSection({ categories, providers }: { categories?: str
                   const canProvision = c.capabilities.includes("provision");
                   const descriptor = providers?.find((p) => p.type === c.provider_type);
                   return (
-                    <TableRow key={c.id}>
+                    <TableRow key={c.id} id={`connection-${c.id}`} className="scroll-mt-24 target:bg-sky-500/10">
                       <TableCell>
                         <p className="font-medium">{c.name}</p>
                         <p className="text-xs text-muted-foreground">
@@ -308,7 +308,11 @@ export function ConnectionsSection({ categories, providers }: { categories?: str
                           </p>
                         )}
                       </TableCell>
-                      <TableCell className="tabular-nums">{c.machine_count}</TableCell>
+                      <TableCell className="tabular-nums">
+                        {c.machine_count > 0 ? (
+                          <Link className="underline underline-offset-4" href={`/infrastructure/machines?connection=${c.id}`}>{c.machine_count}</Link>
+                        ) : c.machine_count}
+                      </TableCell>
                       <TableCell className="text-sm text-muted-foreground">
                         {c.last_validated_at ? formatRelative(c.last_validated_at) : "—"}
                       </TableCell>

@@ -70,11 +70,13 @@ class MachineOut(ApiModel):
     provider_connection_id: uuid.UUID
     external_id: str
     power_state: str
+    power_observed_at: datetime | None = None
     provisioned: bool
     requested_spec: dict[str, Any]
     provider_metadata: dict[str, Any]
     connection_name: str | None = None
     provider_type: str | None = None
+    cluster_id: uuid.UUID | None = None
     cluster_name: str | None = None
     cluster_role: str | None = None
 
@@ -85,12 +87,16 @@ class MachineRegistered(BaseModel):
 
 
 def _out(
-    machine: Machine, cluster: str | None, role: str | None, connections: dict[uuid.UUID, tuple[str, str]] | None = None
+    machine: Machine,
+    cluster_id: uuid.UUID | None,
+    cluster: str | None,
+    role: str | None,
+    connections: dict[uuid.UUID, tuple[str, str]] | None = None,
 ) -> MachineOut:
     out = MachineOut.model_validate(machine)
     out.connectivity_status = observed_connectivity(machine).value
     out.connectivity_stale_after_seconds = 3 * get_settings().machine_probe_interval_seconds
-    out.cluster_name, out.cluster_role = cluster, role
+    out.cluster_id, out.cluster_name, out.cluster_role = cluster_id, cluster, role
     if connections and machine.provider_connection_id in connections:
         out.connection_name, out.provider_type = connections[machine.provider_connection_id]
     return out
@@ -101,7 +107,7 @@ def list_machines(
     principal: Principal = Depends(get_principal), service: MachineService = Depends(get_machine_service)
 ) -> list[MachineOut]:
     connections = service.connections(principal)
-    return [_out(m, c, r, connections) for m, c, r in service.list_machines(principal)]
+    return [_out(m, cid, c, r, connections) for m, cid, c, r in service.list_machines(principal)]
 
 
 @router.post("", response_model=MachineRegistered, status_code=201)
@@ -120,7 +126,9 @@ def register_machine(
         credential_id=body.credential_id,
         labels=body.labels,
     )
-    return MachineRegistered(machine=_out(machine, None, None), operation=OperationDetail.model_validate(operation))
+    return MachineRegistered(
+        machine=_out(machine, None, None, None), operation=OperationDetail.model_validate(operation)
+    )
 
 
 @router.get("/{machine_id}", response_model=MachineOut)
@@ -130,7 +138,7 @@ def get_machine(
     service: MachineService = Depends(get_machine_service),
 ) -> MachineOut:
     machine = service.get(principal, machine_id)
-    return _out(machine, *service.assignment(machine.id), service.connections(principal))
+    return _out(machine, *service.cluster_ref(machine.id), service.connections(principal))
 
 
 @router.post("/{machine_id}/inspect", response_model=OperationDetail, status_code=202)
@@ -155,7 +163,7 @@ def update_machine_address(
     """Update a registered SSH machine's endpoint and inspect it with its existing host key."""
     machine, operation = service.update_address(principal, machine_id, host=body.host)
     return MachineRegistered(
-        machine=_out(machine, *service.assignment(machine.id), service.connections(principal)),
+        machine=_out(machine, *service.cluster_ref(machine.id), service.connections(principal)),
         operation=OperationDetail.model_validate(operation),
     )
 

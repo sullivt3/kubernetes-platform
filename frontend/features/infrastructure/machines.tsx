@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Rocket,
   RotateCcw,
+  SearchX,
   Server,
   ShieldAlert,
   Trash2,
@@ -20,8 +21,8 @@ import {
   Zap,
 } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { Fragment, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Fragment, useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
@@ -64,6 +65,19 @@ import { type PowerAction, useDestroyMachine, usePowerMachine } from "@/lib/api/
 import type { Machine, MachineState } from "@/lib/api/types";
 import { formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import {
+  UNASSIGNED,
+  distinctOptions,
+  filterMachines,
+  hasFilters,
+  inspectionFact,
+  livenessFact,
+  machineInventoryState,
+  powerFact,
+  selectionState,
+  updateMachineInventory,
+  type FilterKey,
+} from "./machine-inventory";
 
 const NAME_PATTERN = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
 const POWER_LABEL: Record<PowerAction, string> = { start: "Starting", stop: "Stopping", reboot: "Rebooting" };
@@ -90,23 +104,113 @@ export function primaryAddress(machine: Machine): string | undefined {
   return machine.addresses.find((a) => a.type === "primary")?.address;
 }
 
-function MachineConnection({ machine }: { machine: Machine }) {
+const LIFECYCLE_STATES: MachineState[] = ["requested", "provisioning", "ready", "unreachable", "error", "deprovisioning"];
+
+function FactTime({ children }: { children: React.ReactNode }) {
+  return <p className="mt-1 text-[11px] text-muted-foreground">{children}</p>;
+}
+
+export function LivenessCell({ machine, now }: { machine: Machine; now: number }) {
+  const fact = livenessFact(machine, now);
   return (
-    <div className="space-y-1">
-      {machine.connectivity_status === "reachable" ? (
+    <div>
+      {fact.state === "reachable" ? (
         <StatusPill tone="success" icon={CheckCircle2}>Reachable</StatusPill>
-      ) : machine.connectivity_status === "unreachable" ? (
-        <StatusPill tone="danger" icon={XCircle}>Unavailable</StatusPill>
+      ) : fact.state === "unreachable" ? (
+        <StatusPill tone="danger" icon={XCircle}>Unreachable</StatusPill>
       ) : (
         <StatusPill tone="neutral">Unknown</StatusPill>
       )}
-      <p className="text-[11px] text-muted-foreground">
-        {machine.connectivity_checked_at ? `Checked ${formatRelative(machine.connectivity_checked_at)}` : "Awaiting connection check"}
-      </p>
-      {machine.connectivity_error && (
+      <FactTime>
+        {fact.checkedAt
+          ? `${fact.stale ? "Last check " : "Checked "}${formatRelative(fact.checkedAt, now)}${fact.stale ? " (too old to trust)" : ""}`
+          : "Not checked yet"}
+      </FactTime>
+      {machine.connectivity_error && !fact.stale && (
         <p className="max-w-56 text-xs text-muted-foreground">{machine.connectivity_error}</p>
       )}
     </div>
+  );
+}
+
+export function InspectionCell({ machine }: { machine: Machine }) {
+  const fact = inspectionFact(machine);
+  return (
+    <div>
+      {fact.state === "not_inspected" ? (
+        <StatusPill tone="neutral">Not inspected</StatusPill>
+      ) : fact.state === "pass" ? (
+        <StatusPill tone="success" icon={CheckCircle2}>{fact.pass} checks pass</StatusPill>
+      ) : fact.state === "warn" ? (
+        <StatusPill tone="warning" icon={AlertTriangle}>{fact.warn} warning{fact.warn === 1 ? "" : "s"}</StatusPill>
+      ) : (
+        <StatusPill tone="danger" icon={XCircle}>{fact.fail} failed</StatusPill>
+      )}
+      <FactTime>{fact.inspectedAt ? `Inspected ${formatRelative(fact.inspectedAt)}` : "No inspection recorded"}</FactTime>
+    </div>
+  );
+}
+
+export function PowerCell({ machine, controlsPower }: { machine: Machine; controlsPower: boolean }) {
+  const { state: fact, observedAt } = powerFact(machine, controlsPower);
+  return (
+    <div>
+      {fact === "not_managed" ? (
+        <span className="text-sm text-muted-foreground">Not managed</span>
+      ) : fact === "running" ? (
+        <StatusPill tone="success" icon={Power}>Running</StatusPill>
+      ) : fact === "stopped" ? (
+        <StatusPill tone="neutral" icon={Power}>Stopped</StatusPill>
+      ) : fact === "suspended" ? (
+        <StatusPill tone="warning" icon={Power}>Suspended</StatusPill>
+      ) : (
+        <StatusPill tone="neutral">Unknown</StatusPill>
+      )}
+      <FactTime>
+        {fact === "not_managed"
+          ? "Registered server; power is outside the platform"
+          : observedAt
+            ? `Reported by the provider ${formatRelative(observedAt)}`
+            : "No provider report yet"}
+      </FactTime>
+    </div>
+  );
+}
+
+export function LifecycleCell({ machine }: { machine: Machine }) {
+  return (
+    <div>
+      <MachineStateBadge state={machine.lifecycle_state} provisioned={machine.provisioned} />
+      <FactTime>{machine.provisioned ? "Provisioned" : "Registered"} {formatRelative(machine.created_at)}</FactTime>
+      {machine.last_error && (
+        <p className="mt-1 max-w-64 truncate text-xs text-red-300" title={machine.last_error}>{machine.last_error}</p>
+      )}
+    </div>
+  );
+}
+
+export function ClusterLink({ machine }: { machine: Machine }) {
+  if (!machine.cluster_id || !machine.cluster_name) return <span className="text-muted-foreground">Unassigned</span>;
+  return (
+    <span>
+      <Link className="underline-offset-4 hover:underline" href={`/kubernetes/clusters/${machine.cluster_id}`}>
+        {machine.cluster_name}
+      </Link>{" "}
+      <span className="text-xs text-muted-foreground">({machine.cluster_role === "control_plane" ? "control plane" : "worker"})</span>
+    </span>
+  );
+}
+
+export function ConnectionLink({ machine }: { machine: Machine }) {
+  // The built-in SSH connection is not a managed provider connection (the providers page hides it).
+  if (machine.provider_type === "ssh") return <span>{machine.connection_name ?? "Registered server"}</span>;
+  return (
+    <Link
+      className="underline-offset-4 hover:underline"
+      href={`/infrastructure/providers#connection-${machine.provider_connection_id}`}
+    >
+      {machine.connection_name ?? "Provider connection"}
+    </Link>
   );
 }
 
@@ -291,7 +395,7 @@ export function MachineDetails({ machine }: { machine: Machine }) {
     ["SSH", `${machine.ssh_username ?? "?"}@${machine.ssh_host}:${machine.ssh_port}`],
     ["Last seen", machine.last_seen_at ? formatRelative(machine.last_seen_at) : "Never"],
     ["Host key", machine.host_key_fingerprint],
-    ["Source", machine.connection_name ? `${machine.connection_name}${machine.provisioned ? " (provisioned by the platform)" : ""}` : undefined],
+    ["Provisioned", machine.provisioned ? "By the platform" : "No (registered server)"],
     ["Provider ID", machine.provider_type && machine.provider_type !== "ssh" ? machine.external_id : undefined],
     [
       "Requested size",
@@ -339,6 +443,10 @@ export function MachineDetails({ machine }: { machine: Machine }) {
                 <dd className="truncate font-mono text-xs leading-5">{value}</dd>
               </Fragment>
             ))}
+          <dt className="text-muted-foreground">Connection</dt>
+          <dd className="truncate text-sm leading-5"><ConnectionLink machine={machine} /></dd>
+          <dt className="text-muted-foreground">Cluster</dt>
+          <dd className="truncate text-sm leading-5"><ClusterLink machine={machine} /></dd>
         </dl>
         {machine.inspected_at && (
           <p className="mt-2 text-xs text-muted-foreground">Inspected {formatRelative(machine.inspected_at)}</p>
@@ -404,8 +512,47 @@ function UpdateAddressDialog({ machine, onClose }: { machine: Machine; onClose: 
   );
 }
 
+export function useNow(intervalMs = 15000) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), intervalMs);
+    return () => clearInterval(timer);
+  }, [intervalMs]);
+  return now;
+}
+
+function FilterSelect({
+  label,
+  value,
+  onChange,
+  options,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  options: [string, string][];
+}) {
+  return (
+    <Select value={value || "all"} onValueChange={(next) => onChange(next === "all" ? "" : next)}>
+      <SelectTrigger size="sm" aria-label={label} className="w-auto min-w-36">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="all">{label}: all</SelectItem>
+        {options.map(([key, text]) => (
+          <SelectItem key={key} value={key}>{text}</SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
 export function MachinesPage() {
   const router = useRouter();
+  const pathname = usePathname();
+  const search = useSearchParams();
+  const { filters, selected } = machineInventoryState(search);
+  const now = useNow();
   const machines = useMachines();
   const inspect = useInspectMachine();
   const remove = useDeleteMachine();
@@ -419,7 +566,20 @@ export function MachinesPage() {
   const [registering, setRegistering] = useState(false);
   const [destroying, setDestroying] = useState<Machine | null>(null);
   const [powering, setPowering] = useState<{ machine: Machine; action: PowerAction } | null>(null);
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const visible = filterMachines(machines.data ?? [], filters);
+  const options = distinctOptions(machines.data ?? []);
+  const selection = selectionState(machines.data, visible, selected);
+  const filtered = hasFilters(filters);
+  // Filters replace the history entry (typing is not navigation); opening a machine pushes one.
+  const navigate = (values: Partial<Record<FilterKey | "machine", string | null>>, mode: "push" | "replace") => {
+    const query = updateMachineInventory(search, values).toString();
+    const href = query ? `${pathname}?${query}` : pathname;
+    if (mode === "push") router.push(href, { scroll: false });
+    else router.replace(href, { scroll: false });
+  };
+  const setFilter = (key: FilterKey, value: string) => navigate({ [key]: value }, "replace");
+  const clearFilters = () => navigate({ q: null, provider: null, lifecycle: null, connectivity: null, cluster: null, connection: null }, "replace");
+  const denied = machines.error instanceof ApiError && machines.error.status === 403;
   const [deleting, setDeleting] = useState<Machine | null>(null);
   const [retrusting, setRetrusting] = useState<Machine | null>(null);
   const [networking, setNetworking] = useState<Machine | null>(null);
@@ -474,10 +634,70 @@ export function MachinesPage() {
           </>
         )}
       />
+      {machines.data && machines.data.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2" role="search" aria-label="Filter machines">
+          <Input
+            aria-label="Search machines"
+            className="h-8 w-60"
+            placeholder="Search name, address, OS…"
+            value={filters.q}
+            onChange={(e) => setFilter("q", e.target.value)}
+          />
+          <FilterSelect label="Provider" value={filters.provider} onChange={(v) => setFilter("provider", v)}
+            options={options.providers.map((p) => [p, p === "ssh" ? "Registered (SSH)" : p])} />
+          <FilterSelect label="Lifecycle" value={filters.lifecycle} onChange={(v) => setFilter("lifecycle", v)}
+            options={LIFECYCLE_STATES.map((state) => [state, state])} />
+          <FilterSelect label="SSH liveness" value={filters.connectivity} onChange={(v) => setFilter("connectivity", v)}
+            options={[["reachable", "Reachable"], ["unreachable", "Unreachable"], ["unknown", "Unknown"]]} />
+          <FilterSelect label="Cluster" value={filters.cluster} onChange={(v) => setFilter("cluster", v)}
+            options={[[UNASSIGNED, "Unassigned"], ...options.clusters]} />
+          <FilterSelect label="Connection" value={filters.connection} onChange={(v) => setFilter("connection", v)}
+            options={options.connections} />
+          {filtered && <Button size="sm" variant="ghost" onClick={clearFilters}>Clear filters</Button>}
+          <span className="ml-auto text-xs text-muted-foreground" aria-live="polite">
+            {visible.length} of {machines.data.length} machines
+          </span>
+        </div>
+      )}
+      {machines.isError && machines.data && (
+        <div role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
+          <p className="font-medium text-amber-300">Showing the last list loaded {formatRelative(new Date(machines.dataUpdatedAt).toISOString(), now)}</p>
+          <p className="text-muted-foreground">
+            Refreshing failed: {machines.error.message}. States below may be out of date.{" "}
+            <button type="button" className="underline underline-offset-4" onClick={() => machines.refetch()}>Retry</button>
+          </p>
+        </div>
+      )}
+      {selection === "hidden" && (
+        <div role="status" className="rounded-lg border border-sky-500/30 bg-sky-500/5 p-3 text-sm">
+          The selected machine ({machines.data?.find((m) => m.id === selected)?.name}) is hidden by the filters.{" "}
+          <button type="button" className="underline underline-offset-4" onClick={clearFilters}>Clear filters</button>
+        </div>
+      )}
+      {selection === "missing" && (
+        <div role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
+          <p className="font-medium text-amber-300">The selected machine is no longer in this inventory</p>
+          <p className="text-muted-foreground">
+            It was removed, destroyed, or belongs to another organization or project. No other machine was opened in its place.{" "}
+            <button type="button" className="underline underline-offset-4" onClick={() => navigate({ machine: null }, "replace")}>
+              Dismiss
+            </button>
+          </p>
+        </div>
+      )}
       <Card className="py-0">
         <CardContent className="px-0">
-          {machines.isLoading && <div className="p-4"><TableSkeleton rows={4} columns={8} /></div>}
-          {machines.isError && <div className="p-4"><ErrorState error={machines.error} onRetry={() => machines.refetch()} /></div>}
+          {machines.isLoading && <div className="p-4"><TableSkeleton rows={4} columns={9} /></div>}
+          {machines.isError && !machines.data && (denied ? (
+            <EmptyState
+              className="m-4"
+              icon={ShieldAlert}
+              title="You do not have access to machines"
+              description="Your role in this organization or project does not include reading infrastructure. Ask an administrator for the viewer, operator or administrator role."
+            />
+          ) : (
+            <div className="p-4"><ErrorState error={machines.error} onRetry={() => machines.refetch()} /></div>
+          ))}
           {machines.data?.length === 0 && (
             <EmptyState
               className="m-4"
@@ -492,54 +712,66 @@ export function MachinesPage() {
               )}
             />
           )}
-          {machines.data && machines.data.length > 0 && (
+          {machines.data && machines.data.length > 0 && visible.length === 0 && (
+            <EmptyState
+              className="m-4"
+              icon={SearchX}
+              title="No machines match these filters"
+              description={`${machines.data.length} machine${machines.data.length === 1 ? " is" : "s are"} in the inventory.`}
+              action={<Button variant="outline" size="sm" onClick={clearFilters}>Clear filters</Button>}
+            />
+          )}
+          {visible.length > 0 && (
             <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-8" />
                   <TableHead>Machine</TableHead>
-                  <TableHead>Preparation</TableHead>
-                  <TableHead>Connection</TableHead>
-                  <TableHead>Operating system</TableHead>
+                  <TableHead>Lifecycle</TableHead>
+                  <TableHead>Inspection</TableHead>
+                  <TableHead>SSH liveness</TableHead>
+                  <TableHead>Power</TableHead>
                   <TableHead>Resources</TableHead>
                   <TableHead>Cluster</TableHead>
                   <TableHead className="w-12" />
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {machines.data.map((m) => {
-                  const isOpen = expanded === m.id;
+                {visible.map((m) => {
+                  const isOpen = selected === m.id;
                   return (
                     <Fragment key={m.id}>
-                      <TableRow className="cursor-pointer" onClick={() => setExpanded(isOpen ? null : m.id)}>
+                      <TableRow
+                        className="cursor-pointer"
+                        aria-expanded={isOpen}
+                        data-machine-id={m.id}
+                        tabIndex={0}
+                        aria-label={`${m.name}: ${isOpen ? "hide" : "show"} details`}
+                        onClick={() => navigate({ machine: isOpen ? null : m.id }, "push")}
+                        onKeyDown={(e) => {
+                          if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+                          e.preventDefault();
+                          navigate({ machine: isOpen ? null : m.id }, "push");
+                        }}
+                      >
                         <TableCell>
                           <ChevronRight className={cn("size-4 text-muted-foreground transition-transform", isOpen && "rotate-90")} />
                         </TableCell>
                         <TableCell>
-                          <p className="font-medium">
-                            {m.name}
-                            {m.provider_type && m.provider_type !== "ssh" && (
-                              <span className="ml-2 text-xs font-normal text-muted-foreground">{m.connection_name}</span>
-                            )}
-                          </p>
+                          <p className="font-medium">{m.name}</p>
                           <p className="font-mono text-[11px] text-muted-foreground">
                             {primaryAddress(m) ?? m.ssh_host}
                             {m.ssh_host && primaryAddress(m) && primaryAddress(m) !== m.ssh_host && ` · via ${m.ssh_host}:${m.ssh_port}`}
                           </p>
+                          <p className="text-[11px] text-muted-foreground" onClick={(e) => e.stopPropagation()}>
+                            <ConnectionLink machine={m} />
+                            {m.os_info.pretty_name && ` · ${m.os_info.pretty_name}`}
+                          </p>
                         </TableCell>
-                        <TableCell>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <MachineStateBadge state={m.lifecycle_state} provisioned={m.provisioned} />
-                            {can(m, "power") && m.power_state === "stopped" && (
-                              <StatusPill tone="neutral" icon={Power}>Stopped</StatusPill>
-                            )}
-                          </div>
-                          {m.last_error && (
-                            <p className="mt-1 max-w-64 truncate text-xs text-red-300" title={m.last_error}>{m.last_error}</p>
-                          )}
-                        </TableCell>
-                        <TableCell><MachineConnection machine={m} /></TableCell>
-                        <TableCell className="text-sm">{m.os_info.pretty_name ?? <span className="text-muted-foreground">—</span>}</TableCell>
+                        <TableCell><LifecycleCell machine={m} /></TableCell>
+                        <TableCell><InspectionCell machine={m} /></TableCell>
+                        <TableCell><LivenessCell machine={m} now={now} /></TableCell>
+                        <TableCell><PowerCell machine={m} controlsPower={can(m, "power")} /></TableCell>
                         <TableCell className="text-sm tabular-nums text-muted-foreground">
                           {m.provider_type === "local" && m.requested_spec.cpu_cores ? (
                             // Containers see the Docker host's totals in /proc; their real limits are what was requested.
@@ -552,12 +784,8 @@ export function MachinesPage() {
                             "—"
                           )}
                         </TableCell>
-                        <TableCell className="text-sm">
-                          {m.cluster_name ? (
-                            <span>{m.cluster_name} <span className="text-xs text-muted-foreground">({m.cluster_role === "control_plane" ? "control plane" : "worker"})</span></span>
-                          ) : (
-                            <span className="text-muted-foreground">Unassigned</span>
-                          )}
+                        <TableCell className="text-sm" onClick={(e) => e.stopPropagation()}>
+                          <ClusterLink machine={m} />
                         </TableCell>
                         <TableCell onClick={(e) => e.stopPropagation()}>
                           {canWrite && <DropdownMenu>
@@ -616,8 +844,11 @@ export function MachinesPage() {
                       </TableRow>
                       {isOpen && (
                         <TableRow className="hover:bg-transparent">
-                          <TableCell colSpan={8} className="p-0 whitespace-normal">
+                          <TableCell colSpan={9} className="p-0 whitespace-normal">
                             <MachineDetails machine={m} />
+                            <p className="bg-muted/20 px-6 pb-4 text-xs">
+                              <Link className="underline underline-offset-4" href={`/infrastructure/machines/${m.id}`}>Open machine page</Link>
+                            </p>
                           </TableCell>
                         </TableRow>
                       )}

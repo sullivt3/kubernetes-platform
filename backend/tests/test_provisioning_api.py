@@ -10,6 +10,7 @@ from __future__ import annotations
 import socket
 import threading
 from collections.abc import Iterator
+from datetime import datetime
 from typing import Any
 
 import pytest
@@ -142,6 +143,9 @@ def test_provision_power_destroy(
     machines = {m["name"]: m for m in client.get(f"{API}/machines").json()}
     dev1 = machines["dev-1"]
     assert dev1["lifecycle_state"] == "ready"
+    # The provider's power report carries its own observation time.
+    assert dev1["power_state"] == "running" and dev1["power_observed_at"]
+    provisioned_power_at = datetime.fromisoformat(dev1["power_observed_at"])
     assert dev1["provisioned"] and dev1["provider_type"] == "local" and dev1["connection_name"] == "Workstation"
     assert (dev1["ssh_host"], dev1["ssh_port"]) == ("127.0.0.1", 40022)
     assert dev1["external_id"] == "kplatform-dev-1"
@@ -166,7 +170,9 @@ def test_provision_power_destroy(
 
     stop = client.post(f"{API}/machines/{dev1['id']}/power", json={"action": "stop"})
     assert stop.status_code == 202 and stop.json()["status"] == "succeeded"
-    assert client.get(f"{API}/machines/{dev1['id']}").json()["power_state"] == "stopped"
+    stopped = client.get(f"{API}/machines/{dev1['id']}").json()
+    assert stopped["power_state"] == "stopped"
+    assert datetime.fromisoformat(stopped["power_observed_at"]) >= provisioned_power_at
     assert engine.containers_by_name["kplatform-dev-1"].status == "exited"
 
     discovered = client.post(f"{API}/provider-connections/{connection['id']}/discover").json()

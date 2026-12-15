@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from typing import Any
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -27,15 +28,48 @@ HOST_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.\-:]{0,251}[A-Za-z0-9])?$")
 SSH_CONNECTION_NAME = "Linux servers (SSH)"
 
 
+def same_project(column: Any, project_id: uuid.UUID | None) -> Any:
+    """Match rows of exactly this scope: the project, or the organization level when None."""
+    return column.is_(None) if project_id is None else column == project_id
+
+
+# Machine names (Kubernetes node names) and SSH addresses are unique per organization. The API
+# session only reads the active project's rows, so these checks query the table directly to see
+# every project of the organization.
+_MACHINES = Machine.__table__.c
+
+
+def machine_name_taken(session: Session, organization_id: uuid.UUID, name: str) -> bool:
+    query = select(func.count()).where(_MACHINES.organization_id == organization_id, _MACHINES.name == name)
+    return bool(session.scalar(query))
+
+
+def machine_address_taken(
+    session: Session, organization_id: uuid.UUID, host: str, port: int, *, exclude: uuid.UUID | None = None
+) -> bool:
+    query = select(func.count()).where(
+        _MACHINES.organization_id == organization_id,
+        or_(
+            _MACHINES.external_id == f"{host}:{port}",
+            and_(_MACHINES.ssh_host == host, _MACHINES.ssh_port == port),
+        ),
+    )
+    if exclude is not None:
+        query = query.where(_MACHINES.id != exclude)
+    return bool(session.scalar(query))
+
+
 class MachineService:
     def __init__(self, session: Session, operations: OperationService) -> None:
         self.session = session
         self.operations = operations
 
     def ensure_ssh_connection(self, principal: Principal) -> ProviderConnection:
+        """The built-in SSH connection of the active scope: the project, or the organization level."""
         connection = self.session.scalar(
             select(ProviderConnection).where(
                 ProviderConnection.organization_id == principal.organization_id,
+                same_project(ProviderConnection.project_id, principal.project_id),
                 ProviderConnection.provider_type == ProviderType.SSH,
                 ProviderConnection.name == SSH_CONNECTION_NAME,
             )
@@ -78,13 +112,13 @@ class MachineService:
         provider = provider_registry.create(ProviderType.SSH, connection.config, None)
         endpoint = provider.connection_endpoint(host, port, username or credential.public_metadata.get("username"))
         external_id = f"{endpoint.host}:{endpoint.port}"
-        if self.session.scalar(
-            select(func.count()).where(
-                Machine.organization_id == principal.organization_id,
-                (Machine.name == name) | (Machine.external_id == external_id),
-            )
+        if machine_name_taken(self.session, principal.organization_id, name) or machine_address_taken(
+            self.session, principal.organization_id, endpoint.host, endpoint.port
         ):
-            raise ConflictError(f"A machine named '{name}' or at {external_id} is already registered")
+            raise ConflictError(
+                f"A machine named '{name}' or at {external_id} is already registered in this organization"
+                " (possibly in another project)"
+            )
 
         machine = Machine(
             organization_id=principal.organization_id,
@@ -142,17 +176,10 @@ class MachineService:
             raise ConflictError("An operation is in progress for this machine or its cluster")
 
         external_id = f"{host}:{machine.ssh_port}"
-        if self.session.scalar(
-            select(Machine.id).where(
-                Machine.organization_id == principal.organization_id,
-                Machine.id != machine.id,
-                or_(
-                    Machine.external_id == external_id,
-                    and_(Machine.ssh_host == host, Machine.ssh_port == machine.ssh_port),
-                ),
+        if machine_address_taken(self.session, principal.organization_id, host, machine.ssh_port, exclude=machine.id):
+            raise ConflictError(
+                f"A machine at {external_id} is already registered in this organization (possibly in another project)"
             )
-        ):
-            raise ConflictError(f"A machine at {external_id} is already registered")
         previous = machine.ssh_host
         machine.ssh_host = host
         machine.connectivity_status = MachineConnectivity.UNKNOWN
@@ -205,16 +232,16 @@ class MachineService:
             },
         )
 
-    def list_machines(self, principal: Principal) -> list[tuple[Machine, str | None, str | None]]:
-        """Machines with (cluster name, role) when assigned."""
+    def list_machines(self, principal: Principal) -> list[tuple[Machine, uuid.UUID | None, str | None, str | None]]:
+        """Machines with (cluster id, cluster name, role) when assigned."""
         rows = self.session.execute(
-            select(Machine, Cluster.name, ClusterMachine.role)
+            select(Machine, Cluster.id, Cluster.name, ClusterMachine.role)
             .outerjoin(ClusterMachine, ClusterMachine.machine_id == Machine.id)
             .outerjoin(Cluster, Cluster.id == ClusterMachine.cluster_id)
             .where(Machine.organization_id == principal.organization_id)
             .order_by(Machine.name)
         ).all()
-        return [(m, c, r.value if r else None) for m, c, r in rows]
+        return [(m, cid, c, r.value if r else None) for m, cid, c, r in rows]
 
     def connections(self, principal: Principal) -> dict[uuid.UUID, tuple[str, str]]:
         """Connection id -> (name, provider type), for labelling machines."""
@@ -230,6 +257,15 @@ class MachineService:
         if machine is None or machine.organization_id != principal.organization_id:
             raise NotFoundError("Machine not found")
         return machine
+
+    def cluster_ref(self, machine_id: uuid.UUID) -> tuple[uuid.UUID | None, str | None, str | None]:
+        """(cluster id, cluster name, role) when the machine is assigned to a cluster."""
+        row = self.session.execute(
+            select(Cluster.id, Cluster.name, ClusterMachine.role)
+            .join(ClusterMachine, ClusterMachine.cluster_id == Cluster.id)
+            .where(ClusterMachine.machine_id == machine_id)
+        ).first()
+        return (row[0], row[1], row[2].value) if row else (None, None, None)
 
     def assignment(self, machine_id: uuid.UUID) -> tuple[str | None, str | None]:
         row = self.session.execute(

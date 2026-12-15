@@ -29,7 +29,8 @@ class ProviderConnection(UUIDPrimaryKey, Timestamps, OrganizationScoped, Base):
     """A configured instance of an infrastructure provider (e.g. "Proxmox lab", "AWS us-east-1")."""
 
     __tablename__ = "provider_connections"
-    __table_args__ = (UniqueConstraint("organization_id", "name"),)
+    # Names are unique within a project; rows without a project form one organization-level group.
+    __table_args__ = (UniqueConstraint("organization_id", "project_id", "name", postgresql_nulls_not_distinct=True),)
 
     name: Mapped[str] = mapped_column(String(128))
     provider_type: Mapped[ProviderType] = mapped_column(str_enum(ProviderType))
@@ -80,6 +81,8 @@ class Machine(UUIDPrimaryKey, Timestamps, OrganizationScoped, Base):
         str_enum(MachineLifecycleState), default=MachineLifecycleState.REQUESTED
     )
     power_state: Mapped[PowerState] = mapped_column(str_enum(PowerState), default=PowerState.UNKNOWN)
+    # When the provider last reported power_state (provisioning, address wait or a power action).
+    power_observed_at: Mapped[datetime | None]
 
     # [{"type": "internal"|"external", "address": "10.0.0.5"}]
     addresses: Mapped[JsonList] = mapped_column(default=list)

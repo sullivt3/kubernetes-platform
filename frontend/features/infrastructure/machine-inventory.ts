@@ -1,0 +1,114 @@
+import type { Machine } from "@/lib/api/types";
+
+/** URL-held machine inventory state: filters (replaced while typing) and the selected machine (pushed). */
+export const FILTER_KEYS = ["q", "provider", "lifecycle", "connectivity", "cluster", "connection"] as const;
+export type FilterKey = (typeof FILTER_KEYS)[number];
+export type MachineFilters = Record<FilterKey, string>;
+export const UNASSIGNED = "unassigned";
+
+export function machineInventoryState(query: URLSearchParams): { filters: MachineFilters; selected: string | null } {
+  const filters = Object.fromEntries(FILTER_KEYS.map((key) => [key, query.get(key)?.trim() ?? ""])) as MachineFilters;
+  return { filters, selected: query.get("machine") || null };
+}
+
+export function updateMachineInventory(
+  query: URLSearchParams,
+  values: Partial<Record<FilterKey | "machine", string | null>>,
+): URLSearchParams {
+  const next = new URLSearchParams(query);
+  for (const [key, value] of Object.entries(values)) {
+    if (value) next.set(key, value);
+    else next.delete(key);
+  }
+  return next;
+}
+
+export function hasFilters(filters: MachineFilters): boolean {
+  return FILTER_KEYS.some((key) => filters[key] !== "");
+}
+
+export function filterMachines(machines: Machine[], filters: MachineFilters): Machine[] {
+  const text = filters.q.toLowerCase();
+  return machines.filter((m) => {
+    if (text) {
+      const haystack = [m.name, m.ssh_host, ...m.addresses.map((a) => a.address), m.os_info.pretty_name, m.connection_name]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      if (!haystack.includes(text)) return false;
+    }
+    if (filters.provider && m.provider_type !== filters.provider) return false;
+    if (filters.lifecycle && m.lifecycle_state !== filters.lifecycle) return false;
+    if (filters.connectivity && m.connectivity_status !== filters.connectivity) return false;
+    if (filters.cluster === UNASSIGNED ? m.cluster_id != null : filters.cluster && m.cluster_id !== filters.cluster) return false;
+    if (filters.connection && m.provider_connection_id !== filters.connection) return false;
+    return true;
+  });
+}
+
+/** Where the selected machine is: shown, hidden by filters, or no longer in this inventory. Never swapped. */
+export function selectionState(
+  all: Machine[] | undefined,
+  visible: Machine[],
+  selected: string | null,
+): "none" | "loading" | "visible" | "hidden" | "missing" {
+  if (!selected) return "none";
+  if (!all) return "loading";
+  if (visible.some((m) => m.id === selected)) return "visible";
+  return all.some((m) => m.id === selected) ? "hidden" : "missing";
+}
+
+export interface LivenessFact {
+  state: "reachable" | "unreachable" | "unknown";
+  /** True when the browser's copy is older than the freshness window, even if the server said reachable. */
+  stale: boolean;
+  checkedAt: string | null;
+}
+
+export function livenessFact(m: Machine, now: number): LivenessFact {
+  const window = (m.connectivity_stale_after_seconds ?? 90) * 1000;
+  const checked = m.connectivity_checked_at ? Date.parse(m.connectivity_checked_at) : NaN;
+  const stale = Number.isFinite(checked) && now - checked > window;
+  const state = stale || !Number.isFinite(checked) ? "unknown" : m.connectivity_status;
+  return { state, stale, checkedAt: m.connectivity_checked_at };
+}
+
+export interface InspectionFact {
+  state: "not_inspected" | "pass" | "warn" | "fail";
+  pass: number;
+  warn: number;
+  fail: number;
+  inspectedAt: string | null;
+}
+
+export function inspectionFact(m: Machine): InspectionFact {
+  const count = (status: "pass" | "warn" | "fail") => m.checks.filter((c) => c.status === status).length;
+  const [pass, warn, fail] = [count("pass"), count("warn"), count("fail")];
+  const state = !m.inspected_at || m.checks.length === 0 ? "not_inspected" : fail ? "fail" : warn ? "warn" : "pass";
+  return { state, pass, warn, fail, inspectedAt: m.inspected_at };
+}
+
+export interface PowerFact {
+  state: "not_managed" | "unknown" | "running" | "stopped" | "suspended";
+  /** When the provider last reported it; null for unmanaged machines or before any report. */
+  observedAt: string | null;
+}
+
+/** Provider power state, only for providers that control power; registered servers are not managed. */
+export function powerFact(m: Machine, providerControlsPower: boolean): PowerFact {
+  if (!providerControlsPower) return { state: "not_managed", observedAt: null };
+  const observedAt = m.power_observed_at ?? null;
+  return { state: observedAt ? m.power_state : "unknown", observedAt };
+}
+
+export function distinctOptions(machines: Machine[]) {
+  const providers = [...new Set(machines.map((m) => m.provider_type).filter((p): p is string => Boolean(p)))].sort();
+  const clusters = new Map<string, string>();
+  const connections = new Map<string, string>();
+  for (const m of machines) {
+    if (m.cluster_id && m.cluster_name) clusters.set(m.cluster_id, m.cluster_name);
+    connections.set(m.provider_connection_id, m.connection_name ?? m.provider_connection_id);
+  }
+  const sorted = (map: Map<string, string>) => [...map.entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  return { providers, clusters: sorted(clusters), connections: sorted(connections) };
+}

@@ -27,7 +27,14 @@ from app.modules.infrastructure.models import (
     MachineLifecycleState,
     ProviderConnection,
 )
-from app.modules.infrastructure.service import HOST_RE, NAME_RE, SSH_CONNECTION_NAME, MachineService
+from app.modules.infrastructure.service import (
+    HOST_RE,
+    NAME_RE,
+    SSH_CONNECTION_NAME,
+    MachineService,
+    machine_name_taken,
+    same_project,
+)
 from app.modules.infrastructure.workflows import MACHINE_INSPECT
 from app.modules.providers.base import InfrastructureProvider
 from app.modules.providers.registry import provider_registry
@@ -111,7 +118,9 @@ class ProviderConnectionService:
         credential = self._check_credential(principal, cls, credential_id)
         if self.session.scalar(
             select(func.count()).where(
-                ProviderConnection.organization_id == principal.organization_id, ProviderConnection.name == name
+                ProviderConnection.organization_id == principal.organization_id,
+                same_project(ProviderConnection.project_id, principal.project_id),
+                ProviderConnection.name == name,
             )
         ):
             raise ConflictError(f"A provider connection named '{name}' already exists")
@@ -234,10 +243,10 @@ class ProviderConnectionService:
             raise ValidationFailedError(
                 f"'{name}': machine names must be lowercase letters, digits and '-' (they become Kubernetes node names)"
             )
-        if self.session.scalar(
-            select(func.count()).where(Machine.organization_id == principal.organization_id, Machine.name == name)
-        ):
-            raise ConflictError(f"A machine named '{name}' already exists")
+        if machine_name_taken(self.session, principal.organization_id, name):
+            raise ConflictError(
+                f"A machine named '{name}' already exists in this organization (possibly in another project)"
+            )
 
     def provision(
         self,

@@ -113,6 +113,7 @@ def _power(value: str) -> PowerState:
 def _apply_discovered(machine: Machine, found: DiscoveredMachine) -> None:
     machine.external_id = found.external_id
     machine.power_state = _power(found.power_state)
+    machine.power_observed_at = datetime.now(UTC)
     if found.addresses:
         machine.addresses = [a.model_dump() for a in found.addresses]
     metadata = dict(machine.provider_metadata or {})
@@ -389,7 +390,7 @@ def step_power(ctx: StepContext) -> dict[str, Any]:
     with ctx.db() as session:
         machine = _machine(session, p.machine_id)
         machine.power_state = _power(status.power_state)
-        machine.last_seen_at = datetime.now(UTC)
+        machine.power_observed_at = machine.last_seen_at = datetime.now(UTC)
     ctx.info(
         f"{p.action.value.capitalize()} request accepted for {p.machine_name}; "
         f"observed power state: {status.power_state}"
