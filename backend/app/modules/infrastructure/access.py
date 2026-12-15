@@ -10,16 +10,19 @@ import shlex
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
 
 from app.core.secrets import SecretStore
+from app.modules.auditing.models import AuditEvent, AuditOutcome
 from app.modules.credentials.models import Credential, CredentialKind
 from app.modules.credentials.service import CredentialService
 from app.modules.infrastructure.host_access import (
     CommandOptions,
     CommandResult,
     HostAccessError,
+    HostAuthenticationError,
     HostEndpoint,
     HostExecutor,
     HostKey,
@@ -27,9 +30,10 @@ from app.modules.infrastructure.host_access import (
     HostUnreachableError,
     open_host,
 )
-from app.modules.infrastructure.models import Machine
+from app.modules.infrastructure.models import HostKeyTrust, Machine, MachineConnectivity
 from app.modules.infrastructure.ssh import SshAuth
 from app.orchestration.context import StepContext
+from app.orchestration.models import Operation
 from app.orchestration.workflow import RetryableStepError, StepFailedError
 
 
@@ -68,40 +72,117 @@ def load_target(
         if machine.host_key_type and machine.host_key_data
         else None
     )
-    endpoint = HostEndpoint(machine.ssh_host, machine.ssh_port, username, host_key)
+    expected = machine.host_key_expected_fingerprint if host_key is None else None
+    endpoint = HostEndpoint(machine.ssh_host, machine.ssh_port, username, host_key, expected)
     return MachineTarget(machine.id, machine.name, endpoint, auth)
 
 
-def connect(ctx: StepContext, machine_id: uuid.UUID, *, accept_new_host_key: bool = False) -> HostExecutor:
-    """Connect to a machine, enforcing (or, on first contact, recording) its host key."""
+def _audit_retrust(ctx: StepContext, session, machine: Machine, previous: str | None, new: str) -> None:
+    """Audit the moment a changed key is actually pinned, as the user who requested it."""
+    op = session.get(Operation, ctx.operation_id)
+    session.add(
+        AuditEvent(
+            organization_id=machine.organization_id,
+            actor_id=op.requested_by_id if op else None,
+            actor_subject=op.requested_by_subject if op else "system",
+            action="machine.host_key.retrusted",
+            resource_type="machine",
+            resource_id=str(machine.id),
+            resource_name=machine.name,
+            outcome=AuditOutcome.SUCCESS,
+            details={"previous_fingerprint": previous, "new_fingerprint": new, "operation_id": str(ctx.operation_id)},
+        )
+    )
+
+
+def connect(ctx: StepContext, machine_id: uuid.UUID, *, accept_fingerprint: str | None = None) -> HostExecutor:
+    """Connect to a machine, enforcing its pinned host key.
+
+    With no pinned key the first contact pins the presented key (trust on first use), or only
+    the fingerprint given at registration. ``accept_fingerprint`` replaces a pinned key, but only
+    with a key of exactly that fingerprint (an explicit, confirmed re-trust), so a retry can never
+    trust anything else. A refused key is recorded as presented; no credential is sent to it.
+    """
     with ctx.db() as session:
         target = load_target(session, ctx.secret_store, ctx.organization_id, machine_id)
     if target.auth.password:
         ctx.redact(target.auth.password)
 
     endpoint = target.endpoint
-    if accept_new_host_key:
-        endpoint = HostEndpoint(endpoint.host, endpoint.port, endpoint.username, None)
+    if accept_fingerprint is not None:
+        endpoint = HostEndpoint(endpoint.host, endpoint.port, endpoint.username, None, accept_fingerprint)
     try:
         executor = open_host(endpoint, target.auth)
     except HostKeyMismatchError as exc:
-        raise StepFailedError(str(exc), code="host_key_mismatch") from exc
+        now = datetime.now(UTC)
+        with ctx.db() as session:
+            machine = session.get(Machine, machine_id)
+            if machine is not None:
+                machine.host_key_presented_fingerprint = exc.observed.fingerprint
+                machine.host_key_presented_at = now
+                if machine.host_key_fingerprint:
+                    machine.connectivity_status = MachineConnectivity.HOST_KEY_CHANGED
+                    machine.connectivity_checked_at = now
+                    machine.connectivity_error = (
+                        f"SSH host key changed: the server presented {exc.observed.fingerprint}"
+                    )
+        code = "host_key_unexpected" if endpoint.host_key is None else "host_key_mismatch"
+        raise StepFailedError(str(exc), code=code) from exc
     except HostUnreachableError as exc:
         raise RetryableStepError(f"{target.name}: {exc}") from exc
+    except HostAuthenticationError as exc:
+        with ctx.db() as session:
+            machine = session.get(Machine, machine_id)
+            if machine is not None and machine.host_key_fingerprint:
+                machine.connectivity_status = MachineConnectivity.AUTH_FAILED
+                machine.connectivity_checked_at = datetime.now(UTC)
+                machine.connectivity_error = "SSH login was refused; check the saved credential and username"
+        raise StepFailedError(f"{target.name}: {exc}", code="ssh_auth_failed") from exc
     except HostAccessError as exc:
         raise StepFailedError(f"{target.name}: {exc}", code="ssh_error") from exc
 
     observed = executor.observed_host_key
-    if observed is not None and (endpoint.host_key is None):
+    if endpoint.host_key is not None:
+        # The pinned key verified again: a previously presented different key is no longer current.
+        with ctx.db() as session:
+            machine = session.get(Machine, machine_id)
+            if machine is not None and machine.host_key_presented_fingerprint is not None:
+                machine.host_key_presented_fingerprint = None
+                machine.host_key_presented_at = None
+    if observed is not None and endpoint.host_key is None:
         with ctx.db() as session:
             machine = session.get(Machine, machine_id)
             assert machine is not None
-            changed = machine.host_key_fingerprint not in (None, observed.fingerprint)
-            machine.host_key_type = observed.key_type
-            machine.host_key_data = observed.data
-            machine.host_key_fingerprint = observed.fingerprint
-        verb = "Accepted NEW" if changed else "Recorded"
-        ctx.info(f"{target.name}: {verb} SSH host key {observed.key_type} {observed.fingerprint}")
+            previous = machine.host_key_fingerprint
+            if previous == observed.fingerprint and accept_fingerprint is None:
+                pass  # concurrent first contact already pinned this key
+            else:
+                machine.host_key_type = observed.key_type
+                machine.host_key_data = observed.data
+                machine.host_key_fingerprint = observed.fingerprint
+                machine.host_key_trusted_at = datetime.now(UTC)
+                if accept_fingerprint is not None:
+                    machine.host_key_trust = HostKeyTrust.RETRUSTED
+                    if previous != observed.fingerprint:
+                        _audit_retrust(ctx, session, machine, previous, observed.fingerprint)
+                elif endpoint.expected_fingerprint is not None:
+                    machine.host_key_trust = HostKeyTrust.VERIFIED
+                else:
+                    machine.host_key_trust = HostKeyTrust.FIRST_USE
+                machine.host_key_expected_fingerprint = None
+                machine.host_key_presented_fingerprint = None
+                machine.host_key_presented_at = None
+            trust = machine.host_key_trust
+        how = (
+            {
+                HostKeyTrust.FIRST_USE: "Trusted on first use",
+                HostKeyTrust.VERIFIED: "Verified against the expected fingerprint and trusted",
+                HostKeyTrust.RETRUSTED: "Accepted the confirmed NEW",
+            }.get(trust, "Recorded")
+            if trust
+            else "Recorded"
+        )
+        ctx.info(f"{target.name}: {how} SSH host key {observed.key_type} {observed.fingerprint}")
     return executor
 
 

@@ -119,12 +119,13 @@ class TestMachines:
         assert client.get(f"{API}/machines/{machines['cp-1']}").json()["lifecycle_state"] == "error"
 
         url = f"{API}/machines/{machines['cp-1']}/inspect"
-        assert client.post(url, json={"accept_new_host_key": True}).status_code == 428
-        op = client.post(url, params={"confirm": "cp-1"}, json={"accept_new_host_key": True}).json()
+        accept = {"accept_new_host_key": True, "host_key_fingerprint": "SHA256:rebuilt"}
+        assert client.post(url, json=accept).status_code == 428
+        op = client.post(url, params={"confirm": "cp-1"}, json=accept).json()
         assert op["status"] == "succeeded"
         machine = client.get(f"{API}/machines/{machines['cp-1']}").json()
         assert machine["host_key_fingerprint"] == "SHA256:rebuilt" and machine["lifecycle_state"] == "ready"
-        assert "Accepted NEW SSH host key" in all_logs(client, op["id"])
+        assert "Accepted the confirmed NEW SSH host key" in all_logs(client, op["id"])
 
     def test_unreachable_machine(self, client: TestClient, fleet: FakeCluster) -> None:
         fleet.hosts["10.0.0.11:22"].reachable = False

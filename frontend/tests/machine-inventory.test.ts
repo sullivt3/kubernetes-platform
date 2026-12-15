@@ -9,6 +9,7 @@ import {
   inspectionFact,
   livenessFact,
   machineInventoryState,
+  normalizeFingerprint,
   powerFact,
   selectionState,
   updateMachineInventory,
@@ -107,5 +108,25 @@ describe("separate machine facts", () => {
     expect(powerFact(machine({ power_state: "stopped", power_observed_at: at }), true)).toEqual({ state: "stopped", observedAt: at });
     // A state with no provider report behind it is not claimed.
     expect(powerFact(machine({ power_state: "running", power_observed_at: null }), true)).toEqual({ state: "unknown", observedAt: null });
+  });
+});
+
+describe("SSH trust", () => {
+  const checked = Date.parse("2026-12-15T10:00:00Z");
+  it("keeps a changed host key and a refused login as their own states", () => {
+    expect(livenessFact(machine({ connectivity_status: "host_key_changed" }), checked).state).toBe("host_key_changed");
+    expect(livenessFact(machine({ connectivity_status: "auth_failed" }), checked).state).toBe("auth_failed");
+    const ids = filterMachines(
+      [machine(), machine({ id: "m2", connectivity_status: "host_key_changed" })],
+      { ...machineInventoryState(new URLSearchParams()).filters, connectivity: "host_key_changed" },
+    ).map((m) => m.id);
+    expect(ids).toEqual(["m2"]);
+  });
+
+  it("normalizes ssh-keygen fingerprints and rejects other forms", () => {
+    expect(normalizeFingerprint(" sha256:AbC+/9= ")).toBe("SHA256:AbC+/9");
+    expect(normalizeFingerprint("MD5:16:27:ac")).toBeNull();
+    expect(normalizeFingerprint("SHA256:")).toBeNull();
+    expect(normalizeFingerprint("SHA256:has spaces")).toBeNull();
   });
 });

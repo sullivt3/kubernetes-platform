@@ -63,6 +63,16 @@ class MachineConnectivity(StrEnum):
     UNKNOWN = "unknown"
     REACHABLE = "reachable"
     UNREACHABLE = "unreachable"
+    # The server presented a key other than the pinned one (rebuilt host or interception).
+    HOST_KEY_CHANGED = "host_key_changed"
+    # Reached and key verified, but the saved credential was refused.
+    AUTH_FAILED = "auth_failed"
+
+
+class HostKeyTrust(StrEnum):
+    FIRST_USE = "first_use"  # accepted on first contact without prior verification
+    VERIFIED = "verified"  # matched the fingerprint given at registration
+    RETRUSTED = "retrusted"  # a changed key explicitly accepted by fingerprint
 
 
 class Machine(UUIDPrimaryKey, Timestamps, OrganizationScoped, Base):
@@ -95,6 +105,14 @@ class Machine(UUIDPrimaryKey, Timestamps, OrganizationScoped, Base):
     host_key_type: Mapped[str | None] = mapped_column(String(64))
     host_key_data: Mapped[str | None] = mapped_column(Text)
     host_key_fingerprint: Mapped[str | None] = mapped_column(String(128))
+    # How and when the pinned key was trusted.
+    host_key_trust: Mapped[HostKeyTrust | None] = mapped_column(str_enum(HostKeyTrust, 16))
+    host_key_trusted_at: Mapped[datetime | None]
+    # Fingerprint given at registration; the first contact must present exactly this key.
+    host_key_expected_fingerprint: Mapped[str | None] = mapped_column(String(128))
+    # The last different key a server presented instead of the pinned one, and when.
+    host_key_presented_fingerprint: Mapped[str | None] = mapped_column(String(128))
+    host_key_presented_at: Mapped[datetime | None]
 
     # Observed facts, refreshed by inspection operations.
     os_info: Mapped[JsonDict] = mapped_column(default=dict)

@@ -26,7 +26,7 @@ their code, simulator tests and **preview** label, and they have no criteria her
 | Group | Current source and test anchors | Gap / evidence owner |
 |---|---|---|
 | P3-01 Machine inventory workspace | [Machines UI](../frontend/features/infrastructure/machines.tsx), `/infrastructure/machines/[id]`, [routes](../backend/app/api/routes/machines.py) | Step 2: the list keeps no state in the URL (no `useSearchParams` in the infrastructure features); lifecycle, inspection, liveness and power are shown side by side but not defined as separate facts |
-| P3-02 SSH trust | [SSH executor](../backend/app/modules/infrastructure/ssh.py), [host access](../backend/app/modules/infrastructure/access.py); `test_machine_health.py`, `test_machine_addresses.py` | Step 3: trust on first use only; no expected-fingerprint input; re-trust is type-to-confirm but its audit content is not yet verified |
+| P3-02 SSH trust | [SSH executor](../backend/app/modules/infrastructure/ssh.py), [host access](../backend/app/modules/infrastructure/access.py); `test_phase3_ssh_trust.py`, `test_machine_health.py`, `test_machine_addresses.py` | Done in Step 3 (optional expected fingerprint, separate states, fingerprint-bound audited re-trust) |
 | P3-03 Credentials | [Credential service](../backend/app/modules/credentials/service.py), [routes](../backend/app/api/routes/credentials.py), [credentials UI](../frontend/features/security/credentials.tsx) | Step 4: deleting a credential in use is **already refused**, naming its users (`used_by`), and `rotated_at`/`last_used_at` exist. Missing: a usage view before deletion, re-validation after rotation, and redaction tests across all kinds |
 | P3-04 Inspection | [Facts](../backend/app/modules/infrastructure/facts.py), [Fedora guide](fedora.md) | Step 5: publish the OS matrix and check meanings; keep failed or partial inspections from showing old facts as current |
 | P3-05 Connectivity health | [Health](../backend/app/modules/infrastructure/health.py); `test_machine_health.py` | Step 6: freshness shown in the UI; separation from power and node state; a measured bound for larger fleets |
@@ -88,7 +88,7 @@ contract (see "Decisions").
 |---|---|
 | Remove machine from inventory | Type the name. Refused while the machine is a cluster node or has an active operation. Never touches the server. |
 | Destroy provisioned machine | Platform-provisioned machines only, with the provider's ownership marker. Type the name. Refused while it is a cluster node. |
-| Accept a new host key | Type the name. |
+| Accept a new host key | Type the name and give the new key's exact SHA-256 fingerprint; only that key is accepted. Audited with the old and new fingerprints (Step 3). |
 | Power stop/reboot of a cluster node | Type the name. |
 | Network change | Platform-provisioned machines only; type the name. |
 | Delete provider connection | Type the name. Refused while machines belong to it. The built-in SSH connection cannot be deleted. |
@@ -100,7 +100,8 @@ contract (see "Decisions").
 |---|---|
 | Discovery request | 1–32 ranges (CIDR, single IP, or `a.b.c.d-e`); 1–8 ports, default 22; 0.2–10 s per probe, default 1.5 s |
 | Discovery scan | At most 8,192 address/port probes; 128 concurrent; processed in batches of 512, stopping between batches when cancelled. Private, loopback and link-local ranges only, unless `DISCOVERY_ALLOW_PUBLIC_RANGES` is set. No credentials are sent. |
-| Connectivity probe | Every 30 s by default (10–300 s); 4 machines probed at once; 5 s connect and 5 s command timeout. A result older than three intervals reads as unknown. The monitor never establishes first trust. |
+| Connectivity probe | Every 30 s by default (10–300 s); 4 machines probed at once; 5 s connect and 5 s command timeout. A result older than three intervals reads as unknown. The monitor never establishes first trust and never trusts a changed key; it reports `host_key_changed` (recording the presented fingerprint) or `auth_failed` (Step 3). |
+| SSH (Step 3) | Host and client keys: Ed25519, ECDSA (nistp256/384/521), RSA with SHA-2 signatures (`rsa-sha2-256/512`); SHA-1 `ssh-rsa` and DSA disabled. Client private keys: unencrypted Ed25519, ECDSA or RSA. Workflows: 15 s TCP connect, banner and authentication timeouts; the monitor uses 5 s. Commands carry their own timeout (300 s default, 120 s for inspection); keepalive every 30 s. Installer secrets travel on stdin only (the script itself is sent as `bash -s` stdin; password `sudo -S` reads stdin). |
 | Provisioning | 1–20 machines per request. Steps: provision (3 attempts), wait for address (60), wait for SSH (60), connect and pin key (5), inspect (2). |
 | Machine spec | 1–512 CPU cores, at least 512 MB memory and 10 GB disk |
 | Credentials | Per-kind size limit and format checks; at most 20 metadata entries (keys up to 64, values up to 256 characters) |
@@ -110,7 +111,7 @@ in that step's evidence and must not silently weaken the contract.
 
 ## Measurable acceptance checklist
 
-There are twelve groups of four criteria: **48 criteria in total**. **4 are verified** (01a–01d; Step 2).
+There are twelve groups of four criteria: **48 criteria in total**. **8 are verified** (01a–01d, Step 2; 02a–02d, Step 3).
 
 ### P3-01 Machine inventory workspace — Step 2
 
@@ -121,10 +122,10 @@ There are twelve groups of four criteria: **48 criteria in total**. **4 are veri
 
 ### P3-02 SSH trust — Step 3
 
-- [ ] **02a:** Registration accepts an optional expected fingerprint. A mismatch is refused before any credential is used, and no key is pinned.
-- [ ] **02b:** Without a fingerprint, trust on first use pins the key and shows the fingerprint, the time of first contact and how to verify it.
-- [ ] **02c:** A changed host key is its own state, distinct from unreachable and authentication failure. The monitor, address moves and retries never trust a new key.
-- [ ] **02d:** Re-trust needs type-to-confirm and is audited with the old and new fingerprints; supported key types and timeouts are documented.
+- [x] **02a:** Registration accepts an optional expected fingerprint. A mismatch is refused before any credential is used, and no key is pinned.
+- [x] **02b:** Without a fingerprint, trust on first use pins the key and shows the fingerprint, the time of first contact and how to verify it.
+- [x] **02c:** A changed host key is its own state, distinct from unreachable and authentication failure. The monitor, address moves and retries never trust a new key.
+- [x] **02d:** Re-trust needs type-to-confirm and is audited with the old and new fingerprints; supported key types and timeouts are documented.
 
 ### P3-03 Credentials — Step 4
 
@@ -246,7 +247,9 @@ Consequences for the live run (scope authorized by Thomas on December 14, 2026):
 
 ## Closure boundary and next authorized work
 
-Steps 1 and 2 are complete. The live database is at `0025`. The next proposed step is Step 3 (SSH trust); **do not begin it without Thomas's instruction**.
+Steps 1–3 are complete. Step 3's migration `0026` and code are **not yet on the live stack**: the
+API, worker and beat must be updated together (see the Step 3 evidence). The next proposed step
+is Step 4 (credential lifecycle); **do not begin it without Thomas's instruction**.
 Phases 1 and 2 stay closed under their contracts. Proxmox and cloud remain preview / future
 development, and production readiness gates stay separate.
 
@@ -405,3 +408,118 @@ only.
 - Backup schedules stay paused, and there are no active operations.
 - The worker and beat were not restarted during the run; they were restarted afterwards (see
   "Local stack").
+
+## Step 3 completion evidence — December 15, 2026
+
+**Verified: 02a–02d.**
+
+**Expected fingerprint at registration (02a):**
+- `POST /machines` takes an optional `host_key_fingerprint` (SHA-256, normalized from
+  `ssh-keygen -lf` output; MD5 and malformed values give 422 and create nothing).
+- The first contact accepts only that key. The check runs in paramiko's missing-host-key policy
+  during key exchange, before `_auth`, so a mismatch raises before any credential is sent.
+- A mismatch fails the inspection with `host_key_unexpected`. Nothing is pinned; the presented
+  fingerprint and time are recorded.
+- A plain re-inspection keeps the expectation, and the monitor never establishes first trust.
+- **Real SSH test:** an in-process paramiko server records 0 authentication attempts for an
+  unexpected key and for a changed pinned key.
+
+**Trust on first use (02b):**
+- Without a fingerprint, the first key is pinned. Migration `0026` adds `host_key_trust`
+  (`first_use`, `verified` or `retrusted`) and `host_key_trusted_at`.
+- Existing pinned keys are marked `first_use`, with no invented time.
+- The UI shows the key type and fingerprint, how and when it was trusted, and for first use how
+  to verify it (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the console).
+- The registration dialog offers the optional fingerprint, with form validation.
+
+**Separate states (02c):**
+- New `connectivity_status` values: `host_key_changed` and `auth_failed`, separate from
+  `unreachable`. A new `HostAuthenticationError` distinguishes a refused login.
+- The monitor, ordinary inspections and their retries, and address moves only record the
+  presented fingerprint (`host_key_presented_fingerprint`/`_at`). The pinned key never changes.
+  Tests check that the changed server saw no login.
+- The UI shows "Host key changed" and "Login refused" pills, the presented key, and a filter.
+
+**Re-trust (02d):**
+- Accepting a changed key needs:
+  - the new key's exact fingerprint (422 without it, with the last presented fingerprint in
+    the details; 422 if it is already trusted);
+  - the typed machine name (428).
+- `connect()` then accepts only a key with that fingerprint, so a wrong confirmation, or a
+  retry, trusts nothing.
+- Audited twice:
+  - on request, `machine.host_key.retrust_requested` with the previous, new and presented
+    fingerprints;
+  - in the worker, when the key is actually pinned, `machine.host_key.retrusted` with the
+    previous and new fingerprints and the requesting user. Key and audit are one transaction,
+    so a failed audit leaves the old key pinned (observed during development).
+- The UI dialog shows the trusted and presented keys, prefills the presented one, refuses the
+  already-trusted key, and needs the name typed.
+- **Algorithms:** SHA-1 `ssh-rsa` and DSA are disabled for host keys and client
+  authentication. RSA keeps working with `rsa-sha2-256/512`, tested with a real RSA host key,
+  pinned and unpinned. Both live machines use Ed25519 host keys (read-only query).
+- Key types and timeouts are documented (the "Limits" table, `ssh.py`, `architecture.md`,
+  `api.md`). Secrets travel on stdin only: no code path passes `CommandOptions(env=...)`.
+
+**Checks:**
+- **Backend:**
+  - `test_phase3_ssh_trust.py`: 17 tests, including 4 against the real paramiko executor.
+  - Updated: `test_machine_health.py` (a changed key is now `host_key_changed`, with the
+    presented fingerprint) and `test_cluster_lifecycle.py` (re-trust names the fingerprint).
+  - **Full suite: 1588 passed**, again after the presented-key fix. Ruff, format and Mypy clean.
+- **Frontend:** typecheck, lint, **148 Vitest tests** (2 new), and the production build. The
+  image `kplatform-test-ui:phase3-step3` passed the same checks in Linux.
+- **Browser:** `check-phase3-machines.py` was extended with a machine whose key changed. It
+  checks:
+  - the pill, the presented key and the filter;
+  - the trust details and verification hint;
+  - registration fingerprint validation;
+  - the re-trust dialog: prefilled, disabled until confirmed, the trusted key refused. Its one
+    request was captured and checked: `confirm=db-1`, body
+    `{accept_new_host_key: true, host_key_fingerprint: "SHA256:rebuiltKey"}`.
+
+  It passed for platform-admin, operator and viewer (the viewer has no actions). A first
+  attempt timed out on the last-known banner while the backend suite ran; it passed on the
+  rerun.
+
+**Live rollout (December 15, with Thomas's OK):**
+- A new API with the old worker would not be safe, because the old worker ignores an expected
+  fingerprint and trusts on first use. So everything was updated together after an idle check
+  (0 active operations, 0 enabled schedules).
+- Migration `0026` was applied to the live database. tsnode1 and worker1 are marked
+  `first_use`, with no recorded trust time.
+- API, worker and beat were restarted together: pids 16930, 16931 and 16932. Readiness was ok.
+- :3000 now runs `kplatform-test-ui:phase3-step3`. The Help check and the Phase 1 UI suite
+  passed for all roles.
+
+**Fix found while preparing the drill:** after a key mismatch, the presented fingerprint was
+kept even once the pinned key verified again. `connect()` and the health probe now clear it when
+the pinned key verifies or the machine is reachable. A test covers it.
+
+**Level 1 live drill on worker1 (38 checks, all passed):** run in the retained "Phase 3 live
+tests" organization with a temporary operator and viewer, a good worker1 key credential, and an
+unauthorized key credential.
+- **A, wrong fingerprint:** registering worker1 with tsnode1's fingerprint failed with
+  `host_key_unexpected`. Nothing was pinned, worker1's key was recorded as presented, and no
+  session was opened.
+- **B, refused login:** the unauthorized key failed with `ssh_auth_failed`. Nothing was pinned.
+- **C, verified registration:** the correct fingerprint, given in lowercase-prefix, padded form,
+  was normalized and verified. The UI shows "verified".
+- **D, changed key:** moving the record to tsnode1's address gave `host_key_mismatch` and the
+  `host_key_changed` state. tsnode1's key was recorded as presented and the pinned key did not
+  change. Operator and viewer both see it; the viewer has no actions.
+- **E, re-trust guards:**
+  - no fingerprint gave 422 with the presented key;
+  - the already-trusted key gave 422;
+  - no typed name gave 428;
+  - the viewer got 403;
+  - a confirmed but wrong fingerprint failed with `host_key_unexpected` and trusted nothing.
+
+  The request was audited with the old, new and presented fingerprints. There was no
+  `retrusted` event, because nothing was pinned.
+- **F, recovery:** moving back to worker1 succeeded and it is reachable. The presented key was
+  cleared and the trust stays "verified". A monitor probe ran and reports reachable.
+- **Cleanup and postflight:** the machine and both credentials were deleted, and both
+  memberships revoked (0 machines, credentials and members left). The Default organization's
+  machines, credentials and connections were unchanged. Both nodes are Ready, active pods are
+  unchanged, and there are 0 enabled schedules and 0 active operations.

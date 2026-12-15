@@ -290,11 +290,24 @@ export function useUpdateMachineAddress() {
 export function useInspectMachine() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, acceptNewHostKey, confirm }: { id: string; acceptNewHostKey?: boolean; confirm?: string }) =>
+    mutationFn: ({
+      id,
+      acceptNewHostKey,
+      confirm,
+      hostKeyFingerprint,
+    }: {
+      id: string;
+      acceptNewHostKey?: boolean;
+      confirm?: string;
+      /** Required with acceptNewHostKey: only a key with exactly this fingerprint is accepted. */
+      hostKeyFingerprint?: string;
+    }) =>
       apiRequest<OperationDetail>(`/machines/${id}/inspect`, {
         method: "POST",
         query: { confirm },
-        body: { accept_new_host_key: Boolean(acceptNewHostKey) },
+        body: acceptNewHostKey
+          ? { accept_new_host_key: true, host_key_fingerprint: hostKeyFingerprint }
+          : { accept_new_host_key: false },
       }),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: queryKeys.machines });

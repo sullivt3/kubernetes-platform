@@ -59,7 +59,7 @@ export function selectionState(
 }
 
 export interface LivenessFact {
-  state: "reachable" | "unreachable" | "unknown";
+  state: Machine["connectivity_status"];
   /** True when the browser's copy is older than the freshness window, even if the server said reachable. */
   stale: boolean;
   checkedAt: string | null;
@@ -100,6 +100,20 @@ export function powerFact(m: Machine, providerControlsPower: boolean): PowerFact
   const observedAt = m.power_observed_at ?? null;
   return { state: observedAt ? m.power_state : "unknown", observedAt };
 }
+
+/** OpenSSH SHA-256 fingerprint, as printed by `ssh-keygen -lf` (padding optional). */
+export function normalizeFingerprint(value: string): string | null {
+  let text = value.trim();
+  if (text.toLowerCase().startsWith("sha256:")) text = "SHA256:" + text.slice(7);
+  text = text.replace(/=+$/, "");
+  return /^SHA256:[A-Za-z0-9+/]{1,86}$/.test(text) ? text : null;
+}
+
+export const TRUST_LABEL: Record<NonNullable<Machine["host_key_trust"]>, string> = {
+  first_use: "Trusted on first use",
+  verified: "Verified against the fingerprint given at registration",
+  retrusted: "Re-trusted after a confirmed key change",
+};
 
 export function distinctOptions(machines: Machine[]) {
   const providers = [...new Set(machines.map((m) => m.provider_type).filter((p): p is string => Boolean(p)))].sort();

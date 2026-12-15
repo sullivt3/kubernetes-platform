@@ -46,9 +46,10 @@ def test_reused_ip_cannot_silently_trust_another_server(
 ) -> None:
     fleet.hosts["10.0.0.13:22"].host_key = host_key("replacement")
     mid = uuid.UUID(machines["worker-2"])
-    assert health.probe_machine(get_session_factory(), get_secret_store(), mid) == "unreachable"
+    assert health.probe_machine(get_session_factory(), get_secret_store(), mid) == "host_key_changed"
     machine = client.get(f"{API}/machines/{mid}").json()
     assert machine["host_key_fingerprint"] == "SHA256:w2"
+    assert machine["host_key_presented_fingerprint"] == "SHA256:replacement"
     assert "host key changed" in machine["connectivity_error"]
 
 

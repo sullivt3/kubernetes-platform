@@ -7,6 +7,18 @@ Host key policy
 * If no key is recorded yet (first contact), the presented key is accepted and
   reported back through ``observed_host_key`` so the caller can persist it
   (trust-on-first-use). Accepting a *changed* key requires an explicit user action.
+* With no recorded key but an expected fingerprint (verified registration or an explicit
+  re-trust), only a key with exactly that fingerprint is accepted.
+* Every host-key decision happens during key exchange, before authentication, so a
+  refused server never receives a credential or an authentication attempt.
+
+Algorithms and timeouts
+-----------------------
+Host keys and client keys: Ed25519, ECDSA (nistp256/384/521) and RSA with SHA-2 signatures
+(rsa-sha2-256/512). SHA-1 ``ssh-rsa`` signatures and DSA are disabled. Client private keys
+must be unencrypted OpenSSH/PEM Ed25519, ECDSA or RSA keys. TCP connect, banner and
+authentication each time out after ``connect_timeout`` (15 s for workflows, 5 s for the
+liveness monitor); commands carry their own timeout; idle sessions send a keepalive every 30 s.
 
 Privilege escalation
 --------------------
@@ -32,6 +44,7 @@ from app.modules.infrastructure.host_access import (
     CommandOptions,
     CommandResult,
     HostAccessError,
+    HostAuthenticationError,
     HostEndpoint,
     HostExecutor,
     HostKey,
@@ -71,14 +84,25 @@ def host_key_from(key: paramiko.PKey) -> HostKey:
     return HostKey(key_type=key.get_name(), data=key.get_base64(), fingerprint=f"SHA256:{digest}")
 
 
-class _RecordingPolicy(paramiko.MissingHostKeyPolicy):
-    """Trust-on-first-use: accept the unknown key and remember it."""
+# SHA-1 RSA signatures and DSA are refused for host keys and client authentication.
+DISABLED_ALGORITHMS = {"keys": ["ssh-rsa", "ssh-dss"], "pubkeys": ["ssh-rsa", "ssh-dss"]}
 
-    def __init__(self) -> None:
-        self.key: paramiko.PKey | None = None
+
+class _FirstContactPolicy(paramiko.MissingHostKeyPolicy):
+    """No pinned key: accept the presented key (trust on first use), or, with an expected
+    fingerprint, only that key. Runs during key exchange, before authentication."""
+
+    def __init__(self, expected_fingerprint: str | None) -> None:
+        self.expected = expected_fingerprint
 
     def missing_host_key(self, client: paramiko.SSHClient, hostname: str, key: paramiko.PKey) -> None:
-        self.key = key
+        presented = host_key_from(key)
+        if self.expected is not None and presented.fingerprint != self.expected:
+            raise HostKeyMismatchError(
+                f"{hostname} presented host key {presented.fingerprint}, not the expected {self.expected}. "
+                "Nothing was trusted and no credential was sent.",
+                observed=presented,
+            )
 
 
 def _known_hosts_name(endpoint: HostEndpoint) -> str:
@@ -92,7 +116,6 @@ class SshHostExecutor(HostExecutor):
         self._client = paramiko.SSHClient()
         self.observed_host_key: HostKey | None = None
 
-        recorder = _RecordingPolicy()
         if endpoint.host_key is not None:
             pinned = paramiko.PKey.from_type_string(
                 endpoint.host_key.key_type, base64.b64decode(endpoint.host_key.data)
@@ -100,7 +123,7 @@ class SshHostExecutor(HostExecutor):
             self._client.get_host_keys().add(_known_hosts_name(endpoint), pinned.get_name(), pinned)
             self._client.set_missing_host_key_policy(paramiko.RejectPolicy())
         else:
-            self._client.set_missing_host_key_policy(recorder)
+            self._client.set_missing_host_key_policy(_FirstContactPolicy(endpoint.expected_fingerprint))
 
         try:
             self._client.connect(
@@ -114,7 +137,11 @@ class SshHostExecutor(HostExecutor):
                 auth_timeout=connect_timeout,
                 allow_agent=False,
                 look_for_keys=False,
+                disabled_algorithms=DISABLED_ALGORITHMS,
             )
+        except HostKeyMismatchError:
+            self._client.close()
+            raise
         except paramiko.BadHostKeyException as exc:
             self._client.close()
             raise HostKeyMismatchError(
@@ -126,7 +153,7 @@ class SshHostExecutor(HostExecutor):
             ) from exc
         except paramiko.AuthenticationException as exc:
             self._client.close()
-            raise HostAccessError(f"Authentication failed for {auth.username}@{endpoint.host}: {exc}") from exc
+            raise HostAuthenticationError(f"Authentication failed for {auth.username}@{endpoint.host}: {exc}") from exc
         except (TimeoutError, OSError, paramiko.SSHException) as exc:
             self._client.close()
             raise HostUnreachableError(f"Cannot connect to {endpoint.host}:{endpoint.port}: {exc}") from exc

@@ -243,8 +243,8 @@ class ProvisionParams(BaseModel):
     image: str | None = None
     labels: dict[str, str] = Field(default_factory=dict)
     provider_options: dict[str, Any] = Field(default_factory=dict)
-    # Consumed by the shared connect/inspect steps.
-    accept_new_host_key: bool = False
+    # Consumed by the shared connect/inspect steps (never set for provisioning).
+    accept_host_key_fingerprint: str | None = None
 
 
 def step_provision(ctx: StepContext) -> dict[str, Any]:

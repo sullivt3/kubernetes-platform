@@ -29,12 +29,13 @@ MACHINE_INSPECT = "machine.inspect"
 class InspectParams(BaseModel):
     machine_id: uuid.UUID
     machine_name: str
-    accept_new_host_key: bool = False
+    # Re-trust: accept a changed host key, but only one with exactly this fingerprint.
+    accept_host_key_fingerprint: str | None = None
 
 
 def step_connect(ctx: StepContext) -> dict[str, Any]:
     p: InspectParams = ctx.params  # type: ignore[assignment]
-    with connect(ctx, p.machine_id, accept_new_host_key=p.accept_new_host_key) as executor:
+    with connect(ctx, p.machine_id, accept_fingerprint=p.accept_host_key_fingerprint) as executor:
         ctx.info(f"Connected to {executor.endpoint.host}:{executor.endpoint.port} as {executor.endpoint.username}")
         sudo = executor.run("true", CommandOptions(sudo=True, timeout_seconds=30))
         sudo_ok = sudo.ok

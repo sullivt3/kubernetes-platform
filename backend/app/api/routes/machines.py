@@ -31,10 +31,21 @@ class MachineRegister(BaseModel):
     username: str | None = Field(default=None, max_length=64)
     credential_id: uuid.UUID
     labels: dict[str, str] = Field(default_factory=dict)
+    host_key_fingerprint: str | None = Field(
+        default=None,
+        max_length=128,
+        description="Optional SHA-256 host key fingerprint (ssh-keygen -lf). The first contact must present "
+        "exactly this key; otherwise nothing is trusted and no credential is sent.",
+    )
 
 
 class MachineInspect(BaseModel):
     accept_new_host_key: bool = False
+    host_key_fingerprint: str | None = Field(
+        default=None,
+        max_length=128,
+        description="Required with accept_new_host_key: only a key with this SHA-256 fingerprint is accepted",
+    )
 
 
 class MachineAddressUpdate(BaseModel):
@@ -54,6 +65,12 @@ class MachineOut(ApiModel):
     ssh_username: str | None
     access_credential_id: uuid.UUID | None
     host_key_fingerprint: str | None
+    host_key_type: str | None = None
+    host_key_trust: str | None = None
+    host_key_trusted_at: datetime | None = None
+    host_key_expected_fingerprint: str | None = None
+    host_key_presented_fingerprint: str | None = None
+    host_key_presented_at: datetime | None = None
     addresses: list[dict[str, Any]]
     os_info: dict[str, Any]
     hardware: dict[str, Any]
@@ -125,6 +142,7 @@ def register_machine(
         username=body.username,
         credential_id=body.credential_id,
         labels=body.labels,
+        host_key_fingerprint=body.host_key_fingerprint,
     )
     return MachineRegistered(
         machine=_out(machine, None, None, None), operation=OperationDetail.model_validate(operation)
@@ -149,7 +167,13 @@ def inspect_machine(
     principal: Principal = Depends(get_principal),
     service: MachineService = Depends(get_machine_service),
 ) -> OperationDetail:
-    operation = service.inspect(principal, machine_id, accept_new_host_key=body.accept_new_host_key, confirm=confirm)
+    operation = service.inspect(
+        principal,
+        machine_id,
+        accept_new_host_key=body.accept_new_host_key,
+        confirm=confirm,
+        host_key_fingerprint=body.host_key_fingerprint,
+    )
     return OperationDetail.model_validate(operation)
 
 

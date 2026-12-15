@@ -218,6 +218,24 @@ Primary source anchors:
    changed key, a re-trust audit, and the monitor and retries never trusting. The UI shows
    each state for all roles.
 
+   Completed December 15, 2026:
+   - Registration takes an optional SHA-256 fingerprint. It is checked during key exchange,
+     before authentication, so a mismatch pins nothing and sends no credential (proven against
+     a real paramiko server).
+   - Trust on first use records how and when (migration `0026`), and the UI says how to verify.
+   - A changed key and a refused login are their own states. The monitor, inspections, address
+     moves and retries only record the presented key.
+   - Re-trust names the exact new fingerprint, needs the typed name, and is audited on request
+     and again when the key is pinned.
+   - SHA-1 `ssh-rsa` and DSA are disabled. Key types and timeouts are documented.
+
+   Checks: backend 1588 tests, frontend 148 tests and build, and the extended
+   `check-phase3-machines.py` for three roles. Rolled out live together (migration `0026`, API,
+   worker, beat and UI) after an idle check. A Level 1 drill on worker1 passed 38 checks: wrong
+   fingerprint, refused login, verified registration, changed key, re-trust guards and recovery.
+   It was cleaned up, and the Default records were unchanged. See the
+   [Step 3 evidence](phase-3-acceptance-checklist.md#step-3-completion-evidence--december-15-2026).
+
 4. **Complete the credential lifecycle**
 
    Show where each credential is used (machines, provider connections, clusters) before any

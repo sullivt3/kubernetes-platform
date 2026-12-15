@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from app.modules.infrastructure.host_access import (
     CommandOptions,
     CommandResult,
+    HostAuthenticationError,
     HostEndpoint,
     HostExecutor,
     HostKey,
@@ -61,6 +62,9 @@ class FakeHost:
     control_plane: bool = False
     local_users: set[str] = field(default_factory=lambda: {"root", "ops", "platform", "alice"})
     runtime_ok: bool = True
+    # Authentication happens only after the host key was accepted (as in real SSH).
+    auth_attempts: int = 0
+    refuse_auth: bool = False
 
 
 class FakeCluster:
@@ -94,6 +98,15 @@ class FakeCluster:
                 raise HostUnreachableError(f"Cannot connect to {endpoint.host}:{endpoint.port}: timed out")
             if endpoint.host_key is not None and endpoint.host_key.data != host.host_key.data:
                 raise HostKeyMismatchError("Host key changed", observed=host.host_key)
+            if (
+                endpoint.host_key is None
+                and endpoint.expected_fingerprint is not None
+                and endpoint.expected_fingerprint != host.host_key.fingerprint
+            ):
+                raise HostKeyMismatchError("Unexpected host key", observed=host.host_key)
+            host.auth_attempts += 1
+            if host.refuse_auth:
+                raise HostAuthenticationError(f"Authentication failed for {endpoint.username}@{endpoint.host}")
             return FakeExecutor(self, host, endpoint)
 
         return connect

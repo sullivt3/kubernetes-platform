@@ -169,8 +169,14 @@ provision -> machine.provision                 - distribution rules          [wa
   exceeds their `existing_machine_ids` get new machines from `provider_connection_id`, with the SSH key
   `machine_credential_id`). Provisioning runs as separate `machine.provision` operations; the cluster operation
   starts with `wait-machines`.
-* The first connection records the server's host key (trust on first use). Every later connection requires that
-  exact key; accepting a changed key is an explicit, confirmed action.
+* The first connection records the server's host key: trust on first use, or, when a SHA-256 fingerprint was given
+  at registration, only that key. Every later connection requires that exact key. Host-key decisions happen during key
+  exchange, before authentication, so a refused server never receives a credential. A changed key (`host_key_changed`)
+  and a refused login (`auth_failed`) are their own connectivity states; the monitor, address moves and retries
+  only record a presented key, never trust it. Accepting a changed key names its exact fingerprint, needs the
+  machine name, and is audited (`machine.host_key.retrust_requested`, then `machine.host_key.retrusted` with the old
+  and new fingerprints). Host and client keys: Ed25519, ECDSA and RSA with SHA-2 signatures; SHA-1 `ssh-rsa` and DSA
+  are disabled.
 * Inspection (`detect.sh`) reads OS, hardware and Kubernetes state without sudo, and evaluates prerequisites:
   supported OS, architecture, systemd, sudo, CPU, memory, swap, disk, network and repository reachability.
 * Only machines with no failing checks are `ready`.

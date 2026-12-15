@@ -83,10 +83,10 @@ The machine-readable contract is the OpenAPI document at `/api/v1/openapi.json`.
 | Method | Path | Description |
 |---|---|---|
 | GET | `/machines` | Inventory with inspection results, prerequisite checks and cluster assignment. |
-| POST | `/machines` | Register `{name, host, port?, username?, credential_id}` (201). Returns the machine plus the started `machine.inspect` operation. |
+| POST | `/machines` | Register `{name, host, port?, username?, credential_id, host_key_fingerprint?}` (201). Returns the machine plus the started `machine.inspect` operation. With `host_key_fingerprint` (SHA-256, as printed by `ssh-keygen -lf`), the first contact must present exactly that key; otherwise the inspection fails with `host_key_unexpected`, nothing is pinned and no credential is sent. |
 | GET | `/machines/{id}` | One machine. |
 | PATCH | `/machines/{id}/address` | `{host}` updates a registered SSH machine's address and returns `{machine, operation}` for a new inspection using its pinned host key. 409 for duplicate endpoints or active machine/cluster operations. |
-| POST | `/machines/{id}/inspect` | Re-inspect (202). Body `{accept_new_host_key}`; accepting a new host key requires `?confirm=<name>`. |
+| POST | `/machines/{id}/inspect` | Re-inspect (202). Body `{accept_new_host_key, host_key_fingerprint?}`. Accepting a new host key requires the new key's fingerprint (422 without it, or if it is already trusted; the 422 details carry the last `presented_fingerprint`) and `?confirm=<name>` (428). Only a key with exactly that fingerprint is accepted, also on retries. Audited with the old and new fingerprints. Machine responses carry `host_key_trust` (`first_use`, `verified`, `retrusted`), `host_key_trusted_at`, `host_key_expected_fingerprint` and the last `host_key_presented_fingerprint`/`_at`; `connectivity_status` can be `host_key_changed` or `auth_failed`. |
 | DELETE | `/machines/{id}?confirm=<name>` | Remove from the inventory. 409 while the machine belongs to a cluster. The server itself is not changed. |
 | POST | `/machines/{id}/power` | `{action: start\|stop\|reboot}` → `machine.power` (202). Stopping or rebooting a cluster node requires `?confirm=<name>`. Only for providers with the `power` capability. |
 | POST | `/machines/{id}/destroy?confirm=<name>` | Delete a platform-provisioned machine at its provider, then remove it from the inventory (`machine.deprovision`, 202). 409 for registered (not provisioned) machines and cluster nodes. |

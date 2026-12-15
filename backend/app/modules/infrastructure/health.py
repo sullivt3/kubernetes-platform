@@ -16,6 +16,7 @@ from app.modules.infrastructure.access import load_target
 from app.modules.infrastructure.host_access import (
     CommandOptions,
     HostAccessError,
+    HostAuthenticationError,
     HostKeyMismatchError,
     HostUnreachableError,
     open_host,
@@ -59,6 +60,7 @@ def probe_machine(session_factory: sessionmaker[Session], store: SecretStore, ma
             version = _endpoint_version(machine)
             started = datetime.now(UTC)
             status, error = MachineConnectivity.UNKNOWN, None
+            presented: str | None = None
             try:
                 if not machine.host_key_type or not machine.host_key_data:
                     error = "Inspect this machine to establish a trusted SSH connection"
@@ -79,10 +81,15 @@ def probe_machine(session_factory: sessionmaker[Session], store: SecretStore, ma
                     result = executor.run("true", CommandOptions(sudo=False, timeout_seconds=5))
                 status = MachineConnectivity.REACHABLE if result.ok else MachineConnectivity.UNREACHABLE
                 error = None if result.ok else "SSH connectivity check failed"
-            except HostKeyMismatchError:
-                status, error = MachineConnectivity.UNREACHABLE, "SSH host key changed; inspect and verify the server"
+            except HostKeyMismatchError as exc:
+                # Never trusted here: the key is only recorded as presented, for the user to verify.
+                status = MachineConnectivity.HOST_KEY_CHANGED
+                error = f"SSH host key changed: the server presented {exc.observed.fingerprint}; verify the server"
+                presented = exc.observed.fingerprint
             except HostUnreachableError:
                 status, error = MachineConnectivity.UNREACHABLE, "Cannot reach the machine over SSH"
+            except HostAuthenticationError:
+                status, error = MachineConnectivity.AUTH_FAILED, "SSH login was refused; check the saved credential"
             except HostAccessError:
                 status, error = MachineConnectivity.UNREACHABLE, "SSH access failed; check the saved credential"
             except Exception:
@@ -101,8 +108,14 @@ def probe_machine(session_factory: sessionmaker[Session], store: SecretStore, ma
             machine.connectivity_status = status
             machine.connectivity_checked_at = started
             machine.connectivity_error = error
+            if presented is not None:
+                machine.host_key_presented_fingerprint = presented
+                machine.host_key_presented_at = started
             if status is MachineConnectivity.REACHABLE:
                 machine.last_seen_at = datetime.now(UTC)
+                # Verified with the pinned key: an earlier presented key is no longer current.
+                machine.host_key_presented_fingerprint = None
+                machine.host_key_presented_at = None
             session.commit()
         return status.value
 

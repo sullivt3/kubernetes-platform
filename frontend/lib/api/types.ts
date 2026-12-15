@@ -330,7 +330,7 @@ export interface Machine {
   id: string;
   name: string;
   lifecycle_state: MachineState;
-  connectivity_status: "unknown" | "reachable" | "unreachable";
+  connectivity_status: "unknown" | "reachable" | "unreachable" | "host_key_changed" | "auth_failed";
   connectivity_stale_after_seconds?: number;
   connectivity_checked_at: string | null;
   connectivity_error: string | null;
@@ -340,6 +340,14 @@ export interface Machine {
   ssh_username: string | null;
   access_credential_id: string | null;
   host_key_fingerprint: string | null;
+  host_key_type?: string | null;
+  /** How the pinned key was trusted: on first use, verified against a given fingerprint, or re-trusted. */
+  host_key_trust?: "first_use" | "verified" | "retrusted" | null;
+  host_key_trusted_at?: string | null;
+  host_key_expected_fingerprint?: string | null;
+  /** The last different key a server presented instead of the pinned one. */
+  host_key_presented_fingerprint?: string | null;
+  host_key_presented_at?: string | null;
   addresses: { type: string; address: string }[];
   os_info: {
     pretty_name?: string;
@@ -425,6 +433,7 @@ export interface MachineRegister {
   port?: number | null;
   username?: string | null;
   credential_id: string;
+  host_key_fingerprint?: string | null;
 }
 
 export interface ApiErrorBody {

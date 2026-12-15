@@ -15,6 +15,7 @@ from app.core.principal import Principal
 from app.modules.auditing import service as audit
 from app.modules.cluster_lifecycle.models import Cluster, ClusterMachine
 from app.modules.credentials.models import Credential, CredentialKind
+from app.modules.infrastructure.host_access import normalize_fingerprint
 from app.modules.infrastructure.models import Machine, MachineConnectivity, MachineLifecycleState, ProviderConnection
 from app.modules.infrastructure.workflows import MACHINE_INSPECT
 from app.modules.providers.registry import provider_registry
@@ -59,6 +60,13 @@ def machine_address_taken(
     return bool(session.scalar(query))
 
 
+def _fingerprint(value: str) -> str:
+    try:
+        return normalize_fingerprint(value)
+    except ValueError as exc:
+        raise ValidationFailedError(str(exc)) from exc
+
+
 class MachineService:
     def __init__(self, session: Session, operations: OperationService) -> None:
         self.session = session
@@ -95,6 +103,7 @@ class MachineService:
         username: str | None,
         credential_id: uuid.UUID,
         labels: dict[str, str] | None = None,
+        host_key_fingerprint: str | None = None,
     ) -> tuple[Machine, Operation]:
         if not NAME_RE.match(name):
             raise ValidationFailedError(
@@ -102,6 +111,7 @@ class MachineService:
             )
         if not HOST_RE.match(host):
             raise ValidationFailedError("Host must be a hostname or IP address")
+        expected = _fingerprint(host_key_fingerprint) if host_key_fingerprint else None
         credential = self.session.get(Credential, credential_id)
         if credential is None or credential.organization_id != principal.organization_id:
             raise ValidationFailedError("Credential not found")
@@ -131,6 +141,7 @@ class MachineService:
             ssh_username=endpoint.username,
             access_credential_id=credential.id,
             labels=labels or {},
+            host_key_expected_fingerprint=expected,
         )
         self.session.add(machine)
         self.session.flush()
@@ -141,7 +152,12 @@ class MachineService:
             resource_type="machine",
             resource_id=machine.id,
             resource_name=name,
-            details={"address": external_id, "username": endpoint.username, "credential": credential.name},
+            details={
+                "address": external_id,
+                "username": endpoint.username,
+                "credential": credential.name,
+                "expected_fingerprint": expected,
+            },
         )
         self.session.commit()
         operation = self.operations.submit(
@@ -213,23 +229,52 @@ class MachineService:
         return self.get(principal, machine.id), operation
 
     def inspect(
-        self, principal: Principal, machine_id: uuid.UUID, *, accept_new_host_key: bool, confirm: str | None
+        self,
+        principal: Principal,
+        machine_id: uuid.UUID,
+        *,
+        accept_new_host_key: bool,
+        confirm: str | None,
+        host_key_fingerprint: str | None = None,
     ) -> Operation:
         machine = self.get(principal, machine_id)
-        if accept_new_host_key and confirm != machine.name:
+        if not accept_new_host_key:
+            return self.operations.submit(
+                principal, MACHINE_INSPECT, {"machine_id": str(machine.id), "machine_name": machine.name}
+            )
+        if not host_key_fingerprint:
+            raise ValidationFailedError(
+                "Accepting a new host key needs the new key's SHA-256 fingerprint, verified on the server "
+                "(ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub)",
+                details={"presented_fingerprint": machine.host_key_presented_fingerprint},
+            )
+        new = _fingerprint(host_key_fingerprint)
+        if new == machine.host_key_fingerprint:
+            raise ValidationFailedError("This key is already the trusted key; inspect normally instead")
+        if confirm != machine.name:
             raise ConfirmationRequiredError(
-                "Accepting a new host key disables protection against impersonation for this connection. "
+                "Accepting a new host key replaces the server identity the platform trusts. "
                 "Repeat the machine name to confirm.",
                 details={"expected_confirmation": machine.name},
             )
+        audit.record(
+            self.session,
+            principal=principal,
+            action="machine.host_key.retrust_requested",
+            resource_type="machine",
+            resource_id=machine.id,
+            resource_name=machine.name,
+            details={
+                "previous_fingerprint": machine.host_key_fingerprint,
+                "new_fingerprint": new,
+                "presented_fingerprint": machine.host_key_presented_fingerprint,
+            },
+        )
+        # submit commits the audit event together with the operation.
         return self.operations.submit(
             principal,
             MACHINE_INSPECT,
-            {
-                "machine_id": str(machine.id),
-                "machine_name": machine.name,
-                "accept_new_host_key": accept_new_host_key,
-            },
+            {"machine_id": str(machine.id), "machine_name": machine.name, "accept_host_key_fingerprint": new},
         )
 
     def list_machines(self, principal: Principal) -> list[tuple[Machine, uuid.UUID | None, str | None, str | None]]:

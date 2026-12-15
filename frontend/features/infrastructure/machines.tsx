@@ -73,6 +73,8 @@ import {
   inspectionFact,
   livenessFact,
   machineInventoryState,
+  normalizeFingerprint,
+  TRUST_LABEL,
   powerFact,
   selectionState,
   updateMachineInventory,
@@ -118,6 +120,10 @@ export function LivenessCell({ machine, now }: { machine: Machine; now: number }
         <StatusPill tone="success" icon={CheckCircle2}>Reachable</StatusPill>
       ) : fact.state === "unreachable" ? (
         <StatusPill tone="danger" icon={XCircle}>Unreachable</StatusPill>
+      ) : fact.state === "host_key_changed" ? (
+        <StatusPill tone="danger" icon={ShieldAlert}>Host key changed</StatusPill>
+      ) : fact.state === "auth_failed" ? (
+        <StatusPill tone="danger" icon={KeyRound}>Login refused</StatusPill>
       ) : (
         <StatusPill tone="neutral">Unknown</StatusPill>
       )}
@@ -189,6 +195,48 @@ export function LifecycleCell({ machine }: { machine: Machine }) {
   );
 }
 
+export function HostKeyFact({ machine }: { machine: Machine }) {
+  if (!machine.host_key_fingerprint) {
+    return (
+      <div className="space-y-0.5">
+        <p className="text-muted-foreground">Not trusted yet</p>
+        {machine.host_key_expected_fingerprint && (
+          <p className="font-mono text-xs break-all">Expecting {machine.host_key_expected_fingerprint}</p>
+        )}
+        {machine.host_key_presented_fingerprint && (
+          <p className="text-xs text-red-300 break-all">
+            Refused {machine.host_key_presented_fingerprint}
+            {machine.host_key_presented_at && ` (${formatRelative(machine.host_key_presented_at)})`}
+          </p>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-0.5">
+      <p className="font-mono text-xs break-all">
+        {machine.host_key_type && <span className="text-muted-foreground">{machine.host_key_type} </span>}
+        {machine.host_key_fingerprint}
+      </p>
+      <p className="text-xs text-muted-foreground">
+        {machine.host_key_trust ? TRUST_LABEL[machine.host_key_trust] : "Trusted"}
+        {machine.host_key_trusted_at ? ` ${formatRelative(machine.host_key_trusted_at)}` : " (time not recorded)"}
+      </p>
+      {machine.host_key_trust === "first_use" && (
+        <p className="text-xs text-muted-foreground">
+          Verify it on the server&apos;s console: <code className="font-mono">ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code>
+        </p>
+      )}
+      {machine.host_key_presented_fingerprint && (
+        <p className="text-xs text-red-300 break-all">
+          The server now presents {machine.host_key_presented_fingerprint}
+          {machine.host_key_presented_at && ` (${formatRelative(machine.host_key_presented_at)})`}. Nothing was trusted.
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function ClusterLink({ machine }: { machine: Machine }) {
   if (!machine.cluster_id || !machine.cluster_name) return <span className="text-muted-foreground">Unassigned</span>;
   return (
@@ -234,6 +282,7 @@ export function RegisterDialog({
   const [port, setPort] = useState("22");
   const [username, setUsername] = useState("");
   const [credentialId, setCredentialId] = useState("");
+  const [fingerprint, setFingerprint] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [prefilled, setPrefilled] = useState<typeof initial>(undefined);
   if (open && initial && prefilled !== initial) {
@@ -247,7 +296,9 @@ export function RegisterDialog({
   const nameError = name && !NAME_PATTERN.test(name) ? "Lowercase letters, digits and '-' (becomes the node name)" : null;
   const portNumber = Number(port);
   const portError = port && (!Number.isInteger(portNumber) || portNumber < 1 || portNumber > 65535) ? "1–65535" : null;
-  const valid = name && !nameError && host.trim() && !portError && credentialId;
+  const expected = fingerprint.trim() ? normalizeFingerprint(fingerprint) : null;
+  const fingerprintError = fingerprint.trim() && !expected ? "Use the SHA-256 form, e.g. SHA256:AbC… (from ssh-keygen -lf)" : null;
+  const valid = name && !nameError && host.trim() && !portError && credentialId && !fingerprintError;
 
   const reset = () => {
     setName("");
@@ -255,6 +306,7 @@ export function RegisterDialog({
     setPort("22");
     setUsername("");
     setCredentialId("");
+    setFingerprint("");
     setError(null);
   };
 
@@ -267,6 +319,7 @@ export function RegisterDialog({
         port: portNumber || null,
         username: username.trim() || null,
         credential_id: credentialId,
+        host_key_fingerprint: expected,
       },
       {
         onSuccess: ({ machine, operation }) => {
@@ -361,6 +414,27 @@ export function RegisterDialog({
               Non-root users need sudo (passwordless sudo for key-based logins).
             </p>
           </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="m-fingerprint">Expected host key fingerprint (optional)</Label>
+            <Input
+              id="m-fingerprint"
+              value={fingerprint}
+              onChange={(e) => setFingerprint(e.target.value)}
+              placeholder="SHA256:…"
+              className="font-mono text-xs"
+              aria-invalid={Boolean(fingerprintError)}
+            />
+            <p className={cn("text-xs", fingerprintError ? "text-red-400" : "text-muted-foreground")}>
+              {fingerprintError ?? (
+                <>
+                  Recommended. On the server&apos;s console run{" "}
+                  <code className="font-mono">ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code>. If the server
+                  presents a different key, nothing is trusted and no credential is sent. Left empty, the first
+                  key seen is trusted.
+                </>
+              )}
+            </p>
+          </div>
           {error && <p role="alert" className="rounded border border-red-500/30 bg-red-500/5 p-2 text-sm text-red-300">{error}</p>}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
@@ -394,7 +468,6 @@ export function MachineDetails({ machine }: { machine: Machine }) {
     ["Addresses", machine.addresses.map((a) => a.address).join(", ")],
     ["SSH", `${machine.ssh_username ?? "?"}@${machine.ssh_host}:${machine.ssh_port}`],
     ["Last seen", machine.last_seen_at ? formatRelative(machine.last_seen_at) : "Never"],
-    ["Host key", machine.host_key_fingerprint],
     ["Provisioned", machine.provisioned ? "By the platform" : "No (registered server)"],
     ["Provider ID", machine.provider_type && machine.provider_type !== "ssh" ? machine.external_id : undefined],
     [
@@ -443,6 +516,8 @@ export function MachineDetails({ machine }: { machine: Machine }) {
                 <dd className="truncate font-mono text-xs leading-5">{value}</dd>
               </Fragment>
             ))}
+          <dt className="text-muted-foreground">Host key</dt>
+          <dd className="text-sm leading-5"><HostKeyFact machine={machine} /></dd>
           <dt className="text-muted-foreground">Connection</dt>
           <dd className="truncate text-sm leading-5"><ConnectionLink machine={machine} /></dd>
           <dt className="text-muted-foreground">Cluster</dt>
@@ -547,6 +622,86 @@ function FilterSelect({
   );
 }
 
+function RetrustDialog({
+  machine,
+  pending,
+  onClose,
+  onConfirm,
+}: {
+  machine: Machine;
+  pending: boolean;
+  onClose: () => void;
+  onConfirm: (fingerprint: string) => void;
+}) {
+  const [fingerprint, setFingerprint] = useState(machine.host_key_presented_fingerprint ?? "");
+  const [typed, setTyped] = useState("");
+  const normalized = normalizeFingerprint(fingerprint);
+  const sameAsTrusted = normalized !== null && normalized === machine.host_key_fingerprint;
+  const valid = normalized !== null && !sameAsTrusted && typed === machine.name;
+  return (
+    <Dialog open onOpenChange={(open) => !open && !pending && onClose()}>
+      <DialogContent className="sm:max-w-lg">
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (valid && normalized) onConfirm(normalized);
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>Accept a new host key for {machine.name}?</DialogTitle>
+            <DialogDescription asChild>
+              <div className="space-y-2">
+                <p className="flex gap-2">
+                  <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber-400" />
+                  Only do this if you know the server was rebuilt or its SSH keys were regenerated. A changed host
+                  key can also mean the connection is being intercepted.
+                </p>
+                <p>
+                  Compare the fingerprint below with the server&apos;s own, read on its console:{" "}
+                  <code className="font-mono">ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code>. Only a key with
+                  exactly this fingerprint will be accepted, also if the inspection is retried.
+                </p>
+              </div>
+            </DialogDescription>
+          </DialogHeader>
+          <dl className="grid grid-cols-[8rem_1fr] gap-x-3 gap-y-1 text-xs">
+            <dt className="text-muted-foreground">Trusted now</dt>
+            <dd className="font-mono break-all">{machine.host_key_fingerprint ?? "—"}</dd>
+            <dt className="text-muted-foreground">Server presented</dt>
+            <dd className="font-mono break-all">
+              {machine.host_key_presented_fingerprint ?? "No different key recorded yet; inspect first"}
+            </dd>
+          </dl>
+          <div className="space-y-1.5">
+            <Label htmlFor="retrust-fingerprint">New fingerprint to trust</Label>
+            <Input
+              id="retrust-fingerprint"
+              value={fingerprint}
+              onChange={(e) => setFingerprint(e.target.value)}
+              className="font-mono text-xs"
+              placeholder="SHA256:…"
+              aria-invalid={Boolean(fingerprint && (!normalized || sameAsTrusted))}
+            />
+            {fingerprint && !normalized && <p className="text-xs text-red-400">Use the SHA-256 form, e.g. SHA256:AbC…</p>}
+            {sameAsTrusted && <p className="text-xs text-red-400">This is already the trusted key.</p>}
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="retrust-confirm">Type {machine.name} to confirm</Label>
+            <Input id="retrust-confirm" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose} disabled={pending}>Cancel</Button>
+            <Button type="submit" variant="destructive" disabled={!valid || pending}>
+              {pending ? "Starting…" : "Trust this key and inspect"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function MachinesPage() {
   const router = useRouter();
   const pathname = usePathname();
@@ -584,9 +739,11 @@ export function MachinesPage() {
   const [retrusting, setRetrusting] = useState<Machine | null>(null);
   const [networking, setNetworking] = useState<Machine | null>(null);
 
-  const startInspect = (machine: Machine, acceptNewHostKey = false) =>
+  const startInspect = (machine: Machine, acceptFingerprint?: string) =>
     inspect.mutate(
-      { id: machine.id, acceptNewHostKey, confirm: acceptNewHostKey ? machine.name : undefined },
+      acceptFingerprint
+        ? { id: machine.id, acceptNewHostKey: true, confirm: machine.name, hostKeyFingerprint: acceptFingerprint }
+        : { id: machine.id },
       {
         onSuccess: (op) => {
           setRetrusting(null);
@@ -648,7 +805,13 @@ export function MachinesPage() {
           <FilterSelect label="Lifecycle" value={filters.lifecycle} onChange={(v) => setFilter("lifecycle", v)}
             options={LIFECYCLE_STATES.map((state) => [state, state])} />
           <FilterSelect label="SSH liveness" value={filters.connectivity} onChange={(v) => setFilter("connectivity", v)}
-            options={[["reachable", "Reachable"], ["unreachable", "Unreachable"], ["unknown", "Unknown"]]} />
+            options={[
+              ["reachable", "Reachable"],
+              ["unreachable", "Unreachable"],
+              ["host_key_changed", "Host key changed"],
+              ["auth_failed", "Login refused"],
+              ["unknown", "Unknown"],
+            ]} />
           <FilterSelect label="Cluster" value={filters.cluster} onChange={(v) => setFilter("cluster", v)}
             options={[[UNASSIGNED, "Unassigned"], ...options.clusters]} />
           <FilterSelect label="Connection" value={filters.connection} onChange={(v) => setFilter("connection", v)}
@@ -930,27 +1093,15 @@ export function MachinesPage() {
           )
         }
       />
-      <ConfirmDialog
-        open={canWrite && retrusting !== null}
-        onOpenChange={(open) => !open && setRetrusting(null)}
-        title={`Accept a new host key for ${retrusting?.name}?`}
-        description={
-          <>
-            <p className="flex gap-2">
-              <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber-400" />
-              Only do this if you know the server was rebuilt or its SSH keys were regenerated. A changed host key can
-              also mean the connection is being intercepted.
-            </p>
-            {retrusting?.host_key_fingerprint && (
-              <p className="font-mono text-xs">Currently trusted: {retrusting.host_key_fingerprint}</p>
-            )}
-          </>
-        }
-        confirmText={retrusting?.name}
-        confirmLabel="Trust new key and inspect"
-        pending={inspect.isPending}
-        onConfirm={() => retrusting && startInspect(retrusting, true)}
-      />
+      {canWrite && retrusting && (
+        <RetrustDialog
+          key={retrusting.id}
+          machine={retrusting}
+          pending={inspect.isPending}
+          onClose={() => setRetrusting(null)}
+          onConfirm={(fingerprint) => startInspect(retrusting, fingerprint)}
+        />
+      )}
     </div>
   );
 }
