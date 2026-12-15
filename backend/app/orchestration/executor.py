@@ -54,6 +54,28 @@ logger = logging.getLogger(__name__)
 _CLAIMABLE = (OperationStatus.PENDING, OperationStatus.QUEUED)
 _EXECUTING = (OperationStatus.RUNNING, OperationStatus.CANCELLING)
 _REDACTED = "********"
+
+
+def redact_text(text: str, redactions: set[str]) -> str:
+    """Mask every registered secret value in text (longest first, so overlaps mask fully)."""
+    for secret in sorted(redactions, key=len, reverse=True):
+        text = text.replace(secret, _REDACTED)
+    return text
+
+
+def redact_value(value: Any, redactions: set[str]) -> Any:
+    """Mask registered secrets in every string of a JSON-like value (step outputs, results)."""
+    if not redactions:
+        return value
+    if isinstance(value, str):
+        return redact_text(value, redactions)
+    if isinstance(value, dict):
+        return {k: redact_value(v, redactions) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [redact_value(v, redactions) for v in value]
+    return value
+
+
 _MAX_LOG_CHARS = 16_000
 
 
@@ -191,7 +213,7 @@ class OperationExecutor:
             self._set_progress(operation_id, (index + 1) / total)
 
         self._log(operation_id, LogLevel.INFO, "Operation completed successfully", None, redactions)
-        self._finish(operation_id, OperationStatus.SUCCEEDED, result=final_result or {})
+        self._finish(operation_id, OperationStatus.SUCCEEDED, result=redact_value(final_result or {}, redactions))
         return OperationStatus.SUCCEEDED
 
     def _run_step(
@@ -230,7 +252,7 @@ class OperationExecutor:
                 output = step.fn(ctx) or {}
             except StepSkipped as exc:
                 outputs[step.key] = exc.output
-                self._mark_step(step_id, StepStatus.SKIPPED, finished=True, output=exc.output)
+                self._mark_step(step_id, StepStatus.SKIPPED, finished=True, output=redact_value(exc.output, redactions))
                 self._log(
                     operation_id, LogLevel.INFO, f"Skipped {step.name}: condition was false", step.key, redactions
                 )
@@ -269,7 +291,8 @@ class OperationExecutor:
                 return StepStatus.FAILED, None
 
             outputs[step.key] = output
-            self._mark_step(step_id, StepStatus.SUCCEEDED, finished=True, output=output)
+            # Later steps of this run keep the value; what is stored never holds a registered secret.
+            self._mark_step(step_id, StepStatus.SUCCEEDED, finished=True, output=redact_value(output, redactions))
             self._log(operation_id, LogLevel.INFO, f"✔ {step.name}", step.key, redactions)
             return StepStatus.SUCCEEDED, ctx.result
 
@@ -435,6 +458,4 @@ class OperationExecutor:
 
     @staticmethod
     def _redact(text: str, redactions: set[str]) -> str:
-        for secret in sorted(redactions, key=len, reverse=True):
-            text = text.replace(secret, _REDACTED)
-        return text
+        return redact_text(text, redactions)

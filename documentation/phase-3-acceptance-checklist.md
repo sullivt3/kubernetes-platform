@@ -27,7 +27,7 @@ their code, simulator tests and **preview** label, and they have no criteria her
 |---|---|---|
 | P3-01 Machine inventory workspace | [Machines UI](../frontend/features/infrastructure/machines.tsx), `/infrastructure/machines/[id]`, [routes](../backend/app/api/routes/machines.py) | Step 2: the list keeps no state in the URL (no `useSearchParams` in the infrastructure features); lifecycle, inspection, liveness and power are shown side by side but not defined as separate facts |
 | P3-02 SSH trust | [SSH executor](../backend/app/modules/infrastructure/ssh.py), [host access](../backend/app/modules/infrastructure/access.py); `test_phase3_ssh_trust.py`, `test_machine_health.py`, `test_machine_addresses.py` | Done in Step 3 (optional expected fingerprint, separate states, fingerprint-bound audited re-trust) |
-| P3-03 Credentials | [Credential service](../backend/app/modules/credentials/service.py), [routes](../backend/app/api/routes/credentials.py), [credentials UI](../frontend/features/security/credentials.tsx) | Step 4: deleting a credential in use is **already refused**, naming its users (`used_by`), and `rotated_at`/`last_used_at` exist. Missing: a usage view before deletion, re-validation after rotation, and redaction tests across all kinds |
+| P3-03 Credentials | [Credential service](../backend/app/modules/credentials/service.py), [routes](../backend/app/api/routes/credentials.py), [credentials UI](../frontend/features/security/credentials.tsx) | Done in Step 4 (usage with per-user state, delete shows users, replace for every kind with re-validation, per-kind redaction tests); `test_phase3_credentials.py` |
 | P3-04 Inspection | [Facts](../backend/app/modules/infrastructure/facts.py), [Fedora guide](fedora.md) | Step 5: publish the OS matrix and check meanings; keep failed or partial inspections from showing old facts as current |
 | P3-05 Connectivity health | [Health](../backend/app/modules/infrastructure/health.py); `test_machine_health.py` | Step 6: freshness shown in the UI; separation from power and node state; a measured bound for larger fleets |
 | P3-06 Address change and removal | [Machine service](../backend/app/modules/infrastructure/service.py); `test_machine_addresses.py` | Step 6: refusals name the blocking operation or cluster; the UI states that only the platform record changes |
@@ -104,14 +104,14 @@ contract (see "Decisions").
 | SSH (Step 3) | Host and client keys: Ed25519, ECDSA (nistp256/384/521), RSA with SHA-2 signatures (`rsa-sha2-256/512`); SHA-1 `ssh-rsa` and DSA disabled. Client private keys: unencrypted Ed25519, ECDSA or RSA. Workflows: 15 s TCP connect, banner and authentication timeouts; the monitor uses 5 s. Commands carry their own timeout (300 s default, 120 s for inspection); keepalive every 30 s. Installer secrets travel on stdin only (the script itself is sent as `bash -s` stdin; password `sudo -S` reads stdin). |
 | Provisioning | 1–20 machines per request. Steps: provision (3 attempts), wait for address (60), wait for SSH (60), connect and pin key (5), inspect (2). |
 | Machine spec | 1–512 CPU cores, at least 512 MB memory and 10 GB disk |
-| Credentials | Per-kind size limit and format checks; at most 20 metadata entries (keys up to 64, values up to 256 characters) |
+| Credentials | Per-kind size limit and format checks; at most 20 metadata entries (keys up to 64, values up to 256 characters). Names unique per organization. Usage is read from each user's last check; re-validation starts one operation per machine, connection or cluster (Step 4). |
 
 Step 1 records these values; it does not judge them. Any change in a later step must be stated
 in that step's evidence and must not silently weaken the contract.
 
 ## Measurable acceptance checklist
 
-There are twelve groups of four criteria: **48 criteria in total**. **8 are verified** (01a–01d, Step 2; 02a–02d, Step 3).
+There are twelve groups of four criteria: **48 criteria in total**. **12 are verified** (01a–01d, Step 2; 02a–02d, Step 3; 03a–03d, Step 4).
 
 ### P3-01 Machine inventory workspace — Step 2
 
@@ -129,10 +129,10 @@ There are twelve groups of four criteria: **48 criteria in total**. **8 are veri
 
 ### P3-03 Credentials — Step 4
 
-- [ ] **03a:** Each credential shows where it is used (machines, connections, clusters) before any delete attempt; deleting a credential in use stays refused, naming its users.
-- [ ] **03b:** Replacing a secret records the rotation and re-validates, or offers to re-validate, what uses it; a failed re-validation is visible.
-- [ ] **03c:** Secret values never appear in API responses, operation logs or output, audit details, errors or the browser, for every credential kind (tested per kind).
-- [ ] **03d:** Credentials are organization-scoped, with the project rule stated; viewers see metadata only; create, replace and delete are audited.
+- [x] **03a:** Each credential shows where it is used (machines, connections, clusters) before any delete attempt; deleting a credential in use stays refused, naming its users.
+- [x] **03b:** Replacing a secret records the rotation and re-validates, or offers to re-validate, what uses it; a failed re-validation is visible.
+- [x] **03c:** Secret values never appear in API responses, operation logs or output, audit details, errors or the browser, for every credential kind (tested per kind).
+- [x] **03d:** Credentials are organization-scoped, with the project rule stated; viewers see metadata only; create, replace and delete are audited.
 
 ### P3-04 Inspection — Step 5
 
@@ -247,9 +247,9 @@ Consequences for the live run (scope authorized by Thomas on December 14, 2026):
 
 ## Closure boundary and next authorized work
 
-Steps 1–3 are complete. Step 3's migration `0026` and code are **not yet on the live stack**: the
-API, worker and beat must be updated together (see the Step 3 evidence). The next proposed step
-is Step 4 (credential lifecycle); **do not begin it without Thomas's instruction**.
+Steps 1–4 are complete. Step 3 is on the live stack (migration `0026`). Step 4 needs no
+migration. It is fully live, and a Level 1 drill on worker1 passed. The next proposed step
+is Step 5 (inspection and prerequisites); **do not begin it without Thomas's instruction**.
 Phases 1 and 2 stay closed under their contracts. Proxmox and cloud remain preview / future
 development, and production readiness gates stay separate.
 
@@ -523,3 +523,138 @@ unauthorized key credential.
   memberships revoked (0 machines, credentials and members left). The Default organization's
   machines, credentials and connections were unchanged. Both nodes are Ready, active pods are
   unchanged, and there are 0 enabled schedules and 0 active operations.
+
+## Step 4 completion evidence — December 15, 2026
+
+**Usage before delete (03a):**
+- Every credential lists its users: machines, provider connections, clusters and cluster
+  notification destinations (`modules/credentials/usage.py`). Each one shows the state of its last
+  check:
+  - working;
+  - refused (SSH login refused, provider validation failed, or Kubernetes 401/403);
+  - needs a check (checked before the latest rotation, or a destination to review again);
+  - not checked;
+  - another problem (unreachable or changed host key, which is not the credential's fault).
+
+  The view reads existing records and never decrypts.
+- The list carries `usage: {total, failing, needs_check}`. The UI has a "Used by" column with
+  "Unused", "N refused" and "N need a check" badges, and a filter: All, In use, Unused, Refused
+  somewhere, Needs a check.
+- Deleting a credential in use opens its users instead of a delete. The API still refuses with
+  409, naming them (`used_by`, plus `usages` with IDs).
+- **Found and fixed:** notification destinations were not counted as users. Their link is
+  `ON DELETE SET NULL`, so deleting their credential silently detached them. They are now users,
+  and the delete is refused.
+
+**Rotation and re-validation (03b):**
+- Replace works for every kind (the UI offered it only for kubeconfigs). `rotated_at` is
+  recorded and shown as "Replaced …", and users checked before it become "needs a check".
+- After a replace, the UI lists the users and offers "Re-validate N items".
+  `POST /credentials/{id}/revalidate` starts one existing operation per user:
+  - machine inspection (never trusts a new host key);
+  - provider connection validation;
+  - cluster connection test.
+
+  Each result is recorded where the usage view reads it, so a refusal shows as "Refused" on the
+  credential and on the user.
+- A busy user is skipped with the reason. A notification destination is skipped with "review
+  again", because a changed secret needs a person to review it.
+- Tests cover all three kinds of user in both directions (working, then refused, then working).
+  For SSH the fake host refuses the login. For Proxmox the fake API rejects a wrong token. For
+  Kubernetes the API returns 401.
+
+**Redaction (03c):**
+- Every kind (9) goes through create, list, detail, replace, invalid replace and invalid create
+  (structured kinds), re-validate, a refused delete, the audit list and delete. A canary value
+  is checked against:
+  - every response;
+  - the captured Python logs;
+  - **every row of every database table** (as JSON).
+- Flows where the secret is actually used:
+  - SSH key and password: a refused login;
+  - kubeconfig: a 401 from the Kubernetes API;
+  - Proxmox, vSphere, AWS, Azure and GCP: validation against **a hostile provider that quotes the
+    whole request, headers and body, in its error**.
+
+  For GCP the check uses a line of the private key, which is never sent.
+- **Found and fixed:** the operation log masked the secret, but `provider.validate` stored the
+  provider's raw error text as the connection's `status_message`. With an echoing provider this
+  put the Proxmox token or Azure client secret in the database and in `GET /provider-connections`.
+  Now:
+  - the step context offers `ctx.scrub()`, which validation uses for that message;
+  - the executor also masks registered secrets in **stored step outputs and operation results**
+    (log lines and step errors already were).
+- An invalid private key's error does not quote the key. Validation errors never echo the value.
+
+**Scope, viewers and audit (03d):**
+- Credentials follow the tenant scope (rule in `api.md` and `architecture.md`). A project sees its
+  own; the entire-organization view sees all. A sibling project gets an empty list, and every
+  credential route returns 404, including replace, re-validate and delete. It also cannot use the
+  credential for a machine.
+- Names are unique per organization across projects (409).
+- Viewers read metadata and usage. Create, replace, re-validate and delete are 403, and the UI
+  shows no controls.
+- Audited: `credential.create`, `credential.rotate`, `credential.revalidate` (which users were
+  started or skipped) and `credential.delete`.
+
+**Checks:**
+- **Backend:**
+  - `test_phase3_credentials.py`: 14 tests (27 cases).
+  - **Full suite: 1615 passed.** Ruff, format and Mypy clean.
+  - After the suite, a deprecated SQLAlchemy call in the usage query was replaced. The credential
+    tests passed again with deprecation warnings treated as errors.
+- **Frontend:** typecheck, lint, **152 Vitest tests** (4 new, `credential-usage.test.ts`) and the
+  production build. The image `kplatform-test-ui:phase3-step4` passed the same checks in Linux.
+- **Browser:** the new `scripts/check-phase3-credentials.py` passed for platform-admin, operator
+  and viewer. It checks:
+  - usage states and links;
+  - the unused, refused and needs-a-check filters;
+  - that delete shows the users and sends nothing;
+  - replace of a non-kubeconfig secret, then re-validate (its two requests captured and
+    checked), and that the typed value is gone from the page;
+  - that viewers get no controls;
+  - a failed load.
+
+  `check-phase3-machines.py` passed again on the same image.
+- **Local stack:**
+  - After an idle check (0 active operations; live database at `0026`, no migration needed), the
+    API was restarted: pid 26053. It serves `/credentials/{id}/revalidate` and `usage`.
+  - :3000 now runs `kplatform-test-ui:phase3-step4`. The Help check and the Phase 1 UI suite
+    passed for all roles.
+  - With Thomas's OK, the worker and beat were restarted after an idle check (0 active
+    operations, 0 enabled schedules): pids 26384 and 26385. All of Step 4 is now live.
+
+**Level 1 live drill on worker1 (53 checks, all passed):** run in the retained "Phase 3 live
+tests" organization with a temporary operator and viewer. It used a credential copied in-process
+from worker1's key and an unused generic token.
+- **A, usage:** worker1 is listed as the credential's machine, with a working check, and the
+  token as unused. The UI shows the user, its state and a link, and "Unused".
+- **B, guards:** deleting the credential in use was refused (409), naming worker1 with its ID.
+  The viewer read metadata and usage. Replace, re-validate, delete and create were all 403, and
+  the viewer UI showed no controls.
+- **C, refused:** the credential was replaced with a freshly generated, unauthorized key, and
+  worker1 needed a check. Re-validation started one inspection, which was refused
+  (`ssh_auth_failed`). The credential and worker1 then showed "refused", the machine
+  `auth_failed`, with its pinned key unchanged. The UI showed "1 refused".
+- **D, recovery:** the working key was put back and re-validated. The inspection succeeded and
+  worker1 is working again: reachable, with its key unchanged and verified. Nothing was left
+  failing or pending, and the UI agreed.
+- **E, audit and boundary:** the create, both rotations and both re-validations were audited,
+  each re-validation naming worker1. From the Default organization the credential is 404 and not
+  listed.
+- **F, unused then deletable:** with the machine removed, the credential was unused, and both
+  credentials were deleted (204, audited).
+- **G, redaction:** no line of either private key appeared in 37 API responses or in 315 stored
+  rows of the live-test organization (operations, steps, logs, audit events, machines,
+  connections).
+- **Postflight:** cleanup left 0 machines, credentials and members. The Default organization's
+  machines, credentials and connections were unchanged. Both nodes are Ready, active pods are
+  unchanged, and there are 0 enabled schedules and 0 active operations.
+- worker1 saw 3 refused logins in all: 1 in the interrupted first run, and 2 in the passing run
+  (the re-validation and one monitor probe in that window).
+- **First attempt interrupted, not failed:** the Mac went into idle sleep at 16:05:29 during D's
+  re-validation and woke at 16:16:18 (`pmset` log). The re-validation had succeeded, but on
+  waking the check was 11 minutes old. The usage view correctly reported it as unchecked (the
+  same 90-second rule as the machines page), so the drill's D check failed. Cleanup and
+  postflight were clean. The unchanged drill passed on rerun with sleep prevented
+  (`caffeinate -i`).

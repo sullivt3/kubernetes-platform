@@ -163,7 +163,9 @@ def step_validate(ctx: StepContext) -> dict[str, Any]:
         if connection is not None:
             connection.last_validated_at = datetime.now(UTC)
             connection.status = ConnectionStatus.CONNECTED if result and result.ok else ConnectionStatus.ERROR
-            connection.status_message = result.message if result else error
+            # A provider may quote the request (and so the secret) in its error text.
+            message = result.message if result else error
+            connection.status_message = ctx.scrub(message) if message else message
     if result is None:
         raise StepFailedError(error or "Validation failed", code="validation_failed")
     for key, value in result.details.items():

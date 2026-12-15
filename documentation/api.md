@@ -73,10 +73,15 @@ The machine-readable contract is the OpenAPI document at `/api/v1/openapi.json`.
 | Method | Path | Description |
 |---|---|---|
 | POST | `/credentials` | Create `{name, kind, secret_value, description?, public_metadata?}`. The secret is encrypted and never returned. |
-| GET | `/credentials` | List metadata. Filter: `kind`. |
-| GET | `/credentials/{id}` | Metadata plus `used_by` references. |
-| PUT | `/credentials/{id}/secret` | Replace (rotate) the secret value. |
-| DELETE | `/credentials/{id}?confirm=<name>` | Delete. 409 while the credential is referenced. |
+| GET | `/credentials` | List metadata. Filter: `kind`. Each item has `usage: {total, failing, needs_check}`. |
+| GET | `/credentials/{id}` | Metadata, `used_by` labels and `usages`: `{kind, id, name, project_id, state, message, checked_at, revalidatable, cluster_id?, cluster_name?}` per machine, provider connection, cluster or notification destination. `state` is `ok`, `failing` (refused because of the credential), `needs_check` (checked before the latest rotation, or a destination to review again), `unchecked` or `other_issue`. |
+| PUT | `/credentials/{id}/secret` | Replace (rotate) the secret value, any kind. Users checked before become `needs_check`. |
+| POST | `/credentials/{id}/revalidate` | (202) Re-check every machine (`machine.inspect`), provider connection (`provider.validate`) and cluster (`cluster.connect`) using it. Returns `results: [{kind, id, name, status: started|skipped, operation_id?, reason?}]`. Needs `credentials.write` plus `infrastructure.write`/`clusters.write` for those users. Audited as `credential.revalidate`. |
+| DELETE | `/credentials/{id}?confirm=<name>` | Delete. 409 while anything uses it, with `used_by` and `usages: [{kind, id, name}]`. |
+
+Credentials follow the tenant scope: with a project active only its credentials are visible, and new ones join
+it; the entire-organization view sees all. Names are unique per organization. Viewers read metadata and usage
+only. Secret values are never returned, and are masked in operation logs, results and records.
 
 ### Machines
 

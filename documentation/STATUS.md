@@ -5,7 +5,7 @@
 > Never treat historical dated snapshots in [`documentation/handoffs/`](handoffs/2026-11-to-12.md) as active authorization.
 
 **Last updated:** December 15, 2026
-**Git baseline:** branch `claude` (Phase 2 Steps 4–14 and 8b, and Phase 3 Steps 1–3, committed and pushed; not merged); parent of Phase 2 Step 4 is `5cf571c`
+**Git baseline:** branch `claude` (Phase 2 Steps 4–14 and 8b, and Phase 3 Steps 1–4, committed and pushed; not merged); parent of Phase 2 Step 4 is `5cf571c`
 **Alembic migration head:** `0026` (SSH host-key trust records; applied to the live database)
 
 ---
@@ -37,7 +37,7 @@ See [`README.md`](../README.md) for product overview/setup and [`documentation/a
 
 ## 3. Currently In Progress
 
-- **Phase 3 — Steps 1–3 complete, committed and pushed; see below.** Phase 2 closed on December 14, 2026 (Step 14): [closure record](phase-2-closure.md). Steps 13 and 14 are committed and pushed to branch `claude`.
+- **Phase 3 — Steps 1–4 complete, committed and pushed; see below.** Phase 2 closed on December 14, 2026 (Step 14): [closure record](phase-2-closure.md). Steps 13 and 14 are committed and pushed to branch `claude`.
   - Step 14 wrote the closure record, checked P2-14d (**56 of 56**), reconciled the plan, checklist, automated map, README, loose ends and AGENTS, and corrected two stale in-app Help statements (Help regenerated with `scripts/generate-help-guide.py`). No other application code changed.
   - The five empty Step 13 directories on tsnode1 (`/var/lib/kplatform-phase2/`) were removed by Thomas on December 14, 2026.
   - Phase 3: the [Phase 3 completion plan](phase-3-completion-plan.md) (12 steps: SSH machines, trust, credentials, inspection, discovery, provider connections, Local Docker, recovery, live validation, closure; Proxmox and cloud are future development). **Step 1 complete** (December 15): the [Phase 3 acceptance checklist](phase-3-acceptance-checklist.md) defines 48 criteria.
@@ -49,10 +49,14 @@ See [`README.md`](../README.md) for product overview/setup and [`documentation/a
   - **Step 3** (December 15): SSH trust. **8 of 48** criteria are verified (02a–02d).
     - Optional expected fingerprint checked before login; trust records; `host_key_changed` and `auth_failed` states; fingerprint-bound, audited re-trust; SHA-1 `ssh-rsa`/DSA disabled.
     - Rolled out live together after an idle check. A Level 1 drill on worker1 passed 38 checks (wrong fingerprint, refused login, verified registration, changed key, re-trust guards, recovery). It was cleaned up, and the Default records were unchanged.
-  - Local stack (Step 3 code):
-    - The live DB is at `0026`.
-    - :3000 runs `kplatform-test-ui:phase3-step3`.
-    - API 16930, worker 16931, beat 16932. Backup schedules stay paused.
+  - **Step 4** (December 15): credential lifecycle. **12 of 48** criteria are verified (03a–03d).
+    - Usage per credential with each user's last check; delete shows the users (notification destinations now count); replace for every kind with re-validation; per-kind redaction tests.
+    - Fixed: a provider error could store a secret unmasked in a connection's status message; the executor now also masks stored step outputs and results. No migration.
+    - Rolled out live. A Level 1 drill on worker1 passed 53 checks (usage, guards, rotation to a refused key and back, audit, organization boundary, redaction). It was cleaned up, and the Default records were unchanged.
+  - Local stack:
+    - The live DB is at `0026` (Step 4 needs no migration).
+    - :3000 runs `kplatform-test-ui:phase3-step4`; API 26053, worker 26384 and beat 26385 run Step 4 code.
+    - Backup schedules stay paused.
 
 ## 4. What Still Needs To Be Done
 

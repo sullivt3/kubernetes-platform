@@ -255,6 +255,26 @@ Primary source anchors:
    **Done when:** usage, deletion guards and rotation have backend tests and UI states,
    and the redaction tests cover every credential type.
 
+   Completed December 15, 2026:
+   - Every credential lists its users (machines, provider connections, clusters and notification
+     destinations), each with the state of its last check. The list has usage badges and a
+     filter for unused, refused and needs-a-check credentials.
+   - Deleting a credential in use shows its users. Notification destinations now count, so their
+     link is no longer silently cleared.
+   - Replace works for every kind and offers to re-validate the users with their own operations.
+     A refusal shows on the credential and on the user.
+   - Redaction is tested for all nine kinds across responses, logs and every database row,
+     including against a provider that echoes the request. This found a provider error stored
+     unmasked as a connection's status message; it is fixed, and the executor now also masks
+     stored step outputs and results.
+   - Scope, viewer limits and audit are tested.
+
+   No migration. Rolled out live (API, worker, beat and UI) after idle checks. A Level 1 drill
+   on worker1 passed 53 checks: usage, guards, rotation to a refused key and back, audit, the
+   organization boundary and redaction. It was cleaned up, and the Default records were
+   unchanged. See the
+   [Step 4 evidence](phase-3-acceptance-checklist.md#step-4-completion-evidence--december-15-2026).
+
 5. **Make inspection and prerequisites explainable**
 
    Publish the supported OS matrix (Fedora 43–45 and the other detected families) and what

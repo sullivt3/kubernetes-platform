@@ -15,6 +15,8 @@ import type {
   MachineRegister,
   Credential,
   CredentialCreate,
+  CredentialDetail,
+  CredentialRevalidationResult,
   DistributionDescriptor,
   OperationDetail,
   OperationLog,
@@ -36,6 +38,7 @@ export const queryKeys = {
   operation: (id: string) => ["operations", "detail", id] as const,
   operationLogs: (id: string) => ["operations", "logs", id] as const,
   credentials: ["credentials"] as const,
+  credential: (id: string) => ["credentials", id] as const,
   audit: (filters: Record<string, unknown>) => ["audit", filters] as const,
   clusters: ["clusters"] as const,
   cluster: (id: string) => ["clusters", id] as const,
@@ -333,6 +336,28 @@ export function useCredentials() {
   });
 }
 
+export function useCredential(id: string | null) {
+  return useQuery({
+    queryKey: queryKeys.credential(id ?? ""),
+    queryFn: () => api.get<CredentialDetail>(`/credentials/${id}`),
+    enabled: id !== null,
+  });
+}
+
+export function useRevalidateCredential() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      api.post<{ results: CredentialRevalidationResult[] }>(`/credentials/${id}/revalidate`, {}),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.credentials });
+      void client.invalidateQueries({ queryKey: queryKeys.machines });
+      void client.invalidateQueries({ queryKey: queryKeys.clusters });
+      void client.invalidateQueries({ queryKey: queryKeys.operations });
+    },
+  });
+}
+
 export function useCreateCredential() {
   const client = useQueryClient();
   return useMutation({
@@ -349,6 +374,7 @@ export function useReplaceCredential() {
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: queryKeys.credentials });
       void client.invalidateQueries({ queryKey: queryKeys.clusters });
+      void client.invalidateQueries({ queryKey: queryKeys.machines });
     },
   });
 }

@@ -171,10 +171,43 @@ export interface Credential {
   updated_at: string;
   rotated_at: string | null;
   last_used_at: string | null;
+  usage: CredentialUsageSummary | null;
+}
+
+export interface CredentialUsageSummary {
+  total: number;
+  failing: number;
+  needs_check: number;
+}
+
+export type CredentialUsageKind = "machine" | "provider_connection" | "cluster" | "notification_destination";
+export type CredentialUsageState = "ok" | "failing" | "needs_check" | "unchecked" | "other_issue";
+
+export interface CredentialUsage {
+  kind: CredentialUsageKind;
+  id: string;
+  name: string;
+  project_id: string | null;
+  state: CredentialUsageState;
+  message: string | null;
+  checked_at: string | null;
+  revalidatable: boolean;
+  cluster_id: string | null;
+  cluster_name: string | null;
 }
 
 export interface CredentialDetail extends Credential {
   used_by: string[];
+  usages: CredentialUsage[];
+}
+
+export interface CredentialRevalidationResult {
+  kind: CredentialUsageKind;
+  id: string;
+  name: string;
+  status: "started" | "skipped";
+  operation_id: string | null;
+  reason: string | null;
 }
 
 export interface CredentialCreate {

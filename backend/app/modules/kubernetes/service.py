@@ -674,7 +674,7 @@ class KubernetesService:
         self.session.flush()
         if credential_id:
             credential = self.session.get(Credential, credential_id)
-            if credential is not None and not CredentialService(self.session, self.secret_store).usages(credential_id):
+            if credential is not None and not CredentialService(self.session, self.secret_store).usages(credential):
                 self.session.delete(credential)
         self.session.commit()
         kclient.forget(cluster_id)

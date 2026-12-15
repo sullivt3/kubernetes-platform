@@ -493,7 +493,22 @@ migrations. Validation happens in the application.
     ciphertexts stay readable.
   * The API is write-only for secret material. `CredentialService.reveal` is for workers only and is never routed.
   * Payload validation errors never echo the secret. Metadata keys that look sensitive are rejected.
-  * Credentials still referenced by providers, machines or clusters cannot be deleted.
+  * Every credential shows its users (machines, provider connections, clusters and cluster notification
+    destinations), each with the state of its last check (`modules/credentials/usage.py`): working, refused,
+    needs a check (checked before the latest rotation, or a notification destination to review again), not
+    checked, or another problem (unreachable, changed host key). The view reads existing records and never
+    decrypts.
+  * A credential with any user cannot be deleted (409, naming them). Notification destinations count too: before
+    Step 4 their link was silently cleared.
+  * Replacing a secret works for every kind. `POST /credentials/{id}/revalidate` re-checks the users with their own
+    operations (machine inspection, connection validation, cluster connection test). A user that is busy is
+    skipped with the reason; a notification destination needs a person to review it again.
+  * Workers register each decrypted value (`ctx.redact`). The executor masks those values in log lines, step errors,
+    stored step outputs and operation results, and `ctx.scrub()` masks text a step stores on its own records (a
+    provider's error can quote the request, and so the secret).
+  * Scope: credentials follow the tenant scope like machines (a project sees its own; the entire-organization
+    view sees all). Names are unique per organization, across projects. Linked resources must be in the same
+    project.
   * `SecretStore` is an interface; a Vault backend can replace Fernet.
 * **Destructive actions:** the UI asks for type-to-confirm, and the backend separately requires `confirm=<name>`
   (HTTP 428 otherwise).

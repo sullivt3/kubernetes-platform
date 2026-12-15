@@ -1,7 +1,8 @@
 "use client";
 
-import { KeyRound, Lock, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { KeyRound, Lock, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
@@ -24,8 +25,32 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { ApiError } from "@/lib/api/client";
-import { useCreateCredential, useCredentials, useDeleteCredential, useReplaceCredential } from "@/lib/api/hooks";
-import { CREDENTIAL_KINDS, type Credential, type CredentialKind } from "@/lib/api/types";
+import {
+  CREDENTIAL_FILTERS,
+  FILTER_LABEL,
+  USAGE_KIND_LABEL,
+  USAGE_STATE,
+  type CredentialFilter,
+  filterCredentials,
+  revalidatable,
+  revalidationSummary,
+  usageCountText,
+  usageHref,
+} from "@/features/security/credential-usage";
+import {
+  useCreateCredential,
+  useCredential,
+  useCredentials,
+  useDeleteCredential,
+  useReplaceCredential,
+  useRevalidateCredential,
+} from "@/lib/api/hooks";
+import {
+  CREDENTIAL_KINDS,
+  type Credential,
+  type CredentialKind,
+  type CredentialRevalidationResult,
+} from "@/lib/api/types";
 import { formatRelative, humanize } from "@/lib/format";
 
 const NAME_PATTERN = /^[a-z0-9]([-a-z0-9_.]{0,126}[a-z0-9])?$/;
@@ -188,21 +213,127 @@ function CreateCredentialDialog({ open, onOpenChange }: { open: boolean; onOpenC
   );
 }
 
-function ReplaceCredentialDialog({ credential, onClose }: { credential: Credential; onClose: () => void }) {
+const TONE_CLASS = {
+  ok: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
+  bad: "border-red-500/30 bg-red-500/10 text-red-300",
+  warn: "border-amber-500/30 bg-amber-500/10 text-amber-300",
+  muted: "border-border bg-muted text-muted-foreground",
+} as const;
+
+function Pill({ tone, children }: { tone: keyof typeof TONE_CLASS; children: ReactNode }) {
+  return <span className={`inline-flex items-center rounded border px-1.5 text-[11px] font-medium ${TONE_CLASS[tone]}`}>{children}</span>;
+}
+
+type UsageMode = "view" | "delete" | "replaced";
+
+function UsageDialog({ credential, mode, onClose }: { credential: Credential; mode: UsageMode; onClose: () => void }) {
+  const canWrite = useCan("credentials.write");
+  const detail = useCredential(credential.id);
+  const revalidate = useRevalidateCredential();
+  const [results, setResults] = useState<CredentialRevalidationResult[] | null>(null);
+  const usages = detail.data?.usages ?? [];
+  const checkable = revalidatable(usages);
+  const title = mode === "delete" ? `"${credential.name}" is in use` : mode === "replaced" ? "Secret replaced" : `Where "${credential.name}" is used`;
+  const description =
+    mode === "delete"
+      ? "A credential in use cannot be deleted. Remove it from these first, or give them another credential."
+      : mode === "replaced"
+        ? "Everything below was last checked with the old secret. Re-validate now to confirm the new one works; a refusal shows here and on each item."
+        : "Each item shows its last check. Refused means the server or provider rejected this credential.";
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open && !revalidate.isPending) onClose(); }}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+        {detail.isLoading && <TableSkeleton rows={2} columns={3} />}
+        {detail.isError && <ErrorState error={detail.error} onRetry={() => detail.refetch()} />}
+        {detail.data && usages.length === 0 && <p className="text-sm text-muted-foreground">Nothing uses this credential.</p>}
+        {usages.length > 0 && (
+          <ul className="divide-y divide-border rounded-md border border-border" aria-label="Credential users">
+            {usages.map((u) => {
+              const state = USAGE_STATE[u.state];
+              const result = results?.find((r) => r.kind === u.kind && r.id === u.id);
+              return (
+                <li key={`${u.kind}:${u.id}`} className="space-y-1 p-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-muted-foreground">{USAGE_KIND_LABEL[u.kind]}</span>
+                    <Link className="font-medium underline underline-offset-4" href={usageHref(u)}>{u.name}</Link>
+                    {u.cluster_name && <span className="text-xs text-muted-foreground">on cluster {u.cluster_name}</span>}
+                    <Pill tone={state.tone}>{state.label}</Pill>
+                    {u.checked_at && <span className="text-xs text-muted-foreground">checked {formatRelative(u.checked_at)}</span>}
+                  </div>
+                  {u.message && <p className={u.state === "failing" ? "text-xs text-red-300" : "text-xs text-muted-foreground"}>{u.message}</p>}
+                  {u.kind === "notification_destination" && u.state === "needs_check" && (
+                    <p className="text-xs text-muted-foreground">Select cluster {u.cluster_name ?? ""} in the top bar, then review it under Alerts → Notifications.</p>
+                  )}
+                  {result?.status === "started" && result.operation_id && (
+                    <p className="text-xs"><Link className="underline underline-offset-4" href={`/operations/${result.operation_id}`}>Check started</Link></p>
+                  )}
+                  {result?.status === "skipped" && <p className="text-xs text-amber-300">Not checked: {result.reason}</p>}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {revalidate.isError && <p role="alert" className="text-sm text-red-400">{revalidate.error.message}</p>}
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={revalidate.isPending} onClick={onClose}>Close</Button>
+          {canWrite && mode !== "delete" && checkable > 0 && (
+            <Button
+              type="button"
+              disabled={revalidate.isPending}
+              onClick={() =>
+                revalidate.mutate(credential.id, {
+                  onSuccess: (data) => {
+                    setResults(data.results);
+                    toast.success("Re-validation started", { description: revalidationSummary(data.results) });
+                    void detail.refetch();
+                  },
+                })
+              }
+            >
+              <ShieldCheck /> {revalidate.isPending ? "Starting checks…" : `Re-validate ${checkable === 1 ? "1 item" : `${checkable} items`}`}
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ReplaceCredentialDialog({ credential, onClose, onReplaced }: { credential: Credential; onClose: () => void; onReplaced: (credential: Credential) => void }) {
   const replace = useReplaceCredential();
   const [secret, setSecret] = useState("");
   const [typed, setTyped] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const users = credential.usage?.total ?? 0;
   return <Dialog open onOpenChange={(open) => { if (!open && !replace.isPending) onClose(); }}>
-    <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"><DialogHeader><DialogTitle>Replace credential</DialogTitle><DialogDescription>Replace the encrypted value for {credential.name}. Existing access may stop working. Linked cluster operations and session cleanup must finish first. After replacing a cluster credential, use Cluster settings → Test connection.</DialogDescription></DialogHeader>
-      <form className="min-w-0 space-y-4" onSubmit={(event) => { event.preventDefault(); if (typed !== credential.name || !secret.trim()) return; setError(null); replace.mutate({ id: credential.id, secret_value: secret }, { onSuccess: () => { setSecret(""); toast.success("Credential replaced", { description: "Test the connection for any linked cluster." }); onClose(); }, onError: (error) => setError(error.message) }); }}>
-        <Label htmlFor="replacement-secret">New secret value</Label><Textarea id="replacement-secret" value={secret} onChange={(event) => setSecret(event.target.value)} readOnly={replace.isPending} autoComplete="off" spellCheck={false} className="field-sizing-fixed min-h-40 max-h-60 min-w-0 overflow-y-auto font-mono text-xs" />
+    <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"><DialogHeader><DialogTitle>Replace credential</DialogTitle><DialogDescription>Replace the encrypted value for {credential.name}. {users > 0 ? `${usageCountText(users)} will use the new value from their next connection; you can re-validate them right after.` : "Nothing uses it yet."} Linked cluster operations and session cleanup must finish first.</DialogDescription></DialogHeader>
+      <form className="min-w-0 space-y-4" onSubmit={(event) => { event.preventDefault(); if (typed !== credential.name || !secret.trim()) return; setError(null); replace.mutate({ id: credential.id, secret_value: secret }, { onSuccess: (updated) => { setSecret(""); toast.success("Credential replaced", { description: "The old value is gone; the new one is encrypted at rest." }); onReplaced(updated); }, onError: (error) => setError(error.message) }); }}>
+        <Label htmlFor="replacement-secret">New secret value</Label><Textarea id="replacement-secret" value={secret} onChange={(event) => setSecret(event.target.value)} readOnly={replace.isPending} placeholder={SECRET_HINT[credential.kind]} autoComplete="off" spellCheck={false} className="field-sizing-fixed min-h-40 max-h-60 min-w-0 overflow-y-auto font-mono text-xs" />
         <Label htmlFor="replacement-confirm">Type {credential.name} to confirm</Label><Input id="replacement-confirm" value={typed} onChange={(event) => setTyped(event.target.value)} readOnly={replace.isPending} autoComplete="off" />
         {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
         <DialogFooter><Button type="button" variant="outline" disabled={replace.isPending} onClick={onClose}>Cancel</Button><Button type="submit" disabled={replace.isPending || typed !== credential.name || !secret.trim()}>{replace.isPending ? "Replacing…" : "Replace secret"}</Button></DialogFooter>
       </form>
     </DialogContent>
   </Dialog>;
+}
+
+function UsageCell({ credential, onOpen }: { credential: Credential; onOpen: () => void }) {
+  const usage = credential.usage;
+  if (!usage) return <span className="text-muted-foreground">—</span>;
+  if (usage.total === 0) return <Pill tone="muted">Unused</Pill>;
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      <button type="button" className="text-sm underline underline-offset-4" aria-label={`Where ${credential.name} is used`} onClick={onOpen}>
+        {usageCountText(usage.total)}
+      </button>
+      {usage.failing > 0 && <Pill tone="bad">{usage.failing} refused</Pill>}
+      {usage.needs_check > 0 && <Pill tone="warn">{usage.needs_check} need a check</Pill>}
+    </div>
+  );
 }
 
 export function CredentialsPage() {
@@ -212,6 +343,10 @@ export function CredentialsPage() {
   const [creating, setCreating] = useState(false);
   const [replacing, setReplacing] = useState<Credential | null>(null);
   const [deleting, setDeleting] = useState<Credential | null>(null);
+  const [usage, setUsage] = useState<{ credential: Credential; mode: UsageMode } | null>(null);
+  const [filter, setFilter] = useState<CredentialFilter>("all");
+  const items = credentials.data?.items ?? [];
+  const shown = filterCredentials(items, filter);
 
   return (
     <div className="space-y-6">
@@ -225,6 +360,23 @@ export function CredentialsPage() {
           </Button>
         }
       />
+      {items.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Label htmlFor="credential-filter" className="text-sm text-muted-foreground">Show</Label>
+          <Select value={filter} onValueChange={(v) => setFilter(v as CredentialFilter)}>
+            <SelectTrigger id="credential-filter" className="w-52" aria-label="Filter credentials">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {CREDENTIAL_FILTERS.map((f) => (
+                <SelectItem key={f} value={f}>
+                  {FILTER_LABEL[f]} ({filterCredentials(items, f).length})
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
       <Card className="py-0">
         <CardContent className="px-0">
           {credentials.isLoading && <div className="p-4"><TableSkeleton rows={4} columns={5} /></div>}
@@ -238,12 +390,22 @@ export function CredentialsPage() {
               action={canWrite && <Button variant="outline" size="sm" onClick={() => setCreating(true)}><Plus /> Add credential</Button>}
             />
           )}
-          {credentials.data && credentials.data.items.length > 0 && (
+          {items.length > 0 && shown.length === 0 && (
+            <EmptyState
+              className="m-4"
+              icon={KeyRound}
+              title="No credentials match"
+              description={`No credential is "${FILTER_LABEL[filter].toLowerCase()}".`}
+              action={<Button variant="outline" size="sm" onClick={() => setFilter("all")}>Show all</Button>}
+            />
+          )}
+          {shown.length > 0 && (
             <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead>Name</TableHead>
                   <TableHead>Type</TableHead>
+                  <TableHead>Used by</TableHead>
                   <TableHead>Metadata</TableHead>
                   <TableHead>Encryption key</TableHead>
                   <TableHead>Created</TableHead>
@@ -252,7 +414,7 @@ export function CredentialsPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {credentials.data.items.map((c) => (
+                {shown.map((c) => (
                   <TableRow key={c.id}>
                     <TableCell>
                       <p className="font-medium">{c.name}</p>
@@ -260,6 +422,9 @@ export function CredentialsPage() {
                     </TableCell>
                     <TableCell>
                       <Badge variant="secondary" className="font-normal">{humanize(c.kind)}</Badge>
+                    </TableCell>
+                    <TableCell>
+                      <UsageCell credential={c} onOpen={() => setUsage({ credential: c, mode: "view" })} />
                     </TableCell>
                     <TableCell className="max-w-56">
                       <div className="flex flex-wrap gap-1">
@@ -270,13 +435,25 @@ export function CredentialsPage() {
                       </div>
                     </TableCell>
                     <TableCell className="font-mono text-xs text-muted-foreground">{c.secret_backend}:{c.key_id}</TableCell>
-                    <TableCell className="text-sm text-muted-foreground">{formatRelative(c.created_at)}</TableCell>
+                    <TableCell className="text-sm text-muted-foreground">
+                      {formatRelative(c.created_at)}
+                      {c.rotated_at && <p className="text-xs">Replaced {formatRelative(c.rotated_at)}</p>}
+                    </TableCell>
                     <TableCell className="text-sm text-muted-foreground">{c.last_used_at ? formatRelative(c.last_used_at) : "Never"}</TableCell>
                     <TableCell>
-                      {canWrite && c.kind === "kubeconfig" && <Button variant="ghost" size="icon" aria-label={`Replace ${c.name}`} onClick={() => setReplacing(c)}><RefreshCw /></Button>}
-                      <Button disabled={!canWrite} variant="ghost" size="icon" aria-label={`Delete ${c.name}`} onClick={() => setDeleting(c)}>
-                        <Trash2 className="text-red-400" />
-                      </Button>
+                      <div className="flex">
+                        {canWrite && <Button variant="ghost" size="icon" aria-label={`Replace ${c.name}`} onClick={() => setReplacing(c)}><RefreshCw /></Button>}
+                        {canWrite && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Delete ${c.name}`}
+                            onClick={() => ((c.usage?.total ?? 0) > 0 ? setUsage({ credential: c, mode: "delete" }) : setDeleting(c))}
+                          >
+                            <Trash2 className="text-red-400" />
+                          </Button>
+                        )}
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -287,15 +464,26 @@ export function CredentialsPage() {
       </Card>
 
       <CreateCredentialDialog open={canWrite && creating} onOpenChange={setCreating} />
-      {canWrite && replacing && <ReplaceCredentialDialog key={replacing.id} credential={replacing} onClose={() => setReplacing(null)} />}
+      {canWrite && replacing && (
+        <ReplaceCredentialDialog
+          key={replacing.id}
+          credential={replacing}
+          onClose={() => setReplacing(null)}
+          onReplaced={(updated) => {
+            setReplacing(null);
+            if ((updated.usage?.total ?? 0) > 0) setUsage({ credential: updated, mode: "replaced" });
+          }}
+        />
+      )}
+      {usage && <UsageDialog key={`${usage.credential.id}:${usage.mode}`} credential={usage.credential} mode={usage.mode} onClose={() => setUsage(null)} />}
       <ConfirmDialog
         open={canWrite && deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
         title={`Delete credential "${deleting?.name}"?`}
         description={
           <>
-            <p>The encrypted secret is permanently destroyed. Anything that relies on it will lose access.</p>
-            <p>Credentials still referenced by providers, machines or clusters cannot be deleted.</p>
+            <p>The encrypted secret is permanently destroyed. Nothing uses it now.</p>
+            <p>If something starts using it before you confirm, the delete is refused and names it.</p>
           </>
         }
         confirmText={deleting?.name}

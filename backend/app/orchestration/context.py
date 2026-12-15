@@ -76,6 +76,12 @@ class StepContext:
             if value and len(value) >= 4:
                 self._redactions.add(value)
 
+    def scrub(self, text: str) -> str:
+        """Mask registered secrets in text a step stores outside the log (status messages, records)."""
+        from app.orchestration.executor import redact_text
+
+        return redact_text(text, self._redactions)
+
     # ---- Progress / cancellation ----------------------------------------------
     def set_progress(self, fraction: float) -> None:
         """Report progress within the current step (0.0 to 1.0)."""

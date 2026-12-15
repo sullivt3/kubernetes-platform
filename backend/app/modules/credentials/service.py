@@ -11,8 +11,9 @@ import json
 import re
 import uuid
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -22,7 +23,9 @@ from app.core.secrets import SealedSecret, SecretStore
 from app.modules.auditing import service as audit
 from app.modules.cluster_lifecycle.models import Cluster, ClusterLifecycleState
 from app.modules.credentials.models import Credential, CredentialKind
-from app.modules.infrastructure.models import Machine, ProviderConnection
+
+if TYPE_CHECKING:
+    from app.modules.credentials.usage import Usage
 
 MAX_SECRET_BYTES = 256 * 1024
 _SENSITIVE_METADATA_KEY = re.compile(r"(pass|secret|token|private|key_material|credential)", re.I)
@@ -195,25 +198,16 @@ class CredentialService:
             raise NotFoundError("Credential not found")
         return credential
 
-    def usages(self, credential_id: uuid.UUID) -> list[str]:
-        refs: list[str] = []
-        refs += [
-            f"provider connection '{n}'"
-            for n in self.session.scalars(
-                select(ProviderConnection.name).where(ProviderConnection.credential_id == credential_id)
-            )
-        ]
-        refs += [
-            f"machine '{n}'"
-            for n in self.session.scalars(select(Machine.name).where(Machine.access_credential_id == credential_id))
-        ]
-        refs += [
-            f"cluster '{n}'"
-            for n in self.session.scalars(
-                select(Cluster.name).where(or_(Cluster.access_credential_id == credential_id))
-            )
-        ]
-        return refs
+    def usages(self, credential: Credential) -> list[Usage]:
+        """Every user of the credential with its last check (machines, connections, clusters, notifications)."""
+        from app.modules.credentials.usage import usages_for
+
+        return usages_for(self.session, [credential])[credential.id]
+
+    def usages_by_credential(self, credentials: list[Credential]) -> dict[uuid.UUID, list[Usage]]:
+        from app.modules.credentials.usage import usages_for
+
+        return usages_for(self.session, credentials)
 
     def delete(self, principal: Principal, credential_id: uuid.UUID, *, confirm: str | None) -> None:
         credential = self.get(principal, credential_id)
@@ -222,9 +216,15 @@ class CredentialService:
                 "Deleting a credential is irreversible. Repeat its name to confirm.",
                 details={"expected_confirmation": credential.name},
             )
-        in_use = self.usages(credential.id)
+        in_use = self.usages(credential)
         if in_use:
-            raise ConflictError("Credential is still in use and cannot be deleted", details={"used_by": in_use})
+            raise ConflictError(
+                "Credential is still in use and cannot be deleted",
+                details={
+                    "used_by": [u.label for u in in_use],
+                    "usages": [{"kind": u.kind.value, "id": str(u.id), "name": u.name} for u in in_use],
+                },
+            )
         audit.record(
             self.session,
             principal=principal,
