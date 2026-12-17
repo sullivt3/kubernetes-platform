@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { ErrorState, PageHeader } from "@/components/common/page";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -11,7 +12,9 @@ import {
   LifecycleCell,
   LivenessCell,
   MachineDetails,
+  NodeCell,
   PowerCell,
+  useMachineActions,
   useNow,
 } from "@/features/infrastructure/machines";
 import { useProviders } from "@/lib/api/hooks";
@@ -25,6 +28,9 @@ export function MachineResult({ id }: { id: string }) {
   });
   const providers = useProviders();
   const now = useNow();
+  const router = useRouter();
+  // Same actions and rules as the machine list; after removal there is nothing left to show here.
+  const actions = useMachineActions({ onRemoved: () => router.push("/infrastructure/machines") });
   const machine = query.data;
   const status = query.error instanceof ApiError ? query.error.status : null;
   const controlsPower = Boolean(
@@ -58,13 +64,18 @@ export function MachineResult({ id }: { id: string }) {
               </p>
             </div>
           )}
-          <PageHeader title={`Machine ${machine.name}`} description="Saved inventory record. Each state below has its own source and time." />
-          <dl className="grid gap-4 rounded-lg border p-4 sm:grid-cols-2 lg:grid-cols-4">
+          <PageHeader
+            title={`Machine ${machine.name}`}
+            description="Saved inventory record. Each state below has its own source and time."
+            actions={status === 404 ? null : actions.menu(machine)}
+          />
+          <dl className="grid gap-4 rounded-lg border p-4 sm:grid-cols-2 lg:grid-cols-5">
             {([
               ["Lifecycle", <LifecycleCell key="l" machine={machine} />],
               ["Inspection", <InspectionCell key="i" machine={machine} />],
               ["SSH liveness", <LivenessCell key="s" machine={machine} now={now} />],
               ["Power", <PowerCell key="p" machine={machine} controlsPower={controlsPower} />],
+              ["Kubernetes node", <NodeCell key="n" machine={machine} />],
             ] as const).map(([label, cell]) => (
               <div key={label}>
                 <dt className="mb-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">{label}</dt>
@@ -75,6 +86,7 @@ export function MachineResult({ id }: { id: string }) {
           <MachineDetails machine={machine} />
         </>
       )}
+      {actions.dialogs}
     </div>
   );
 }

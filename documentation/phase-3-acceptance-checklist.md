@@ -29,8 +29,8 @@ their code, simulator tests and **preview** label, and they have no criteria her
 | P3-02 SSH trust | [SSH executor](../backend/app/modules/infrastructure/ssh.py), [host access](../backend/app/modules/infrastructure/access.py); `test_phase3_ssh_trust.py`, `test_machine_health.py`, `test_machine_addresses.py` | Done in Step 3 (optional expected fingerprint, separate states, fingerprint-bound audited re-trust) |
 | P3-03 Credentials | [Credential service](../backend/app/modules/credentials/service.py), [routes](../backend/app/api/routes/credentials.py), [credentials UI](../frontend/features/security/credentials.tsx) | Done in Step 4 (usage with per-user state, delete shows users, replace for every kind with re-validation, per-kind redaction tests); `test_phase3_credentials.py` |
 | P3-04 Inspection | [Facts](../backend/app/modules/infrastructure/facts.py), [Fedora guide](fedora.md) | Step 5: publish the OS matrix and check meanings; keep failed or partial inspections from showing old facts as current |
-| P3-05 Connectivity health | [Health](../backend/app/modules/infrastructure/health.py); `test_machine_health.py` | Step 6: freshness shown in the UI; separation from power and node state; a measured bound for larger fleets |
-| P3-06 Address change and removal | [Machine service](../backend/app/modules/infrastructure/service.py); `test_machine_addresses.py` | Step 6: refusals name the blocking operation or cluster; the UI states that only the platform record changes |
+| P3-05 Connectivity health | [Health](../backend/app/modules/infrastructure/health.py); `test_machine_health.py`, `test_phase3_connectivity.py` | Done in Step 6 (result source, separate node fact, bounded and measured probing with a 200-machine fixture fleet) |
+| P3-06 Address change and removal | [Machine service](../backend/app/modules/infrastructure/service.py); `test_machine_addresses.py`, `test_phase3_connectivity.py` | Done in Step 6 (refusals name the reason, record-only removal stated and tested, actions on the machine page) |
 | P3-07 Network discovery | [Discovery](../backend/app/modules/infrastructure/discovery.py), [discovery UI](../frontend/features/infrastructure/discovery.tsx); `test_infrastructure_providers.py`, `test_provisioning_api.py` | Step 7: results only exist in the operation result; the backend stops between 512-probe batches when an operation is cancelled, but the UI has no cancel; no per-user scan limit or scan audit |
 | P3-08 Provider connections | [Connection service](../backend/app/modules/infrastructure/connections.py), [connections UI](../frontend/features/infrastructure/connections.tsx) | Step 8: delete of a connection that owns machines is **already refused**; missing are validation age, identity-changing update rules and a usage view |
 | P3-09 Local Docker | [Local provider](../backend/app/modules/providers/implementations/local.py); `test_infrastructure_providers.py` (fake engine) | Step 9: restart recovery, conflict and full-disk paths, cleanup reporting, host requirements |
@@ -100,7 +100,7 @@ contract (see "Decisions").
 |---|---|
 | Discovery request | 1–32 ranges (CIDR, single IP, or `a.b.c.d-e`); 1–8 ports, default 22; 0.2–10 s per probe, default 1.5 s |
 | Discovery scan | At most 8,192 address/port probes; 128 concurrent; processed in batches of 512, stopping between batches when cancelled. Private, loopback and link-local ranges only, unless `DISCOVERY_ALLOW_PUBLIC_RANGES` is set. No credentials are sent. |
-| Connectivity probe | Every 30 s by default (10–300 s); 4 machines probed at once; 5 s connect and 5 s command timeout. A result older than three intervals reads as unknown. The monitor never establishes first trust and never trusts a changed key; it reports `host_key_changed` (recording the presented fingerprint) or `auth_failed` (Step 3). |
+| Connectivity probe | Every 30 s by default (10–300 s); 4 machines probed at once (`MACHINE_PROBE_CONCURRENCY`, 1–32, capped at half the database pool), least recently checked first; no new probe after half the interval (the rest go first next cycle); a cycle that cannot start within one interval expires (Step 6); 5 s connect and 5 s command timeout. A result older than three intervals reads as unknown. The monitor never establishes first trust and never trusts a changed key; it reports `host_key_changed` (recording the presented fingerprint) or `auth_failed` (Step 3). |
 | SSH (Step 3) | Host and client keys: Ed25519, ECDSA (nistp256/384/521), RSA with SHA-2 signatures (`rsa-sha2-256/512`); SHA-1 `ssh-rsa` and DSA disabled. Client private keys: unencrypted Ed25519, ECDSA or RSA. Workflows: 15 s TCP connect, banner and authentication timeouts; the monitor uses 5 s. Commands carry their own timeout (300 s default, 120 s for inspection); keepalive every 30 s. Installer secrets travel on stdin only (the script itself is sent as `bash -s` stdin; password `sudo -S` reads stdin). |
 | Provisioning | 1–20 machines per request. Steps: provision (3 attempts), wait for address (60), wait for SSH (60), connect and pin key (5), inspect (2). |
 | Machine spec | 1–512 CPU cores, at least 512 MB memory and 10 GB disk |
@@ -111,7 +111,7 @@ in that step's evidence and must not silently weaken the contract.
 
 ## Measurable acceptance checklist
 
-There are twelve groups of four criteria: **48 criteria in total**. **16 are verified** (01a–01d, Step 2; 02a–02d, Step 3; 03a–03d, Step 4; 04a–04d, Step 5).
+There are twelve groups of four criteria: **48 criteria in total**. **24 are verified** (01a–01d, Step 2; 02a–02d, Step 3; 03a–03d, Step 4; 04a–04d, Step 5; 05a–06d, Step 6).
 
 ### P3-01 Machine inventory workspace — Step 2
 
@@ -143,17 +143,17 @@ There are twelve groups of four criteria: **48 criteria in total**. **16 are ver
 
 ### P3-05 Connectivity health — Step 6
 
-- [ ] **05a:** The UI shows each probe's result, time and source; a result older than the freshness window reads as unknown.
-- [ ] **05b:** SSH liveness, provider power and Kubernetes node readiness stay separate facts.
-- [ ] **05c:** Probing is bounded and measured with a fixture fleet (at least 200 machines) without starving other work; one slow or offline host does not delay the rest.
-- [ ] **05d:** A reused IP or a changed endpoint never makes a different server look healthy (existing tests kept and mapped).
+- [x] **05a:** The UI shows each probe's result, time and source; a result older than the freshness window reads as unknown.
+- [x] **05b:** SSH liveness, provider power and Kubernetes node readiness stay separate facts.
+- [x] **05c:** Probing is bounded and measured with a fixture fleet (at least 200 machines) without starving other work; one slow or offline host does not delay the rest.
+- [x] **05d:** A reused IP or a changed endpoint never makes a different server look healthy (existing tests kept and mapped).
 
 ### P3-06 Address change and removal — Step 6
 
-- [ ] **06a:** An address move keeps identity, cluster membership and the pinned key, and re-inspects; a different host key is refused.
-- [ ] **06b:** Refused moves and removals name the reason (blocking operation, cluster membership, duplicate address).
-- [ ] **06c:** Removal changes only the platform record and says so; it never contacts the host destructively.
-- [ ] **06d:** Destroy is limited to platform-provisioned machines with the provider's marker and needs type-to-confirm on both the server and the UI.
+- [x] **06a:** An address move keeps identity, cluster membership and the pinned key, and re-inspects; a different host key is refused.
+- [x] **06b:** Refused moves and removals name the reason (blocking operation, cluster membership, duplicate address).
+- [x] **06c:** Removal changes only the platform record and says so; it never contacts the host destructively.
+- [x] **06d:** Destroy is limited to platform-provisioned machines with the provider's marker and needs type-to-confirm on both the server and the UI.
 
 ### P3-07 Network discovery — Step 7
 
@@ -247,11 +247,11 @@ Consequences for the live run (scope authorized by Thomas on December 14, 2026):
 
 ## Closure boundary and next authorized work
 
-Steps 1–5 are complete and live. Step 3 added migration `0026`; Step 4 needs no migration,
+Steps 1–6 are complete and live. Step 3 added migration `0026`; Step 4 needs no migration,
 and a Level 1 drill on worker1 passed; Step 5 added migration `0027`, applied to the live
-database on December 17, 2026. The next proposed step is
-Step 6 (connectivity health and address/removal lifecycle); **do not begin it without
-Thomas's instruction**.
+database on December 17, 2026. Step 6 added migration `0028`, applied to the live
+database on December 17, 2026, with Thomas's approval. The next proposed step is
+Step 7 (network discovery); **do not begin it without Thomas's instruction**.
 Phases 1 and 2 stay closed under their contracts. Proxmox and cloud remain preview / future
 development, and production readiness gates stay separate.
 
@@ -795,3 +795,143 @@ tests" organization was used for the failure.
 - The live check that "old facts keep their real age after a failure" was not run, because it
   would need a refused login or an address change on a real host. Automated tests cover it.
 
+
+## Step 6 completion evidence — December 17, 2026
+
+**Result, time and source (05a):**
+- Migration `0028` adds `connectivity_source` (`monitor` or `operation`) and
+  `connectivity_operation_id`. The monitor writes `monitor`; an inspection, re-trust or install
+  that records a refused login or a changed key writes `operation` with its ID.
+- The machine list and page say "Checked 20 seconds ago by the monitor" or "… during an
+  operation", linking to the operation. An address change clears the result and its source,
+  because they described the old address.
+- A result older than three intervals still reads as unknown, and the UI says where the last
+  one came from.
+- Tests: `test_result_carries_time_and_source`,
+  `test_refused_login_and_changed_key_record_their_operation`,
+  `test_address_change_forgets_the_old_result_and_source`, `test_stale_results_are_unknown`,
+  and the Vitest test "says who produced the SSH result".
+
+**Separate facts (05b):**
+- The monitor writes only `connectivity_*`. `test_probe_never_changes_power_or_lifecycle`
+  shows a machine that is reachable over SSH while its provider last reported it stopped:
+  both facts stay as observed, and an unreachable result changes neither lifecycle nor power.
+- The machine page has a fifth fact, **Kubernetes node**: the cluster link, and "Node
+  readiness is reported by Kubernetes on the cluster's page, not by SSH or power". The list's
+  cluster column says the same, more briefly.
+
+**Bounded and measured probing (05c):**
+- **Found and fixed:**
+  - The cycle walked machines in ID order. A fleet too large for one interval kept starving
+    the same machines. It now goes least recently checked first (never-checked first).
+  - Nothing stopped a cycle from running past its interval. It now starts no probe after half
+    the interval, and reports the rest as `deferred`; they go first next cycle.
+  - A delayed cycle could queue behind another. The beat entry now expires after one interval.
+  - Concurrency was a fixed 4. It is now `MACHINE_PROBE_CONCURRENCY` (1–32), capped at half
+    the database pool, because a probe can hold two connections.
+- Measured with a **200-machine fixture fleet** plus the 3 fixture machines. 20 were offline,
+  each answering like a connect timeout (scaled from 5 s to 0.3 s). One cycle took **6.7 s**,
+  with **at most 4 probes** and **7 pooled connections** (pool 10) at once. The 20 offline
+  machines were marked unreachable and the other 183 reachable.
+- One host taking 4 s did not delay the other 62: all of them finished more than 1 s before it.
+- With a 0.5 s budget, the cycle stopped within its budget plus one probe per slot. The next
+  cycle probed the deferred machines first, and none was left unchecked.
+- An inspection started during a cycle of 40 slow probes finished without waiting for the cycle.
+- Tests: `test_fleet_of_200_is_bounded_and_measured`, `test_one_slow_host_does_not_delay_the_rest`,
+  `test_budget_defers_the_rest_and_next_cycle_takes_them_first`,
+  `test_operations_keep_database_capacity_during_a_cycle`,
+  `test_a_cycle_that_cannot_start_in_time_is_dropped`,
+  `test_concurrency_never_exceeds_half_the_pool`; kept: `test_overlapping_probe_is_skipped`,
+  `test_one_offline_machine_does_not_stop_the_fleet`.
+
+**Reused addresses and changed endpoints (05d), existing tests kept and mapped:**
+- `test_reused_ip_cannot_silently_trust_another_server`: a different server answering at a
+  known address is reported as a changed key, not reachable.
+- `test_changed_endpoint_discards_inflight_result`: a result whose endpoint changed during the
+  probe is discarded.
+- `test_monitor_does_not_establish_first_contact_trust`.
+
+**Address moves (06a), existing tests kept and mapped:**
+- `test_move_preserves_identity_and_inspects_new_address`.
+- `test_cluster_membership_is_preserved`.
+- `test_move_rejects_different_host_key`.
+- `test_provisioned_machine_cannot_change_provider_identity`.
+
+**Refusals name the reason (06b):**
+- A busy machine or cluster:
+  `Cannot change its address while "Inspect machine cp-1" is running on cp-1. Wait for it to
+  finish, or cancel it, then try again.` For a busy cluster, the message says "on its cluster".
+  The details carry `reason: operation_in_progress`, `operation_id`, `operation_title` and
+  `operation_status`. Removal now checks this too; before, it was refused only for cluster
+  members.
+- Cluster member, for removal and destroy alike:
+  `worker-1 is a worker node of cluster 'prod', so it cannot be removed from the inventory.
+  Remove the node from cluster 'prod' first, or delete the cluster.` The details carry
+  `reason: cluster_member`, `cluster_id`, `cluster_name` and `role`.
+- Duplicate address: the details carry `reason: address_in_use` and the address.
+- The UI shows the message in the error toast. The menu labels a cluster member's actions
+  "Remove (node of prod)" and "Destroy (node of prod)", and disables them.
+- Tests: `test_busy_machine_refusal_names_the_operation` (address change and removal),
+  `test_busy_cluster_refusal_says_its_the_cluster`,
+  `test_cluster_member_removal_names_the_cluster`,
+  `test_duplicate_address_refusal_names_the_reason`; kept:
+  `test_active_operation_blocks_address_change`,
+  `test_duplicate_address_does_not_change_machine`.
+
+**Removal is record-only (06c):**
+- `test_removal_never_contacts_the_host`: removing a machine makes no connection, login attempt
+  or command on its (fake) server, and the removal is audited.
+- The dialog says: "The platform forgets this machine, its facts and its pinned host key. It
+  does not connect to the server: nothing is changed on the server itself, and its software and
+  data stay as they are. Registering it again trusts its host key anew."
+- The success toast repeats that nothing was changed on the server.
+
+**Destroy (06d), existing guards kept and mapped:**
+- Only `provisioned` machines can be destroyed: `test_registered_servers_cannot_be_destroyed`.
+- The provider refuses resources without its marker: Local Docker's `io.kplatform.local-node`
+  label (`test_local_refuses_unmanaged_containers`) and Proxmox
+  (`test_proxmox_never_adopts_or_deletes_foreign_vms`).
+- Type-to-confirm on the server: 428 without `confirm` (`test_provision_power_destroy`). In the
+  UI, the destroy dialog needs the name typed.
+- Cluster nodes are refused, naming the cluster.
+
+**Finding the actions:**
+- The ⋯ column of the machine list is pinned to the right edge (`sticky right-0 bg-card`, with
+  the row's hover color). The header is labelled "Actions" for screen readers.
+- Actions and dialogs moved into `useMachineActions`, which the list and the machine page
+  (`/infrastructure/machines/<id>`) share. After removal, the page returns to the list.
+
+**Checks:**
+- **Backend:**
+  - `test_phase3_connectivity.py`: 16 tests.
+  - The affected suites (`test_machine_health`, `test_machine_addresses`,
+    `test_phase3_inventory`, `test_provisioning_api`, `test_phase3_inspection`): 74 passed.
+  - **Full suite: 1671 passed** (run alone; 1655 before plus the 16 new tests). Ruff, format and Mypy clean.
+- **Frontend:** typecheck, lint, **155 Vitest tests** (1 new) and the production build. The image
+  `kplatform-test-ui:phase3-step6` passed the same checks in Linux.
+- **Browser:** the new `scripts/check-phase3-connectivity.py` passed for platform-admin,
+  operator and viewer. At a 1,000 px window (the table overflows), it checks:
+  - the source line and operation link, and a stale result reading as unknown;
+  - the separate node fact;
+  - the pinned ⋯ staying at the right edge before and after scrolling sideways;
+  - the same menu on the machine page, with a cluster member's removal disabled;
+  - the record-only removal wording;
+  - a refused removal showing the operation, with the dialog left open;
+  - the accepted removal returning to the list;
+  - for viewers, no actions.
+
+  `check-phase3-machines.py` (updated: the machine page now links the cluster twice),
+  `check-phase3-inspection.py` and `check-phase3-credentials.py` passed again on the same image.
+- **Local stack (rolled out with Thomas's approval):**
+  - Idle check: 0 active operations and 0 enabled schedules, with the live database at `0027`.
+  - `0028` was applied to the live database (2 machines; both new columns empty until the next
+    probe). On the test database, `0028` was also downgraded and upgraded again.
+  - The API, worker and beat were restarted: pids 48291, 48292 and 48293. Readiness reports the
+    database at head `0028`.
+  - The first monitor cycle wrote `reachable` with source `monitor` for worker1 and tsnode1. Read
+    from the database, nothing was changed on either host.
+  - :3000 now runs `kplatform-test-ui:phase3-step6`. The Help check and the Phase 1 UI suite
+    passed for all roles.
+  - Afterwards: 0 active operations, 0 enabled schedules.
+  - No live drill: nothing in this step needs a real host beyond that check (see the Step 6
+    record in the plan).

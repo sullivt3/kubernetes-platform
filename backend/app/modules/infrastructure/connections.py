@@ -32,6 +32,7 @@ from app.modules.infrastructure.service import (
     NAME_RE,
     SSH_CONNECTION_NAME,
     MachineService,
+    cluster_member_conflict,
     machine_name_taken,
     same_project,
 )
@@ -497,9 +498,9 @@ class ProviderConnectionService:
                 "This machine was not created by the platform, so it cannot be destroyed from here. "
                 "Remove it from the inventory instead."
             )
-        cluster, _role = MachineService(self.session, self.operations).assignment(machine.id)
-        if cluster:
-            raise ConflictError(f"Machine is a node of cluster '{cluster}'; delete the cluster first")
+        cluster_id, cluster, role = MachineService(self.session, self.operations).cluster_ref(machine.id)
+        if cluster_id is not None:
+            raise cluster_member_conflict(machine.name, cluster_id, cluster, role, "destroyed")
         if confirm != machine.name:
             raise ConfirmationRequiredError(
                 "Destroying a machine deletes it and its disks at the provider. Repeat its name to confirm.",

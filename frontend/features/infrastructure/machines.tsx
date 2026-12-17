@@ -134,6 +134,22 @@ export function LivenessCell({ machine, now }: { machine: Machine; now: number }
         {fact.checkedAt
           ? `${fact.stale ? "Last check " : "Checked "}${formatRelative(fact.checkedAt, now)}${fact.stale ? " (too old to trust)" : ""}`
           : "Not checked yet"}
+        {fact.source === "monitor" && " by the monitor"}
+        {fact.source === "operation" &&
+          (fact.operationId ? (
+            <>
+              {" during an "}
+              <Link
+                className="underline underline-offset-2"
+                href={`/operations/${fact.operationId}`}
+                onClick={(e) => e.stopPropagation()}
+              >
+                operation
+              </Link>
+            </>
+          ) : (
+            " during an operation"
+          ))}
       </FactTime>
       {machine.connectivity_error && !fact.stale && (
         <p className="max-w-56 text-xs text-muted-foreground">{machine.connectivity_error}</p>
@@ -193,6 +209,24 @@ export function PowerCell({ machine, controlsPower }: { machine: Machine; contro
             ? `Reported by the provider ${formatRelative(observedAt)}`
             : "No provider report yet"}
       </FactTime>
+    </div>
+  );
+}
+
+/** Kubernetes node membership. Its readiness comes from Kubernetes, never from SSH or power. */
+export function NodeCell({ machine }: { machine: Machine }) {
+  if (!machine.cluster_id || !machine.cluster_name) {
+    return (
+      <div>
+        <span className="text-sm text-muted-foreground">Not a node</span>
+        <FactTime>Not part of a cluster</FactTime>
+      </div>
+    );
+  }
+  return (
+    <div>
+      <ClusterLink machine={machine} />
+      <FactTime>Node readiness is reported by Kubernetes on the cluster&apos;s page, not by SSH or power</FactTime>
     </div>
   );
 }
@@ -850,39 +884,24 @@ function RetrustDialog({
   );
 }
 
-export function MachinesPage() {
+/**
+ * Machine actions and their dialogs, shared by the machine list and the machine page so both
+ * offer the same actions under the same rules. `onRemoved` runs after a machine leaves the
+ * inventory (the machine page goes back to the list).
+ */
+export function useMachineActions({ onRemoved }: { onRemoved?: (machine: Machine) => void } = {}) {
   const router = useRouter();
-  const pathname = usePathname();
-  const search = useSearchParams();
-  const { filters, selected } = machineInventoryState(search);
-  const now = useNow();
-  const machines = useMachines();
   const inspect = useInspectMachine();
   const remove = useDeleteMachine();
   const power = usePowerMachine();
   const destroy = useDestroyMachine();
   const providers = useProviders();
   const canWrite = useCan("infrastructure.write");
-  const [updatingAddress, setUpdatingAddress] = useState<Machine | null>(null);
   const can = (m: Machine, capability: string) =>
     Boolean(providers.data?.find((p) => p.type === m.provider_type)?.capabilities.includes(capability));
-  const [registering, setRegistering] = useState(false);
+  const [updatingAddress, setUpdatingAddress] = useState<Machine | null>(null);
   const [destroying, setDestroying] = useState<Machine | null>(null);
   const [powering, setPowering] = useState<{ machine: Machine; action: PowerAction } | null>(null);
-  const visible = filterMachines(machines.data ?? [], filters);
-  const options = distinctOptions(machines.data ?? []);
-  const selection = selectionState(machines.data, visible, selected);
-  const filtered = hasFilters(filters);
-  // Filters replace the history entry (typing is not navigation); opening a machine pushes one.
-  const navigate = (values: Partial<Record<FilterKey | "machine", string | null>>, mode: "push" | "replace") => {
-    const query = updateMachineInventory(search, values).toString();
-    const href = query ? `${pathname}?${query}` : pathname;
-    if (mode === "push") router.push(href, { scroll: false });
-    else router.replace(href, { scroll: false });
-  };
-  const setFilter = (key: FilterKey, value: string) => navigate({ [key]: value }, "replace");
-  const clearFilters = () => navigate({ q: null, provider: null, lifecycle: null, connectivity: null, cluster: null, connection: null }, "replace");
-  const denied = machines.error instanceof ApiError && machines.error.status === 403;
   const [deleting, setDeleting] = useState<Machine | null>(null);
   const [retrusting, setRetrusting] = useState<Machine | null>(null);
   const [networking, setNetworking] = useState<Machine | null>(null);
@@ -921,6 +940,185 @@ export function MachinesPage() {
       },
     );
   };
+
+  const menu = (m: Machine) =>
+    canWrite ? (
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon" aria-label={`Actions for ${m.name}`}>
+            <MoreHorizontal />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {m.provider_type === "ssh" && !m.provisioned && (
+            <DropdownMenuItem onSelect={() => setUpdatingAddress(m)}>
+              <Pencil /> Update address…
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem onSelect={() => startInspect(m)}>
+            <RefreshCw /> Inspect again
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setRetrusting(m)}>
+            <KeyRound /> Accept new host key…
+          </DropdownMenuItem>
+          {m.provisioned && can(m, "network") && <DropdownMenuItem onSelect={() => setNetworking(m)}>Configure network…</DropdownMenuItem>}
+          {can(m, "power") && !m.external_id.startsWith("pending:") && (
+            <>
+              <DropdownMenuSeparator />
+              {m.power_state !== "running" && (
+                <DropdownMenuItem onSelect={() => startPower(m, "start")}><Play /> Start</DropdownMenuItem>
+              )}
+              {m.power_state !== "stopped" && (
+                <>
+                  <DropdownMenuItem onSelect={() => startPower(m, "reboot")}><RotateCcw /> Reboot</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => startPower(m, "stop")}><Power /> Stop</DropdownMenuItem>
+                </>
+              )}
+            </>
+          )}
+          <DropdownMenuSeparator />
+          {m.provisioned && can(m, "delete") && (
+            <DropdownMenuItem
+              disabled={Boolean(m.cluster_name)}
+              className="text-red-400 focus:text-red-300"
+              onSelect={() => setDestroying(m)}
+            >
+              <Zap /> {m.cluster_name ? `Destroy (node of ${m.cluster_name})` : "Destroy machine…"}
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem
+            disabled={Boolean(m.cluster_name)}
+            className="text-red-400 focus:text-red-300"
+            onSelect={() => setDeleting(m)}
+          >
+            <Trash2 /> {m.cluster_name ? `Remove (node of ${m.cluster_name})` : "Remove from inventory…"}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    ) : null;
+
+  const dialogs = (
+    <>
+      {canWrite && networking && <MachineNetwork key={networking.id} machine={networking} onClose={() => setNetworking(null)} />}
+      {canWrite && updatingAddress && <UpdateAddressDialog key={updatingAddress.id} machine={updatingAddress} onClose={() => setUpdatingAddress(null)} />}
+      <ConfirmDialog
+        open={canWrite && destroying !== null}
+        onOpenChange={(open) => !open && setDestroying(null)}
+        title={`Destroy ${destroying?.name}?`}
+        description={
+          <p>
+            The {destroying?.provider_type === "local" ? "container and its data volume are" : "virtual machine and its disks are"}{" "}
+            deleted at {destroying?.connection_name}, then the machine leaves the inventory. This cannot be undone.
+          </p>
+        }
+        confirmText={destroying?.name}
+        confirmLabel="Destroy machine"
+        pending={destroy.isPending}
+        onConfirm={() =>
+          destroying &&
+          destroy.mutate(
+            { id: destroying.id, confirm: destroying.name },
+            {
+              onSuccess: (op) => {
+                toast.info(`Destroying ${destroying.name}`, {
+                  action: { label: "View progress", onClick: () => router.push(`/operations/${op.id}`) },
+                });
+                setDestroying(null);
+              },
+              onError: (e) => toast.error("Could not destroy machine", { description: e.message }),
+            },
+          )
+        }
+      />
+      <ConfirmDialog
+        open={canWrite && powering !== null}
+        onOpenChange={(open) => !open && setPowering(null)}
+        title={`${powering?.action === "stop" ? "Stop" : "Reboot"} ${powering?.machine.name}?`}
+        description={
+          <p>
+            {powering?.machine.name} is a node of cluster {powering?.machine.cluster_name}. Its workloads are interrupted
+            {powering?.action === "stop" ? " until it is started again." : " while it restarts."}
+          </p>
+        }
+        confirmText={powering?.machine.name}
+        confirmLabel={powering?.action === "stop" ? "Stop machine" : "Reboot machine"}
+        pending={power.isPending}
+        onConfirm={() => powering && startPower(powering.machine, powering.action, true)}
+      />
+      <ConfirmDialog
+        open={canWrite && deleting !== null}
+        onOpenChange={(open) => !open && setDeleting(null)}
+        title={`Remove ${deleting?.name} from the inventory?`}
+        description={
+          <p>
+            The platform forgets this machine, its facts and its pinned host key. It does not connect to the
+            server: nothing is changed on the server itself, and its software and data stay as they are.
+            Registering it again trusts its host key anew.
+          </p>
+        }
+        confirmText={deleting?.name}
+        confirmLabel="Remove machine"
+        pending={remove.isPending}
+        onConfirm={() =>
+          deleting &&
+          remove.mutate(
+            { id: deleting.id, confirm: deleting.name },
+            {
+              onSuccess: () => {
+                toast.success(`Removed ${deleting.name} from the inventory`, {
+                  description: "Nothing was changed on the server itself.",
+                });
+                setDeleting(null);
+                onRemoved?.(deleting);
+              },
+              onError: (e) => toast.error("Could not remove machine", { description: e.message }),
+            },
+          )
+        }
+      />
+      {canWrite && retrusting && (
+        <RetrustDialog
+          key={retrusting.id}
+          machine={retrusting}
+          pending={inspect.isPending}
+          onClose={() => setRetrusting(null)}
+          onConfirm={(fingerprint) => startInspect(retrusting, fingerprint)}
+        />
+      )}
+    </>
+  );
+
+  return { menu, dialogs };
+}
+
+export function MachinesPage() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const search = useSearchParams();
+  const { filters, selected } = machineInventoryState(search);
+  const now = useNow();
+  const machines = useMachines();
+  const providers = useProviders();
+  const canWrite = useCan("infrastructure.write");
+  const can = (m: Machine, capability: string) =>
+    Boolean(providers.data?.find((p) => p.type === m.provider_type)?.capabilities.includes(capability));
+  const [registering, setRegistering] = useState(false);
+  const visible = filterMachines(machines.data ?? [], filters);
+  const options = distinctOptions(machines.data ?? []);
+  const selection = selectionState(machines.data, visible, selected);
+  const filtered = hasFilters(filters);
+  // Filters replace the history entry (typing is not navigation); opening a machine pushes one.
+  const navigate = (values: Partial<Record<FilterKey | "machine", string | null>>, mode: "push" | "replace") => {
+    const query = updateMachineInventory(search, values).toString();
+    const href = query ? `${pathname}?${query}` : pathname;
+    if (mode === "push") router.push(href, { scroll: false });
+    else router.replace(href, { scroll: false });
+  };
+  const setFilter = (key: FilterKey, value: string) => navigate({ [key]: value }, "replace");
+  const clearFilters = () => navigate({ q: null, provider: null, lifecycle: null, connectivity: null, cluster: null, connection: null }, "replace");
+  const denied = machines.error instanceof ApiError && machines.error.status === 403;
+
+  const actions = useMachineActions();
 
   return (
     <div className="space-y-6">
@@ -1044,7 +1242,7 @@ export function MachinesPage() {
                   <TableHead>Power</TableHead>
                   <TableHead>Resources</TableHead>
                   <TableHead>Cluster</TableHead>
-                  <TableHead className="w-12" />
+                  <TableHead className="sticky right-0 z-10 bg-card shadow-[inset_1px_0_0_var(--border)] w-12"><span className="sr-only">Actions</span></TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -1053,7 +1251,7 @@ export function MachinesPage() {
                   return (
                     <Fragment key={m.id}>
                       <TableRow
-                        className="cursor-pointer"
+                        className="group cursor-pointer"
                         aria-expanded={isOpen}
                         data-machine-id={m.id}
                         tabIndex={0}
@@ -1097,60 +1295,13 @@ export function MachinesPage() {
                         </TableCell>
                         <TableCell className="text-sm" onClick={(e) => e.stopPropagation()}>
                           <ClusterLink machine={m} />
+                          {m.cluster_id && <FactTime>Node readiness: on the cluster&apos;s page</FactTime>}
                         </TableCell>
-                        <TableCell onClick={(e) => e.stopPropagation()}>
-                          {canWrite && <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button variant="ghost" size="icon" aria-label={`Actions for ${m.name}`}>
-                                <MoreHorizontal />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                              {m.provider_type === "ssh" && !m.provisioned && (
-                                <DropdownMenuItem onSelect={() => setUpdatingAddress(m)}>
-                                  <Pencil /> Update address…
-                                </DropdownMenuItem>
-                              )}
-                              <DropdownMenuItem onSelect={() => startInspect(m)}>
-                                <RefreshCw /> Inspect again
-                              </DropdownMenuItem>
-                              <DropdownMenuItem onSelect={() => setRetrusting(m)}>
-                                <KeyRound /> Accept new host key…
-                              </DropdownMenuItem>
-                              {m.provisioned && can(m, "network") && <DropdownMenuItem onSelect={() => setNetworking(m)}>Configure network…</DropdownMenuItem>}
-                              {can(m, "power") && !m.external_id.startsWith("pending:") && (
-                                <>
-                                  <DropdownMenuSeparator />
-                                  {m.power_state !== "running" && (
-                                    <DropdownMenuItem onSelect={() => startPower(m, "start")}><Play /> Start</DropdownMenuItem>
-                                  )}
-                                  {m.power_state !== "stopped" && (
-                                    <>
-                                      <DropdownMenuItem onSelect={() => startPower(m, "reboot")}><RotateCcw /> Reboot</DropdownMenuItem>
-                                      <DropdownMenuItem onSelect={() => startPower(m, "stop")}><Power /> Stop</DropdownMenuItem>
-                                    </>
-                                  )}
-                                </>
-                              )}
-                              <DropdownMenuSeparator />
-                              {m.provisioned && can(m, "delete") && (
-                                <DropdownMenuItem
-                                  disabled={Boolean(m.cluster_name)}
-                                  className="text-red-400 focus:text-red-300"
-                                  onSelect={() => setDestroying(m)}
-                                >
-                                  <Zap /> {m.cluster_name ? "Destroy (in use by a cluster)" : "Destroy machine…"}
-                                </DropdownMenuItem>
-                              )}
-                              <DropdownMenuItem
-                                disabled={Boolean(m.cluster_name)}
-                                className="text-red-400 focus:text-red-300"
-                                onSelect={() => setDeleting(m)}
-                              >
-                                <Trash2 /> {m.cluster_name ? "In use by a cluster" : "Remove from inventory"}
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>}
+                        <TableCell
+                          className="sticky right-0 z-10 bg-card shadow-[inset_1px_0_0_var(--border)] group-hover:bg-[color-mix(in_oklab,var(--muted)_50%,var(--card))] group-aria-expanded:bg-[color-mix(in_oklab,var(--muted)_50%,var(--card))]"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {actions.menu(m)}
                         </TableCell>
                       </TableRow>
                       {isOpen && (
@@ -1173,83 +1324,7 @@ export function MachinesPage() {
       </Card>
 
       <RegisterDialog open={canWrite && registering} onOpenChange={setRegistering} />
-      {canWrite && networking && <MachineNetwork key={networking.id} machine={networking} onClose={() => setNetworking(null)} />}
-      {canWrite && updatingAddress && <UpdateAddressDialog key={updatingAddress.id} machine={updatingAddress} onClose={() => setUpdatingAddress(null)} />}
-      <ConfirmDialog
-        open={canWrite && destroying !== null}
-        onOpenChange={(open) => !open && setDestroying(null)}
-        title={`Destroy ${destroying?.name}?`}
-        description={
-          <p>
-            The {destroying?.provider_type === "local" ? "container and its data volume are" : "virtual machine and its disks are"}{" "}
-            deleted at {destroying?.connection_name}, then the machine leaves the inventory. This cannot be undone.
-          </p>
-        }
-        confirmText={destroying?.name}
-        confirmLabel="Destroy machine"
-        pending={destroy.isPending}
-        onConfirm={() =>
-          destroying &&
-          destroy.mutate(
-            { id: destroying.id, confirm: destroying.name },
-            {
-              onSuccess: (op) => {
-                toast.info(`Destroying ${destroying.name}`, {
-                  action: { label: "View progress", onClick: () => router.push(`/operations/${op.id}`) },
-                });
-                setDestroying(null);
-              },
-              onError: (e) => toast.error("Could not destroy machine", { description: e.message }),
-            },
-          )
-        }
-      />
-      <ConfirmDialog
-        open={canWrite && powering !== null}
-        onOpenChange={(open) => !open && setPowering(null)}
-        title={`${powering?.action === "stop" ? "Stop" : "Reboot"} ${powering?.machine.name}?`}
-        description={
-          <p>
-            {powering?.machine.name} is a node of cluster {powering?.machine.cluster_name}. Its workloads are interrupted
-            {powering?.action === "stop" ? " until it is started again." : " while it restarts."}
-          </p>
-        }
-        confirmText={powering?.machine.name}
-        confirmLabel={powering?.action === "stop" ? "Stop machine" : "Reboot machine"}
-        pending={power.isPending}
-        onConfirm={() => powering && startPower(powering.machine, powering.action, true)}
-      />
-      <ConfirmDialog
-        open={canWrite && deleting !== null}
-        onOpenChange={(open) => !open && setDeleting(null)}
-        title={`Remove ${deleting?.name} from the inventory?`}
-        description={<p>The platform forgets this machine and its pinned host key. Nothing is changed on the server itself.</p>}
-        confirmText={deleting?.name}
-        confirmLabel="Remove machine"
-        pending={remove.isPending}
-        onConfirm={() =>
-          deleting &&
-          remove.mutate(
-            { id: deleting.id, confirm: deleting.name },
-            {
-              onSuccess: () => {
-                toast.success(`Removed ${deleting.name}`);
-                setDeleting(null);
-              },
-              onError: (e) => toast.error("Could not remove machine", { description: e.message }),
-            },
-          )
-        }
-      />
-      {canWrite && retrusting && (
-        <RetrustDialog
-          key={retrusting.id}
-          machine={retrusting}
-          pending={inspect.isPending}
-          onClose={() => setRetrusting(null)}
-          onConfirm={(fingerprint) => startInspect(retrusting, fingerprint)}
-        />
-      )}
+      {actions.dialogs}
     </div>
   );
 }

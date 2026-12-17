@@ -498,9 +498,11 @@ def run(browser, role: str) -> None:
         expect(page.get_by_role("heading", name="Machine cp-1")).to_be_visible()
         for label in ("Lifecycle", "Inspection", "SSH liveness", "Power"):
             expect(page.locator("dt", has_text=label).first).to_be_visible()
-        expect(page.get_by_role("link", name="prod")).to_have_attribute(
-            "href", f"/kubernetes/clusters/{CLUSTER}"
-        )
+        # The cluster appears in the node fact and the details (Step 6); every link goes to it.
+        prod = page.get_by_role("link", name="prod")
+        expect(prod).to_have_count(2)
+        for link in prod.all():
+            expect(link).to_have_attribute("href", f"/kubernetes/clusters/{CLUSTER}")
         expect(
             page.get_by_role("link", name="Open in machine inventory")
         ).to_have_attribute("href", f"/infrastructure/machines?machine={CP}")

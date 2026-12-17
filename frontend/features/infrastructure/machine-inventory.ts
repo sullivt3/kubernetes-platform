@@ -63,6 +63,9 @@ export interface LivenessFact {
   /** True when the browser's copy is older than the freshness window, even if the server said reachable. */
   stale: boolean;
   checkedAt: string | null;
+  /** Who produced the result: the periodic monitor, or an operation (linked by operationId). */
+  source: "monitor" | "operation" | null;
+  operationId: string | null;
 }
 
 export function livenessFact(m: Machine, now: number): LivenessFact {
@@ -70,7 +73,10 @@ export function livenessFact(m: Machine, now: number): LivenessFact {
   const checked = m.connectivity_checked_at ? Date.parse(m.connectivity_checked_at) : NaN;
   const stale = Number.isFinite(checked) && now - checked > window;
   const state = stale || !Number.isFinite(checked) ? "unknown" : m.connectivity_status;
-  return { state, stale, checkedAt: m.connectivity_checked_at };
+  const checkedAt = m.connectivity_checked_at;
+  const source = checkedAt ? (m.connectivity_source ?? null) : null;
+  const operationId = source === "operation" ? (m.connectivity_operation_id ?? null) : null;
+  return { state, stale, checkedAt, source, operationId };
 }
 
 export interface InspectionFact {

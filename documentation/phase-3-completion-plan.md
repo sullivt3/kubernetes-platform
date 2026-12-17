@@ -330,6 +330,31 @@ Primary source anchors:
    **Done when:** tests cover freshness, separation of the states, bounded probing,
    refusals with reasons, and that removal never contacts the host destructively.
 
+   Completed December 17, 2026:
+   - Each SSH result records its source: the monitor, or the operation (inspection, re-trust,
+     install) that produced it, linked from the machine list and page. An address change clears
+     the old result. A result older than its window still reads as unknown.
+   - SSH liveness, provider power and Kubernetes node readiness are separate: the monitor never
+     changes lifecycle or power (tested), and the machine page shows the Kubernetes node as its
+     own fact, saying readiness comes from Kubernetes on the cluster's page.
+   - Probing is bounded: 4 machines at once by default (`MACHINE_PROBE_CONCURRENCY`, capped at
+     half the database pool), least recently checked first, no new probe after half the
+     interval, and a cycle that cannot start within one interval expires. Measured with a
+     200-machine fixture fleet (20 offline): one cycle took 6.7 s with at most 4 probes and 7
+     pooled connections at once, and an operation ran alongside it without waiting.
+   - Refusals name the reason in the message and the error details: the blocking operation
+     (title and status), cluster membership (cluster and role) or an address already in use.
+   - Removal states that only the platform record changes and the server is never contacted
+     (tested: no command reaches the host). Destroy keeps its guards.
+   - The ⋯ column is pinned to the right edge of the machine list, and the machine page has the
+     same actions through a shared hook; after removal it returns to the list.
+
+   Migration `0028` (`connectivity_source`, `connectivity_operation_id`), applied to the live
+   database with Thomas's approval, and rolled out live (API, worker, beat and UI) after an idle
+   check; the first monitor cycle recorded its source on both live machines. No live drill was
+   needed. See the
+   [Step 6 evidence](phase-3-acceptance-checklist.md#step-6-completion-evidence--december-17-2026).
+
 7. **Finish network discovery**
 
    Give scan results a proper view:

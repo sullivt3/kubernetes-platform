@@ -86,6 +86,9 @@ class MachineOut(ApiModel):
     connectivity_stale_after_seconds: int = 90
     connectivity_checked_at: datetime | None
     connectivity_error: str | None
+    # monitor (the periodic probe) or operation (with its id); null before this was recorded.
+    connectivity_source: str | None = None
+    connectivity_operation_id: uuid.UUID | None = None
     last_seen_at: datetime | None
     created_at: datetime
     provider_connection_id: uuid.UUID

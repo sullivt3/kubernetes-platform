@@ -12,7 +12,13 @@ from sqlalchemy.orm import Session
 from app.modules.infrastructure import facts as facts_mod
 from app.modules.infrastructure.access import connect, run_script
 from app.modules.infrastructure.host_access import CommandOptions
-from app.modules.infrastructure.models import InspectionStatus, Machine, MachineConnectivity, MachineLifecycleState
+from app.modules.infrastructure.models import (
+    ConnectivitySource,
+    InspectionStatus,
+    Machine,
+    MachineConnectivity,
+    MachineLifecycleState,
+)
 from app.orchestration.context import StepContext
 from app.orchestration.models import LogLevel, Operation, OperationStatus
 from app.orchestration.workflow import (
@@ -96,6 +102,8 @@ def step_inspect(ctx: StepContext) -> dict[str, Any]:
         machine.last_seen_at = now
         machine.connectivity_status = MachineConnectivity.REACHABLE
         machine.connectivity_checked_at = now
+        machine.connectivity_source = ConnectivitySource.OPERATION
+        machine.connectivity_operation_id = ctx.operation_id
         machine.connectivity_error = None
         if failures:
             machine.lifecycle_state = MachineLifecycleState.ERROR

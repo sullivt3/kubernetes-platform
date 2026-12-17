@@ -187,6 +187,15 @@ provision -> machine.provision                 - distribution rules          [wa
   `inspection_attempted_at`, `inspection_error`) separately from `inspected_at`, the age of the facts shown, and the
   differences from the previous inspection (`inspection_changes`).
 * Only machines with no failing checks are `ready`.
+* SSH liveness, provider power and Kubernetes node readiness are separate facts. The monitor (`machines.probe`,
+  Celery beat) writes only `connectivity_*` and never changes lifecycle, power or cluster membership; power comes
+  from the provider, node readiness from Kubernetes. Each SSH result records its source (`monitor`, or `operation`
+  with the operation's ID). A cycle probes `MACHINE_PROBE_CONCURRENCY` machines at once (default 4, capped at half
+  the database pool), least recently checked first, starts no probe after half the interval, and expires if it
+  cannot start within one interval. A result whose endpoint changed during the probe is discarded.
+* Address changes and removal refuse with a reason in the error details: `operation_in_progress` (naming the
+  operation), `cluster_member` (naming the cluster) or `address_in_use`. Removal deletes only the platform record and
+  never contacts the server; destroy is for platform-provisioned machines carrying the provider's marker.
 
 **Installer.**
 * Steps run idempotent scripts on nodes, in parallel where safe. Control-plane joins are serialized for etcd safety.

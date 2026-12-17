@@ -5,8 +5,8 @@
 > Never treat historical dated snapshots in [`documentation/handoffs/`](handoffs/2026-11-to-12.md) as active authorization.
 
 **Last updated:** December 17, 2026
-**Git baseline:** branch `claude` (Phase 2 Steps 4–14 and 8b, and Phase 3 Steps 1–5, committed and pushed; not merged); parent of Phase 2 Step 4 is `5cf571c`
-**Alembic migration head:** `0027` (machine inspection outcome; applied to the live database)
+**Git baseline:** branch `claude` (Phase 2 Steps 4–14 and 8b, and Phase 3 Steps 1–6, committed and pushed; not merged); parent of Phase 2 Step 4 is `5cf571c`
+**Alembic migration head:** `0028` (machine connectivity source; applied to the live database)
 
 ---
 
@@ -25,7 +25,7 @@ See [`README.md`](../README.md) for product overview/setup and [`documentation/a
 
 | Phase / Area | Completed Scope | Key Reference |
 |---|---|---|
-| **Phase 0 — Foundation** | API/UI foundations, PostgreSQL/Alembic (`0001`–`0027`), Celery + Redis orchestration, encrypted secrets, audit trail, provider contracts | [`architecture.md`](architecture.md) |
+| **Phase 0 — Foundation** | API/UI foundations, PostgreSQL/Alembic (`0001`–`0028`), Celery + Redis orchestration, encrypted secrets, audit trail, provider contracts | [`architecture.md`](architecture.md) |
 | **Phase 1 — Connectivity (Closed)** | All 10 steps and 39 acceptance criteria complete: cluster import, health probes, inventory, dashboard utilization, global metadata resource search, automated & bounded Fedora validation | [`phase-1-closure.md`](phase-1-closure.md) |
 | **Phase 2 — Workloads (Closed)** | All 14 steps and 56 acceptance criteria complete: workspaces for ten core kinds, reviewed YAML and guided create/edit forms (Pod/Deployment/ReplicaSet/StatefulSet/DaemonSet/Job/CronJob, Service, ConfigMap, Secret), guarded actions, logs/events/terminals, API explorer with schema-generated forms, route-wide authorization tests and an isolated live validation (StatefulSet persistence on a hostPath PV, not CSI) | [`phase-2-closure.md`](phase-2-closure.md) |
 | **Phases 3–5 — Infra & Lifecycle** | SSH registration/inspection/discovery/address update, Local Docker provisioning, kubeadm HA/node lifecycle/upgrades/firewalld automation, plus preview Proxmox/vSphere/cloud VM & EKS/AKS/GKE/Kind/k3d/K3s/RKE2 paths | [`cluster-integrations.md`](cluster-integrations.md) |
@@ -37,7 +37,7 @@ See [`README.md`](../README.md) for product overview/setup and [`documentation/a
 
 ## 3. Currently In Progress
 
-- **Phase 3 — Steps 1–5 complete, committed and pushed; see below.** Phase 2 closed on December 14, 2026 (Step 14): [closure record](phase-2-closure.md). Steps 13 and 14 are committed and pushed to branch `claude`.
+- **Phase 3 — Steps 1–6 complete, committed and pushed; see below.** Phase 2 closed on December 14, 2026 (Step 14): [closure record](phase-2-closure.md). Steps 13 and 14 are committed and pushed to branch `claude`.
   - Step 14 wrote the closure record, checked P2-14d (**56 of 56**), reconciled the plan, checklist, automated map, README, loose ends and AGENTS, and corrected two stale in-app Help statements (Help regenerated with `scripts/generate-help-guide.py`). No other application code changed.
   - The five empty Step 13 directories on tsnode1 (`/var/lib/kplatform-phase2/`) were removed by Thomas on December 14, 2026.
   - Phase 3: the [Phase 3 completion plan](phase-3-completion-plan.md) (12 steps: SSH machines, trust, credentials, inspection, discovery, provider connections, Local Docker, recovery, live validation, closure; Proxmox and cloud are future development). **Step 1 complete** (December 15): the [Phase 3 acceptance checklist](phase-3-acceptance-checklist.md) defines 48 criteria.
@@ -59,9 +59,14 @@ See [`README.md`](../README.md) for product overview/setup and [`documentation/a
     - Inspection is read-only: only the sudo probe and `detect.sh` run; the real script left no change in 14 OS containers.
     - Migration `0027`, applied live with Thomas's approval; API, worker, beat and UI rolled out after an idle check.
     - A Level 1 drill (re-inspection of worker1 and tsnode1; a failed inspection on the live worker) found one change-wording bug, which was fixed and redeployed (API and worker), then passed 38 checks. Findings: pod-network addresses are recorded as machine addresses (predates Step 5; filtering planned in Step 7), and worker1 has 1 GB free on /.
+  - **Step 6** (December 17): connectivity health and address/removal lifecycle. **24 of 48** criteria are verified (05a–06d).
+    - Each SSH result records its source (the monitor, or a linked operation); SSH liveness, power and Kubernetes node readiness are separate facts (the machine page shows the node with its own source).
+    - Probing is bounded (4 at once, capped at half the DB pool; oldest first; half-interval budget; expiring cycles) and measured with a 200-machine fixture fleet: 6.7 s, at most 4 probes and 7 pooled connections.
+    - Refusals name the blocking operation, the cluster or the address in use; removal is record-only and says so; the ⋯ column is pinned and the machine page has the same actions.
+    - Migration `0028`, applied live with Thomas's approval; API, worker, beat and UI rolled out after an idle check. The first monitor cycle recorded `monitor` as the source for worker1 and tsnode1.
   - Local stack:
-    - The live DB is at `0027`.
-    - :3000 runs `kplatform-test-ui:phase3-step5-scroll` (Step 5 plus an always-visible horizontal scrollbar on the Machines page tables); API 42244, worker 42245 and beat 36915 run Step 5 code.
+    - The live DB is at `0028`.
+    - :3000 runs `kplatform-test-ui:phase3-step6`; API 48291, worker 48292 and beat 48293 run Step 6 code.
     - Backup schedules stay paused.
 
 ## 4. What Still Needs To Be Done

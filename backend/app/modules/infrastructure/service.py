@@ -177,29 +177,21 @@ class MachineService:
         cluster_id = self.session.scalar(
             select(ClusterMachine.cluster_id).where(ClusterMachine.machine_id == machine.id)
         )
-        targets = [and_(Operation.target_type == "machine", Operation.target_id == str(machine.id))]
-        if cluster_id is not None:
-            targets.append(and_(Operation.target_type == "cluster", Operation.target_id == str(cluster_id)))
-        if self.session.scalar(
-            select(Operation.id)
-            .where(
-                Operation.organization_id == principal.organization_id,
-                Operation.status.in_(ACTIVE_STATUSES),
-                or_(*targets),
-            )
-            .limit(1)
-        ):
-            raise ConflictError("An operation is in progress for this machine or its cluster")
+        self._refuse_if_busy(principal, machine, cluster_id, "change its address")
 
         external_id = f"{host}:{machine.ssh_port}"
         if machine_address_taken(self.session, principal.organization_id, host, machine.ssh_port, exclude=machine.id):
             raise ConflictError(
-                f"A machine at {external_id} is already registered in this organization (possibly in another project)"
+                f"A machine at {external_id} is already registered in this organization (possibly in another "
+                "project); one address can belong to only one machine",
+                details={"reason": "address_in_use", "address": external_id},
             )
         previous = machine.ssh_host
         machine.ssh_host = host
         machine.connectivity_status = MachineConnectivity.UNKNOWN
         machine.connectivity_checked_at = None
+        machine.connectivity_source = None
+        machine.connectivity_operation_id = None
         machine.connectivity_error = None
         machine.external_id = external_id
         # Observed addresses/readiness belong to the previous inspection. The pinned
@@ -309,6 +301,36 @@ class MachineService:
             raise NotFoundError("Machine not found")
         return machine
 
+    def _refuse_if_busy(
+        self, principal: Principal, machine: Machine, cluster_id: uuid.UUID | None, action: str
+    ) -> None:
+        """Refuse while an operation runs on the machine (or its cluster), naming the operation."""
+        targets = [and_(Operation.target_type == "machine", Operation.target_id == str(machine.id))]
+        if cluster_id is not None:
+            targets.append(and_(Operation.target_type == "cluster", Operation.target_id == str(cluster_id)))
+        busy = self.session.scalars(
+            select(Operation)
+            .where(
+                Operation.organization_id == principal.organization_id,
+                Operation.status.in_(ACTIVE_STATUSES),
+                or_(*targets),
+            )
+            .order_by(Operation.created_at)
+            .limit(1)
+        ).first()
+        if busy is not None:
+            on = "its cluster" if busy.target_type == "cluster" else machine.name
+            raise ConflictError(
+                f'Cannot {action} while "{busy.title}" is {busy.status.value} on {on}. '
+                "Wait for it to finish, or cancel it, then try again.",
+                details={
+                    "reason": "operation_in_progress",
+                    "operation_id": str(busy.id),
+                    "operation_title": busy.title,
+                    "operation_status": busy.status.value,
+                },
+            )
+
     def cluster_ref(self, machine_id: uuid.UUID) -> tuple[uuid.UUID | None, str | None, str | None]:
         """(cluster id, cluster name, role) when the machine is assigned to a cluster."""
         row = self.session.execute(
@@ -333,14 +355,10 @@ class MachineService:
                 "Removing a machine from the inventory cannot be undone. Repeat its name to confirm.",
                 details={"expected_confirmation": machine.name},
             )
-        cluster, _ = self.assignment(machine.id)
-        if cluster:
-            raise ConflictError(f"Machine is a node of cluster '{cluster}'; delete the cluster first")
-        active = self.operations.list_operations(
-            principal, active_only=True, target_type="machine", target_id=str(machine.id), limit=1
-        )[1]
-        if active:
-            raise ConflictError("An operation is in progress for this machine")
+        cluster_id, cluster, role = self.cluster_ref(machine.id)
+        if cluster_id is not None:
+            raise cluster_member_conflict(machine.name, cluster_id, cluster, role, "removed from the inventory")
+        self._refuse_if_busy(principal, machine, None, "remove it")
         audit.record(
             self.session,
             principal=principal,
@@ -352,3 +370,14 @@ class MachineService:
         )
         self.session.delete(machine)
         self.session.commit()
+
+
+def cluster_member_conflict(
+    name: str, cluster_id: uuid.UUID, cluster: str | None, role: str | None, action: str
+) -> ConflictError:
+    role_text = (role or "node").replace("_", "-")
+    return ConflictError(
+        f"{name} is a {role_text} node of cluster '{cluster}', so it cannot be {action}. "
+        f"Remove the node from cluster '{cluster}' first, or delete the cluster.",
+        details={"reason": "cluster_member", "cluster_id": str(cluster_id), "cluster_name": cluster, "role": role},
+    )

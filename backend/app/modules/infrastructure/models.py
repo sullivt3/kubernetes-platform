@@ -69,6 +69,11 @@ class MachineConnectivity(StrEnum):
     AUTH_FAILED = "auth_failed"
 
 
+class ConnectivitySource(StrEnum):
+    MONITOR = "monitor"  # the periodic background probe (authenticated `true`, never trusts a key)
+    OPERATION = "operation"  # an operation that connected (inspection, cluster steps); see its id
+
+
 class InspectionStatus(StrEnum):
     SUCCEEDED = "succeeded"  # every required fact was read
     PARTIAL = "partial"  # the script ran but some facts could not be read; those checks say so
@@ -141,6 +146,9 @@ class Machine(UUIDPrimaryKey, Timestamps, OrganizationScoped, Base):
     )
     connectivity_checked_at: Mapped[datetime | None]
     connectivity_error: Mapped[str | None] = mapped_column(Text)
+    # Which check produced the connectivity result above, and for an operation, which one.
+    connectivity_source: Mapped[ConnectivitySource | None] = mapped_column(str_enum(ConnectivitySource, 16))
+    connectivity_operation_id: Mapped[uuid.UUID | None]
     # When the facts above were read (the latest successful or partial inspection).
     inspected_at: Mapped[datetime | None]
     # The latest inspection attempt and its outcome, which may be newer than the facts.

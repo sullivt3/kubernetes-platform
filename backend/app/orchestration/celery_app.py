@@ -32,7 +32,12 @@ celery_app.conf.update(
     beat_schedule={
         "recover-operations": {"task": "operations.recover", "schedule": 30.0},
         "probe-clusters": {"task": "clusters.probe", "schedule": 60.0},
-        "probe-machines": {"task": "machines.probe", "schedule": float(settings.machine_probe_interval_seconds)},
+        # A cycle that cannot start within one interval (worker busy) is dropped, not queued up.
+        "probe-machines": {
+            "task": "machines.probe",
+            "schedule": float(settings.machine_probe_interval_seconds),
+            "options": {"expires": float(settings.machine_probe_interval_seconds)},
+        },
         "schedule-workflows": {"task": "workflows.schedule", "schedule": 30.0},
         "schedule-monitoring-backups": {"task": "observability.schedule", "schedule": 30.0},
         "reconcile-gitops": {"task": "gitops.reconcile", "schedule": 30.0},

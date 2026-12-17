@@ -380,6 +380,9 @@ export interface Machine {
   connectivity_stale_after_seconds?: number;
   connectivity_checked_at: string | null;
   connectivity_error: string | null;
+  /** Who produced the latest SSH result: the periodic monitor, or an operation (inspection, re-trust, install). */
+  connectivity_source?: "monitor" | "operation" | null;
+  connectivity_operation_id?: string | null;
   last_seen_at: string | null;
   ssh_host: string | null;
   ssh_port: number;

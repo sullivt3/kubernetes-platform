@@ -89,10 +89,30 @@ describe("selection", () => {
 describe("separate machine facts", () => {
   const checked = Date.parse("2026-12-15T10:00:00Z");
   it("treats an SSH check older than its window as unknown", () => {
-    expect(livenessFact(machine(), checked + 30_000)).toEqual({ state: "reachable", stale: false, checkedAt: "2026-12-15T10:00:00Z" });
+    expect(livenessFact(machine(), checked + 30_000)).toEqual({
+      state: "reachable",
+      stale: false,
+      checkedAt: "2026-12-15T10:00:00Z",
+      source: null,
+      operationId: null,
+    });
     expect(livenessFact(machine(), checked + 91_000)).toMatchObject({ state: "unknown", stale: true });
     expect(livenessFact(machine({ connectivity_checked_at: null }), checked)).toMatchObject({ state: "unknown", stale: false });
     expect(livenessFact(machine({ connectivity_status: "unreachable" }), checked)).toMatchObject({ state: "unreachable" });
+  });
+
+  it("says who produced the SSH result", () => {
+    expect(livenessFact(machine({ connectivity_source: "monitor" }), checked)).toMatchObject({
+      source: "monitor",
+      operationId: null,
+    });
+    const byOperation = machine({ connectivity_source: "operation", connectivity_operation_id: "op-1" });
+    expect(livenessFact(byOperation, checked)).toMatchObject({ source: "operation", operationId: "op-1" });
+    // A stale result keeps its source, so the UI can say where the last known result came from.
+    expect(livenessFact(byOperation, checked + 91_000)).toMatchObject({ state: "unknown", source: "operation" });
+    // No result, no source: an address change clears both.
+    const moved = machine({ connectivity_checked_at: null, connectivity_source: null, connectivity_operation_id: null });
+    expect(livenessFact(moved, checked)).toMatchObject({ state: "unknown", source: null, operationId: null });
   });
 
   it("summarizes inspection checks with their own time", () => {

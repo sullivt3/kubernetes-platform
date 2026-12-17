@@ -91,22 +91,29 @@ only. Secret values are never returned, and are masked in operation logs, result
 | GET | `/machines` | Inventory with inspection results, prerequisite checks and cluster assignment. |
 | POST | `/machines` | Register `{name, host, port?, username?, credential_id, host_key_fingerprint?}` (201). Returns the machine plus the started `machine.inspect` operation. With `host_key_fingerprint` (SHA-256, as printed by `ssh-keygen -lf`), the first contact must present exactly that key; otherwise the inspection fails with `host_key_unexpected`, nothing is pinned and no credential is sent. |
 | GET | `/machines/{id}` | One machine. |
-| PATCH | `/machines/{id}/address` | `{host}` updates a registered SSH machine's address and returns `{machine, operation}` for a new inspection using its pinned host key. 409 for duplicate endpoints or active machine/cluster operations. |
+| PATCH | `/machines/{id}/address` | `{host}` updates a registered SSH machine's address and returns `{machine, operation}` for a new inspection using its pinned host key. The previous SSH result is cleared (it described the old address). 409 for a duplicate endpoint (details `{reason: "address_in_use", address}`) or an active operation on the machine or its cluster (details `{reason: "operation_in_progress", operation_id, operation_title, operation_status}`; the message names the operation). |
 | POST | `/machines/{id}/inspect` | Re-inspect (202). Body `{accept_new_host_key, host_key_fingerprint?}`. Accepting a new host key requires the new key's fingerprint (422 without it, or if it is already trusted; the 422 details carry the last `presented_fingerprint`) and `?confirm=<name>` (428). Only a key with exactly that fingerprint is accepted, also on retries. Audited with the old and new fingerprints. Machine responses carry `host_key_trust` (`first_use`, `verified`, `retrusted`), `host_key_trusted_at`, `host_key_expected_fingerprint` and the last `host_key_presented_fingerprint`/`_at`; `connectivity_status` can be `host_key_changed` or `auth_failed`. Machine responses also carry the latest inspection outcome: `inspection_status` (`succeeded`, `partial`, `failed`, or null before the first), `inspection_attempted_at`, `inspection_error`, and `inspection_changes` (each `{kind: fact|check, key, label, before, after, reason?}`); `inspected_at` stays the time the facts shown were gathered. |
-| DELETE | `/machines/{id}?confirm=<name>` | Remove from the inventory. 409 while the machine belongs to a cluster. The server itself is not changed. |
+| DELETE | `/machines/{id}?confirm=<name>` | Remove from the inventory: only the platform record (facts and pinned host key) is deleted; the server is never contacted. 409 while the machine belongs to a cluster (details `{reason: "cluster_member", cluster_id, cluster_name, role}`) or has an active operation (`operation_in_progress`, as above). |
 | POST | `/machines/{id}/power` | `{action: start\|stop\|reboot}` → `machine.power` (202). Stopping or rebooting a cluster node requires `?confirm=<name>`. Only for providers with the `power` capability. |
-| POST | `/machines/{id}/destroy?confirm=<name>` | Delete a platform-provisioned machine at its provider, then remove it from the inventory (`machine.deprovision`, 202). 409 for registered (not provisioned) machines and cluster nodes. |
+| POST | `/machines/{id}/destroy?confirm=<name>` | Delete a platform-provisioned machine at its provider, then remove it from the inventory (`machine.deprovision`, 202). 428 without the confirmation. 409 for registered (not provisioned) machines and cluster nodes (`cluster_member`, as above). Providers refuse resources without their ownership marker. |
 
 Machines include `provider_type`, `connection_name`, `external_id`, `power_state`, `provisioned`,
 `requested_spec` and `provider_metadata` (for local machines: the published Kubernetes API endpoint).
 
 Machine responses include `connectivity_status` (`reachable`, `unreachable`, or
-`unknown`), `connectivity_checked_at`, `connectivity_error`, `last_seen_at` and
+`unknown`), `connectivity_checked_at`, `connectivity_error`, `last_seen_at`,
+`connectivity_source` (`monitor` for the periodic check, `operation` when an inspection,
+re-trust or install produced the result; null when there is no result),
+`connectivity_operation_id` (that operation) and
 `connectivity_stale_after_seconds` (three configured probe intervals). The
 dashboard uses this server policy to age cached SSH observations independently
 of power state.
 The scheduler checks saved SSH endpoints every 30 seconds with the pinned host
-key and credentials, using an unprivileged `true` command. It does not reinstall,
+key and credentials, using an unprivileged `true` command. It probes
+`MACHINE_PROBE_CONCURRENCY` machines at once (default 4, never more than half the
+database pool), least recently checked first, and stops starting probes after half
+the interval; the rest go first next cycle. A cycle that cannot start within one
+interval is dropped rather than queued. It does not reinstall,
 restart or remove machines. No key is accepted automatically by the monitor;
 first contact still requires inspection. Connection failures preserve lifecycle
 and cluster membership. Results older than three probe intervals become unknown,

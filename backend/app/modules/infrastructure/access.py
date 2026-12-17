@@ -30,7 +30,7 @@ from app.modules.infrastructure.host_access import (
     HostUnreachableError,
     open_host,
 )
-from app.modules.infrastructure.models import HostKeyTrust, Machine, MachineConnectivity
+from app.modules.infrastructure.models import ConnectivitySource, HostKeyTrust, Machine, MachineConnectivity
 from app.modules.infrastructure.ssh import SshAuth
 from app.orchestration.context import StepContext
 from app.orchestration.models import Operation
@@ -123,6 +123,8 @@ def connect(ctx: StepContext, machine_id: uuid.UUID, *, accept_fingerprint: str 
                 if machine.host_key_fingerprint:
                     machine.connectivity_status = MachineConnectivity.HOST_KEY_CHANGED
                     machine.connectivity_checked_at = now
+                    machine.connectivity_source = ConnectivitySource.OPERATION
+                    machine.connectivity_operation_id = ctx.operation_id
                     machine.connectivity_error = (
                         f"SSH host key changed: the server presented {exc.observed.fingerprint}"
                     )
@@ -136,6 +138,8 @@ def connect(ctx: StepContext, machine_id: uuid.UUID, *, accept_fingerprint: str 
             if machine is not None and machine.host_key_fingerprint:
                 machine.connectivity_status = MachineConnectivity.AUTH_FAILED
                 machine.connectivity_checked_at = datetime.now(UTC)
+                machine.connectivity_source = ConnectivitySource.OPERATION
+                machine.connectivity_operation_id = ctx.operation_id
                 machine.connectivity_error = "SSH login was refused; check the saved credential and username"
         raise StepFailedError(f"{target.name}: {exc}", code="ssh_auth_failed") from exc
     except HostAccessError as exc:

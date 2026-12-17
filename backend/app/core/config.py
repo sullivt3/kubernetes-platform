@@ -86,6 +86,10 @@ class Settings(BaseSettings):
     # Network discovery only scans private, loopback and link-local ranges unless enabled.
     discovery_allow_public_ranges: bool = False
     machine_probe_interval_seconds: int = Field(default=30, ge=10, le=300)
+    # Machines probed at once, capped at half the database pool (a probe holds up to two
+    # connections). Each probe is bounded (5 s connect, 5 s command); a cycle stops starting
+    # probes after half the interval, and the rest go first in the next cycle.
+    machine_probe_concurrency: int = Field(default=4, ge=1, le=32)
     # Interactive sessions are disabled until a trusted runtime image is pinned.
     command_center_runtime_image: str | None = Field(
         default=None, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9./:_-]*@sha256:[a-f0-9]{64}$"
