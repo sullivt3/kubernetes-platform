@@ -78,6 +78,10 @@ class MachineOut(ApiModel):
     labels: dict[str, str]
     last_error: str | None
     inspected_at: datetime | None
+    inspection_status: str | None = None
+    inspection_attempted_at: datetime | None = None
+    inspection_error: str | None = None
+    inspection_changes: list[dict[str, Any]] = Field(default_factory=list)
     connectivity_status: str
     connectivity_stale_after_seconds: int = 90
     connectivity_checked_at: datetime | None

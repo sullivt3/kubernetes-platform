@@ -69,6 +69,12 @@ class MachineConnectivity(StrEnum):
     AUTH_FAILED = "auth_failed"
 
 
+class InspectionStatus(StrEnum):
+    SUCCEEDED = "succeeded"  # every required fact was read
+    PARTIAL = "partial"  # the script ran but some facts could not be read; those checks say so
+    FAILED = "failed"  # nothing was read (unreachable, refused, script error); facts are older
+
+
 class HostKeyTrust(StrEnum):
     FIRST_USE = "first_use"  # accepted on first contact without prior verification
     VERIFIED = "verified"  # matched the fingerprint given at registration
@@ -135,4 +141,11 @@ class Machine(UUIDPrimaryKey, Timestamps, OrganizationScoped, Base):
     )
     connectivity_checked_at: Mapped[datetime | None]
     connectivity_error: Mapped[str | None] = mapped_column(Text)
+    # When the facts above were read (the latest successful or partial inspection).
     inspected_at: Mapped[datetime | None]
+    # The latest inspection attempt and its outcome, which may be newer than the facts.
+    inspection_status: Mapped[InspectionStatus | None] = mapped_column(str_enum(InspectionStatus, 16))
+    inspection_attempted_at: Mapped[datetime | None]
+    inspection_error: Mapped[str | None] = mapped_column(Text)
+    # What differed from the previous inspection: [{kind: fact|check, key, label, before, after, reason?}]
+    inspection_changes: Mapped[JsonList] = mapped_column(default=list, server_default="[]")

@@ -3,6 +3,7 @@
 # Output: one KEY=VALUE per line (values never contain newlines). Parsed by facts.py.
 set -u
 kv() { printf '%s=%s\n' "$1" "$(printf '%s' "${2:-}" | tr '\n' ' ' | sed 's/[[:space:]]*$//')"; }
+kv detect_version 2
 
 if [ -r /etc/os-release ]; then
   # shellcheck disable=SC1091
@@ -51,3 +52,5 @@ kv containerd_version "$(containerd --version 2>/dev/null | awk '{print $3}' || 
 [ -e /etc/kubernetes/admin.conf ] && kv has_admin_conf yes || kv has_admin_conf no
 [ -e /etc/kubernetes/kubelet.conf ] && kv has_kubelet_conf yes || kv has_kubelet_conf no
 kv internet "$(curl -fsS -o /dev/null -m 5 -w '%{http_code}' https://pkgs.k8s.io/ 2>/dev/null || echo unreachable)"
+# Last line: its absence means the output was cut short (a partial inspection).
+kv inspection_complete yes

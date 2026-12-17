@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.modules.infrastructure import facts as facts_mod
 from app.modules.infrastructure.access import connect, run_script
 from app.modules.infrastructure.host_access import CommandOptions
-from app.modules.infrastructure.models import Machine, MachineConnectivity, MachineLifecycleState
+from app.modules.infrastructure.models import InspectionStatus, Machine, MachineConnectivity, MachineLifecycleState
 from app.orchestration.context import StepContext
 from app.orchestration.models import LogLevel, Operation, OperationStatus
 from app.orchestration.workflow import (
@@ -54,26 +54,45 @@ def step_inspect(ctx: StepContext) -> dict[str, Any]:
     if not result.ok:
         raise StepFailedError(f"Inspection script failed: {result.stderr.strip()[-500:]}", code="inspection_failed")
     facts = facts_mod.parse_facts(result.stdout)
+    if not facts:
+        raise StepFailedError("The inspection script produced no facts", code="inspection_failed")
     checks = facts_mod.evaluate(facts, sudo_ok=bool(ctx.outputs.get("connect", {}).get("sudo_ok")))
     os_info, hardware, addresses = facts_mod.summarize(facts)
     failures = [c for c in checks if c.status is facts_mod.CheckStatus.FAIL]
+    missing = facts_mod.missing_facts(facts)
 
     for check in checks:
         ctx.log(
             f"[{check.status.value.upper():4}] {check.label}: {check.message}",
             LogLevel.INFO if check.status is facts_mod.CheckStatus.PASS else LogLevel.WARNING,
         )
+    if missing:
+        ctx.warning(f"Partial inspection: {facts_mod.describe_missing(missing)}; the affected checks say so")
 
     now = datetime.now(UTC)
+    stored_checks = facts_mod.checks_to_json(checks)
     with ctx.db() as session:
         machine = session.get(Machine, p.machine_id)
         if machine is None:
             raise StepFailedError("Machine was deleted during inspection", code="machine_not_found")
+        previous = (
+            {"os_info": machine.os_info, "hardware": machine.hardware, "checks": machine.checks}
+            if machine.inspected_at
+            else None
+        )
+        found = facts_mod.changes(previous, {"os_info": os_info, "hardware": hardware, "checks": stored_checks})
+        for change in found:
+            ctx.info(f"Changed since the previous inspection: {facts_mod.describe_change(change)}")
+        # A partial inspection replaces every fact: unreadable ones become empty, never the older value.
         machine.os_info = os_info
         machine.hardware = hardware
         machine.addresses = addresses
-        machine.checks = facts_mod.checks_to_json(checks)
+        machine.checks = stored_checks
         machine.inspected_at = now
+        machine.inspection_attempted_at = now
+        machine.inspection_status = InspectionStatus.PARTIAL if missing else InspectionStatus.SUCCEEDED
+        machine.inspection_error = facts_mod.describe_missing(missing) if missing else None
+        machine.inspection_changes = found
         machine.last_seen_at = now
         machine.connectivity_status = MachineConnectivity.REACHABLE
         machine.connectivity_checked_at = now
@@ -91,6 +110,8 @@ def step_inspect(ctx: StepContext) -> dict[str, Any]:
         "memory_mb": hardware.get("memory_mb"),
         "primary_ip": facts.get("primary_ip"),
         "failed_checks": [c.key for c in failures],
+        "inspection": "partial" if missing else "succeeded",
+        "changes": [facts_mod.describe_change(c) for c in found],
     }
     ctx.set_result(summary)
     if failures:
@@ -109,6 +130,12 @@ def on_status(session: Session, op: Operation) -> None:
         MachineLifecycleState.UNREACHABLE if code == "retries_exhausted" else MachineLifecycleState.ERROR
     )
     machine.last_error = (op.error or {}).get("message")
+    # The facts stay as the last successful inspection left them (with inspected_at); the
+    # attempt is recorded so they are never presented as current.
+    machine.inspection_status = InspectionStatus.FAILED
+    machine.inspection_attempted_at = op.finished_at or datetime.now(UTC)
+    machine.inspection_error = (op.error or {}).get("message")
+    machine.inspection_changes = []
 
 
 inspect_workflow = workflow_registry.register(

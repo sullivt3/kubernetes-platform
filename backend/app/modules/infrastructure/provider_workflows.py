@@ -29,6 +29,7 @@ from app.modules.credentials.service import CredentialService
 from app.modules.infrastructure import discovery
 from app.modules.infrastructure.models import (
     ConnectionStatus,
+    InspectionStatus,
     Machine,
     MachineLifecycleState,
     PowerState,
@@ -341,6 +342,10 @@ def on_provision_status(session: Session, op: Operation) -> None:
         if machine.lifecycle_state in (MachineLifecycleState.REQUESTED, MachineLifecycleState.PROVISIONING):
             machine.lifecycle_state = MachineLifecycleState.ERROR
         machine.last_error = (op.error or {}).get("message") or "Provisioning was cancelled"
+        if (op.error or {}).get("step") == "inspect":
+            machine.inspection_status = InspectionStatus.FAILED
+            machine.inspection_attempted_at = op.finished_at or datetime.now(UTC)
+            machine.inspection_error = (op.error or {}).get("message")
 
 
 workflow_registry.register(

@@ -206,7 +206,13 @@ class MachineService:
         # identity stays intact, so a different server at the new IP cannot be trusted silently.
         machine.addresses = []
         machine.checks = []
+        machine.os_info = {}
+        machine.hardware = {}
         machine.inspected_at = None
+        machine.inspection_status = None
+        machine.inspection_attempted_at = None
+        machine.inspection_error = None
+        machine.inspection_changes = []
         machine.lifecycle_state = MachineLifecycleState.REQUESTED
         machine.last_error = None
         audit.record(

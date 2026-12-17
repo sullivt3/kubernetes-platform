@@ -11,6 +11,7 @@ import type {
   ClusterSummary,
   ClusterValidation,
   KubernetesVersions,
+  MachineInspectionReference,
   Machine,
   MachineRegister,
   Credential,
@@ -44,6 +45,7 @@ export const queryKeys = {
   cluster: (id: string) => ["clusters", id] as const,
   machines: ["machines"] as const,
   kubernetesVersions: ["catalog", "kubernetes-versions"] as const,
+  machineInspection: ["catalog", "machine-inspection"] as const,
 };
 
 // ---- Platform -----------------------------------------------------------------
@@ -188,6 +190,15 @@ export function useKubernetesVersions() {
     queryKey: queryKeys.kubernetesVersions,
     queryFn: () => api.get<KubernetesVersions>("/catalog/kubernetes-versions"),
     staleTime: 30 * 60_000,
+  });
+}
+
+export function useMachineInspectionReference(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.machineInspection,
+    queryFn: () => api.get<MachineInspectionReference>("/catalog/machine-inspection"),
+    staleTime: 30 * 60_000,
+    enabled,
   });
 }
 

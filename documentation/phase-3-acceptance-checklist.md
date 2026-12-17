@@ -111,7 +111,7 @@ in that step's evidence and must not silently weaken the contract.
 
 ## Measurable acceptance checklist
 
-There are twelve groups of four criteria: **48 criteria in total**. **12 are verified** (01a–01d, Step 2; 02a–02d, Step 3; 03a–03d, Step 4).
+There are twelve groups of four criteria: **48 criteria in total**. **16 are verified** (01a–01d, Step 2; 02a–02d, Step 3; 03a–03d, Step 4; 04a–04d, Step 5).
 
 ### P3-01 Machine inventory workspace — Step 2
 
@@ -136,10 +136,10 @@ There are twelve groups of four criteria: **48 criteria in total**. **12 are ver
 
 ### P3-04 Inspection — Step 5
 
-- [ ] **04a:** The supported OS matrix (Fedora 43–45 and the other detected families) and each check's meaning and pass/warn/fail rule are published.
-- [ ] **04b:** Facts carry their inspection time; a failed or partial inspection never presents older facts as current.
-- [ ] **04c:** Re-inspection after an OS change updates support status and explains the change.
-- [ ] **04d:** Inspection is read-only on the host (detection script only, never installs or changes anything); tests cover unknown OS, missing sudo, swap, low resources and no DNS.
+- [x] **04a:** The supported OS matrix (Fedora 43–45 and the other detected families) and each check's meaning and pass/warn/fail rule are published.
+- [x] **04b:** Facts carry their inspection time; a failed or partial inspection never presents older facts as current.
+- [x] **04c:** Re-inspection after an OS change updates support status and explains the change.
+- [x] **04d:** Inspection is read-only on the host (detection script only, never installs or changes anything); tests cover unknown OS, missing sudo, swap, low resources and no DNS.
 
 ### P3-05 Connectivity health — Step 6
 
@@ -247,9 +247,11 @@ Consequences for the live run (scope authorized by Thomas on December 14, 2026):
 
 ## Closure boundary and next authorized work
 
-Steps 1–4 are complete. Step 3 is on the live stack (migration `0026`). Step 4 needs no
-migration. It is fully live, and a Level 1 drill on worker1 passed. The next proposed step
-is Step 5 (inspection and prerequisites); **do not begin it without Thomas's instruction**.
+Steps 1–5 are complete and live. Step 3 added migration `0026`; Step 4 needs no migration,
+and a Level 1 drill on worker1 passed; Step 5 added migration `0027`, applied to the live
+database on December 17, 2026. The next proposed step is
+Step 6 (connectivity health and address/removal lifecycle); **do not begin it without
+Thomas's instruction**.
 Phases 1 and 2 stay closed under their contracts. Proxmox and cloud remain preview / future
 development, and production readiness gates stay separate.
 
@@ -658,3 +660,138 @@ from worker1's key and an unused generic token.
   same 90-second rule as the machines page), so the drill's D check failed. Cleanup and
   postflight were clean. The unchanged drill passed on rerun with sleep prevented
   (`caffeinate -i`).
+
+## Step 5 completion evidence — December 17, 2026
+
+**Published matrix and rules (04a):**
+- `facts.py` is the single source. `OS_FAMILIES` holds the matrix: Fedora 43/44/45 (dnf5;
+  conventional installs, ostree images refused), Ubuntu 22.04/24.04, Debian 12/13, and RHEL,
+  Rocky and AlmaLinux 8/9. `CHECKS` holds each check's meaning and its pass, warn and fail
+  rule, with the thresholds (memory 1,700 MB, 2 CPUs, 10 GB free on /).
+- Published three ways, all from that source:
+  - [`machine-inspection.md`](machine-inspection.md), linked from `fedora.md`,
+    `architecture.md` and `api.md`. A test fails if its tables and the code disagree.
+  - `GET /catalog/machine-inspection`.
+  - The machine details: each warning or failure carries its rule ("Warns when …, this does
+    not block clusters" / "Fails when …, the machine cannot join a cluster until this
+    passes"), and **Checks and supported systems** opens the matrix and every rule.
+- Every check is now always reported. SELinux, DNS resolvers and Existing Kubernetes used to
+  appear only when they did not pass.
+
+**Fact age; partial and failed inspections (04b):**
+- Migration `0027` adds `inspection_status` (succeeded, partial, failed),
+  `inspection_attempted_at`, `inspection_error` and `inspection_changes`. `inspected_at` stays
+  the time the facts shown were gathered. Existing inspected machines are backfilled as
+  succeeded.
+- **Found and fixed:**
+  - Unreadable numbers were read as 0, so an unreadable memory value failed as "0 MB" and an
+    unreadable swap value passed as "disabled". Each now says "could not be determined" and
+    takes its non-pass outcome (fail for OS, architecture, systemd and memory; warn for CPU,
+    swap and disk).
+  - Output cut short was not detected. `detect.sh` now ends with `inspection_complete=yes`;
+    without it, or with a required fact missing, the inspection is **partial**. Unread facts
+    are stored empty, never kept from the older inspection.
+  - A failed inspection left the older facts looking current. It is now recorded as failed,
+    with its time and error; the facts keep their own older `inspected_at`. The inventory
+    shows "Latest inspection failed · Facts from 2 days ago", and the details a banner saying
+    the facts may be out of date.
+  - An address change kept the old address's OS and hardware facts. They are now cleared
+    before the new address is inspected.
+  - No nameservers at all passed silently. It is now a DNS warning.
+  - A provisioning workflow that fails in its inspect step now also marks the inspection
+    failed.
+
+**Re-inspection after an OS change (04c):**
+- Each inspection is compared with the previous one: OS, kernel, architecture, CPUs, memory,
+  swap, free disk, and every check's status with its reason. The differences are stored, logged
+  on the operation ("Changed since the previous inspection: …") and listed in the machine
+  details.
+- Tested: a Fedora 42 machine (OS check failed, state error) upgraded to 44 with swap turned on
+  becomes ready. The record says `Operating system: fedora 42 → fedora 44`,
+  `Operating system check: fail → pass (fedora 44 is supported)` and the swap change. An
+  unchanged re-inspection reports nothing.
+- Checks that older records listed only when they did not pass are not reported as new changes.
+
+**Read-only, and the edge cases (04d):**
+- Through the API, inspection runs exactly two commands: `true` through sudo (the probe) and
+  `detect.sh` without sudo. No installer script runs.
+- A static test rejects any mutating command or file redirection in `detect.sh`.
+- **Real images:** the new `scripts/check-phase3-detect.py` ran the real `detect.sh` in 14
+  containers (Fedora 42/43/44/45, Ubuntu 22.04/24.04, Debian 12/13, UBI 8/9 as RHEL, Rocky 8/9,
+  AlmaLinux 8/9). It ran as an unprivileged user and as root, with no network. `docker diff`
+  was **empty on all 14**. Every supported image passed the OS check, and Fedora 42 failed it.
+  The containers were removed.
+- Unit tests cover each family with real os-release values, near misses (Fedora 42, Ubuntu
+  25.04, Debian 11, RHEL 7, CentOS Stream, Arch), immutable Fedora, unknown OS, missing sudo,
+  swap, low resources (and the thresholds themselves), no DNS and loopback-only DNS, unreadable
+  facts and truncated output.
+
+**Checks:**
+- **Backend:**
+  - `test_phase3_inspection.py`: 40 tests.
+  - **Full suite: 1655 passed** (run alone). Ruff, format and Mypy clean.
+  - An earlier run of the affected suites, made while the UI image was building (load average
+    above 200), hit 30-second shell timeouts in two Linux installer tests that this step does not
+    touch. A different case timed out on the rerun, and all of them passed in the full suite.
+- **Frontend:** typecheck, lint, **154 Vitest tests** (2 new in `machine-inventory.test.ts`)
+  and the production build. The image `kplatform-test-ui:phase3-step5` passed the same checks
+  in Linux.
+- **Browser:** the new `scripts/check-phase3-inspection.py` passed for platform-admin, operator
+  and viewer. It serves the matrix and rules from the backend code itself and checks:
+  - a failed latest inspection in the inventory ("Latest inspection failed", "Facts from 2 days
+    ago") and in the details (banner, error, "latest attempt … failed");
+  - a partial inspection, with what could not be read and the failing rule;
+  - per-check rule text for warnings and failures;
+  - the changes after an OS upgrade, with the reason;
+  - every family and every check's rule in **Checks and supported systems**, and its error state;
+  - no requests other than GET.
+
+  `check-phase3-machines.py` and `check-phase3-credentials.py` passed again on the same image.
+- **Local stack (rolled out with Thomas's approval):**
+  - Idle check: 0 active operations and 0 enabled schedules, with the live database at `0026`.
+  - `0027` was applied to the live database: 2 inspected machines were backfilled as succeeded,
+    and 1 never inspected stays empty.
+  - The API, worker and beat were restarted: pids 36913, 36914 and 36915.
+    `GET /catalog/machine-inspection` is served (401 without a session).
+  - :3000 now runs `kplatform-test-ui:phase3-step5`. The Help check and the Phase 1 UI suite
+    passed for all roles.
+  - Afterwards: 0 active operations, 0 enabled schedules.
+**Level 1 live drill (authorized by Thomas; 38 checks, all passed on the second run):** it
+tested what only fakes and containers had covered. worker1 and tsnode1 were re-inspected
+(read-only: the sudo `true` probe and `detect.sh`), and a temporary machine in the "Phase 3 live
+tests" organization was used for the failure.
+- **A, the end marker over real SSH:** both Fedora 45 hosts (Server and Workstation) came back
+  **succeeded**, not partial. All 13 checks were listed, nothing was "could not be determined",
+  the facts were plausible, and the facts time equals the attempt time.
+- **B, the first comparison against pre-Step-5 records:**
+  - **Found and fixed:** run 1 reported tsnode1's
+    `Existing Kubernetes check: none → warn`. The change is real: tsnode1 joined the cluster
+    after its November inspection. But "none" was wrong. Older records listed SELinux, disk,
+    DNS and existing Kubernetes only when they flagged something, so a missing entry means the
+    check had passed. It now reads `pass → warn`, and a test reproduces the tsnode1 case.
+  - With Thomas's OK, the API and worker were restarted with the fix after an idle check (pids
+    42244 and 42245; beat unchanged). On the rerun, both machines reported no changes, and
+    their lifecycle state and host keys were unchanged.
+- **C, a failed inspection through the live worker:** a temporary machine at 192.0.2.10
+  (TEST-NET-1, which nothing answers) was marked **failed**, with its time and the error
+  `Cannot connect to 192.0.2.10:22: timed out`, and no facts. The inventory showed "Latest
+  inspection failed · No facts gathered yet", and the details showed a banner saying no facts
+  have been gathered. The machine and its credential (a freshly generated key, never accepted
+  anywhere) were removed.
+- **Postflight:** the Default organization's machines (apart from the refreshed observed
+  addresses), credentials and connections were unchanged. Both nodes are Ready, active pods are
+  unchanged, there are 0 enabled schedules and 0 active operations, and the live-test
+  organization is empty.
+- **Findings, not changed:**
+  - **Pod-network addresses are recorded as machine addresses.** Since joining the cluster,
+    re-inspection lists each node's Calico tunnel address (10.244.x.x), and on tsnode1 also
+    libvirt's `virbr0` (192.168.122.1), as "internal" addresses. `detect.sh` has always listed
+    every global IPv4 address, so this predates Step 5. Only the primary address is used for
+    SSH and clusters, so it affects what is displayed and searched. Filtering CNI and
+    virtual-bridge interfaces is planned in Step 7.
+  - **worker1 is short of space:** 1 GB free on a 6 GB root filesystem (disk warning), and
+    1,953 MB of memory, down from 3,901 MB at its November inspection. These are real host
+    facts, reported as found.
+- The live check that "old facts keep their real age after a failure" was not run, because it
+  would need a refused login or an address change on a real host. Automated tests cover it.
+

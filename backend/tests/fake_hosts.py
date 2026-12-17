@@ -65,6 +65,10 @@ class FakeHost:
     # Authentication happens only after the host key was accepted (as in real SSH).
     auth_attempts: int = 0
     refuse_auth: bool = False
+    # Inspection controls: override or drop (None) detect.sh facts, or make detect.sh fail.
+    facts_override: dict[str, str | None] = field(default_factory=dict)
+    detect_error: str | None = None
+    commands: list[str] = field(default_factory=list)  # every command run, in order
 
 
 class FakeCluster:
@@ -139,6 +143,7 @@ class FakeExecutor(HostExecutor):
     ) -> CommandResult:
         options = options or CommandOptions()
         h = self.host
+        h.commands.append(command)
         if options.sudo and not h.sudo_ok:
             return self._result(command, err="sudo: a password is required", code=1)
         if command == "true":
@@ -194,7 +199,15 @@ class FakeExecutor(HostExecutor):
                 "has_admin_conf": "yes" if h.initialized else "no",
                 "has_kubelet_conf": "yes" if (h.joined or h.initialized) else "no",
                 "internet": "302",
+                "inspection_complete": "yes",
             }
+            if h.detect_error is not None:
+                return self._result("bash -s", err=h.detect_error, code=1)
+            for key, value in h.facts_override.items():
+                if value is None:
+                    facts.pop(key, None)
+                else:
+                    facts[key] = value
             return self._result("bash -s", out="\n".join(f"{k}={v}" for k, v in facts.items()))
 
         script = next((name for marker, name in SCRIPT_MARKERS.items() if marker in stdin), None)

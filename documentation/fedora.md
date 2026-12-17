@@ -6,6 +6,9 @@ Rawhide/future releases and immutable OSTree systems (CoreOS/Atomic desktops) ar
 not accepted by this package-based installer. They need a separate image-based
 provisioning path.
 
+The full supported-OS matrix and what each inspection check means, with its pass,
+warn and fail rule, are in [`machine-inspection.md`](machine-inspection.md).
+
 ## Register and install
 
 1. Store the SSH key/password under **Security → Credentials**.

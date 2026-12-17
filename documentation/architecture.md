@@ -178,7 +178,14 @@ provision -> machine.provision                 - distribution rules          [wa
   and new fingerprints). Host and client keys: Ed25519, ECDSA and RSA with SHA-2 signatures; SHA-1 `ssh-rsa` and DSA
   are disabled.
 * Inspection (`detect.sh`) reads OS, hardware and Kubernetes state without sudo, and evaluates prerequisites:
-  supported OS, architecture, systemd, sudo, CPU, memory, swap, disk, network and repository reachability.
+  supported OS, architecture, systemd, sudo, CPU, memory, swap, SELinux, disk, network, repository reachability,
+  DNS resolvers and existing Kubernetes. The matrix and every check's pass/warn/fail rule live in `facts.py`
+  (`OS_FAMILIES`, `CHECKS`), are served at `GET /catalog/machine-inspection` and are published in
+  [`machine-inspection.md`](machine-inspection.md).
+* A fact that could not be read is never read as zero or kept from an older inspection; its check says "could not be
+  determined". Each machine records its latest attempt (`inspection_status` succeeded/partial/failed,
+  `inspection_attempted_at`, `inspection_error`) separately from `inspected_at`, the age of the facts shown, and the
+  differences from the previous inspection (`inspection_changes`).
 * Only machines with no failing checks are `ready`.
 
 **Installer.**

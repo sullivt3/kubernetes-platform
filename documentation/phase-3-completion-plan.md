@@ -288,6 +288,27 @@ Primary source anchors:
    cases (unknown OS, missing sudo, swap, low resources, no DNS). The UI shows check
    explanations and the age of the facts.
 
+   Completed December 17, 2026:
+   - The OS matrix and every check's meaning and pass/warn/fail rule come from one source in
+     `facts.py`. They are published in [machine-inspection.md](machine-inspection.md) (a test
+     keeps it in step), served at `GET /catalog/machine-inspection`, and shown in the machine
+     details next to each warning or failure.
+   - Each machine records its latest inspection (succeeded, partial or failed, with its time
+     and error) separately from the age of the facts. Unreadable facts are never read as zero
+     or kept from an older inspection; a failed inspection says the facts may be out of date;
+     an address change clears the old facts.
+   - Re-inspection lists what changed since the previous one, with the reason for each check
+     whose status changed, so an OS upgrade explains why the machine became supported.
+   - Inspection is read-only: through the API it runs only the sudo probe and `detect.sh`, and
+     the real script left no filesystem change in containers of all 14 tested images.
+
+   Migration `0027`, applied to the live database with Thomas's approval, and rolled out live
+   (API, worker, beat and UI) after an idle check. A Level 1 drill re-inspected worker1 and
+   tsnode1 and tested a failed inspection on the live worker. It found and fixed one wording
+   bug (a check missing from a pre-Step-5 record read as "none" instead of "pass"), then passed
+   38 checks. See the
+   [Step 5 evidence](phase-3-acceptance-checklist.md#step-5-completion-evidence--december-17-2026).
+
 6. **Make connectivity health and address/removal lifecycle clear**
 
    Show probe freshness and source. Keep SSH liveness separate from provider power state and
@@ -299,6 +320,12 @@ Primary source anchors:
    - say exactly what changes, which is only the platform record, never the server.
 
    Destroy stays limited to machines the platform provisioned, with type-to-confirm.
+
+   Make removal easy to find (noted by Thomas, December 17, 2026): pin the row-actions column
+   (⋯) to the right edge of the machine list so it is visible without scrolling sideways,
+   and give the machine's own page (`/infrastructure/machines/<id>`) its actions too. The same
+   rule applies to every table's actions column; the others are tracked in
+   [phases-1-8-loose-ends.md](phases-1-8-loose-ends.md).
 
    **Done when:** tests cover freshness, separation of the states, bounded probing,
    refusals with reasons, and that removal never contacts the host destructively.
@@ -322,8 +349,15 @@ Primary source anchors:
    Add a per-scan rate or concurrency bound, a per-user limit on concurrent scans, and audit
    records for scans.
 
-   **Done when:** tests cover target parsing, the bounds, cancellation, partial results and
-   registering from a result. Fixture browser checks cover the results view for three roles.
+   Record only the machine's own addresses (added by Thomas, December 17, 2026, from the Step 5
+   drill). Inspection currently lists every global IPv4 address as an "internal" address, so a
+   cluster node also shows its pod-network tunnel address (Calico 10.244.x.x), and a libvirt host
+   its `virbr0` bridge (192.168.122.1). Filter CNI, tunnel and virtual-bridge interfaces
+   (for example `cali*`, `tunl*`, `vxlan*`, `flannel*`, `cni*`, `cilium*`, `docker*`, `virbr*`,
+   `kube-ipvs*`) in `detect.sh`, so that inventory matching and search use real addresses only.
+
+   **Done when:** tests cover target parsing, the bounds, cancellation, partial results,
+   registering from a result, and that pod-network and bridge addresses are not recorded. Fixture browser checks cover the results view for three roles.
 
 8. **Make provider connections a managed lifecycle**
 

@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import type { Machine } from "@/lib/api/types";
 import {
   UNASSIGNED,
+  checkRule,
+  describeChange,
   distinctOptions,
   filterMachines,
   hasFilters,
@@ -100,6 +102,36 @@ describe("separate machine facts", () => {
     expect(inspectionFact(machine({ ...inspected, checks: [check("pass")] }))).toMatchObject({ state: "pass", pass: 1 });
     expect(inspectionFact(machine({ ...inspected, checks: [check("pass"), check("warn")] })).state).toBe("warn");
     expect(inspectionFact(machine({ ...inspected, checks: [check("warn"), check("fail")] }))).toMatchObject({ state: "fail", fail: 1, warn: 1 });
+  });
+
+  it("never presents facts as current after a failed or partial inspection", () => {
+    const check = { key: "os", label: "Operating system", status: "pass" as const, message: "" };
+    const good = { inspected_at: "2026-12-15T09:00:00Z", checks: [check] };
+    expect(inspectionFact(machine({ ...good, inspection_status: "succeeded", inspection_attempted_at: good.inspected_at })))
+      .toMatchObject({ latest: "succeeded", outdated: false, error: null });
+    const failed = inspectionFact(machine({
+      ...good, inspection_status: "failed", inspection_attempted_at: "2026-12-15T10:00:00Z", inspection_error: "timed out",
+    }));
+    expect(failed).toMatchObject({
+      state: "pass", latest: "failed", outdated: true, error: "timed out",
+      inspectedAt: "2026-12-15T09:00:00Z", attemptedAt: "2026-12-15T10:00:00Z",
+    });
+    expect(inspectionFact(machine({ ...good, inspection_status: "partial", inspection_error: "Could not read memory_mb" })))
+      .toMatchObject({ latest: "partial", outdated: false, error: "Could not read memory_mb" });
+    // Records from before Step 5 have no outcome; they read as before.
+    expect(inspectionFact(machine(good))).toMatchObject({ latest: null, outdated: false });
+  });
+
+  it("explains changes and the rule that applies", () => {
+    expect(describeChange({ kind: "fact", key: "pretty_name", label: "Operating system", before: "Fedora 42", after: "Fedora 44" }))
+      .toBe("Operating system: Fedora 42 → Fedora 44");
+    expect(describeChange({ kind: "fact", key: "memory_mb", label: "Memory (MB)", before: 4096, after: null }))
+      .toBe("Memory (MB): 4096 → none");
+    expect(describeChange({ kind: "check", key: "os", label: "Operating system", before: "fail", after: "pass", reason: "Fedora 44 is supported" }))
+      .toBe("Operating system check: fail → pass (Fedora 44 is supported)");
+    const rule = { passes: "At least 2.", warns: "Fewer than 2.", fails: "Never." };
+    expect([checkRule(rule, "pass"), checkRule(rule, "warn"), checkRule(undefined, "fail")])
+      .toEqual(["At least 2.", "Fewer than 2.", null]);
   });
 
   it("only reports power for providers that control it", () => {

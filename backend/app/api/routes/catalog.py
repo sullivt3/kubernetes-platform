@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from app.modules.cluster_lifecycle.distributions.registry import DistributionDescriptor, distribution_registry
 from app.modules.cluster_lifecycle.versions import kubernetes_versions
+from app.modules.infrastructure import facts as facts_mod
 from app.modules.providers.registry import ProviderDescriptor, provider_registry
 from app.orchestration.runtime import load_workflows
 from app.orchestration.workflow import workflow_registry
@@ -60,3 +61,38 @@ def list_operation_types() -> list[OperationTypeDescriptor]:
         )
         for w in workflow_registry.all()
     ]
+
+
+class OsFamily(BaseModel):
+    id: str
+    name: str
+    versions: list[str]
+    package_manager: str
+    notes: str
+
+
+class InspectionCheck(BaseModel):
+    key: str
+    label: str
+    meaning: str
+    passes: str
+    warns: str
+    fails: str
+
+
+class MachineInspectionReference(BaseModel):
+    supported_os: list[OsFamily]
+    architectures: list[str]
+    checks: list[InspectionCheck]
+    required_facts: list[str]
+
+
+@router.get("/machine-inspection", response_model=MachineInspectionReference)
+def machine_inspection() -> MachineInspectionReference:
+    """The supported OS matrix and what each prerequisite check means, with its pass/warn/fail rule."""
+    return MachineInspectionReference(
+        supported_os=[OsFamily(**f) for f in facts_mod.OS_FAMILIES],
+        architectures=sorted(facts_mod.SUPPORTED_ARCH),
+        checks=[InspectionCheck(**vars(c)) for c in facts_mod.CHECKS],
+        required_facts=list(facts_mod.REQUIRED_FACTS),
+    )

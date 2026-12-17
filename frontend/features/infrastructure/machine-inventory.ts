@@ -1,4 +1,4 @@
-import type { Machine } from "@/lib/api/types";
+import type { InspectionChange, Machine } from "@/lib/api/types";
 
 /** URL-held machine inventory state: filters (replaced while typing) and the selected machine (pushed). */
 export const FILTER_KEYS = ["q", "provider", "lifecycle", "connectivity", "cluster", "connection"] as const;
@@ -78,14 +78,52 @@ export interface InspectionFact {
   pass: number;
   warn: number;
   fail: number;
+  /** When the facts shown were gathered. */
   inspectedAt: string | null;
+  /** Outcome of the latest attempt, which may be newer than the facts. */
+  latest: "succeeded" | "partial" | "failed" | null;
+  attemptedAt: string | null;
+  error: string | null;
+  /** The latest attempt did not produce these facts: they are older than it. */
+  outdated: boolean;
 }
 
 export function inspectionFact(m: Machine): InspectionFact {
   const count = (status: "pass" | "warn" | "fail") => m.checks.filter((c) => c.status === status).length;
   const [pass, warn, fail] = [count("pass"), count("warn"), count("fail")];
   const state = !m.inspected_at || m.checks.length === 0 ? "not_inspected" : fail ? "fail" : warn ? "warn" : "pass";
-  return { state, pass, warn, fail, inspectedAt: m.inspected_at };
+  const latest = m.inspection_status ?? null;
+  const attemptedAt = m.inspection_attempted_at ?? null;
+  return {
+    state,
+    pass,
+    warn,
+    fail,
+    inspectedAt: m.inspected_at,
+    latest,
+    attemptedAt,
+    error: latest === "succeeded" ? null : (m.inspection_error ?? null),
+    outdated: latest === "failed",
+  };
+}
+
+const show = (value: string | number | null) => (value === null || value === "" ? "none" : String(value));
+
+/** Same wording as the operation log ("Changed since the previous inspection: …"). */
+export function describeChange(change: InspectionChange): string {
+  if (change.kind === "check") {
+    return `${change.label} check: ${show(change.before)} → ${change.after} (${change.reason})`;
+  }
+  return `${change.label}: ${show(change.before)} → ${show(change.after)}`;
+}
+
+/** The rule text that applies to a check's current status, from the published reference. */
+export function checkRule(
+  definition: { passes: string; warns: string; fails: string } | undefined,
+  status: "pass" | "warn" | "fail",
+): string | null {
+  if (!definition) return null;
+  return status === "pass" ? definition.passes : status === "warn" ? definition.warns : definition.fails;
 }
 
 export interface PowerFact {

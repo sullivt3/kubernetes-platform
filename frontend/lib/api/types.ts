@@ -350,6 +350,19 @@ export interface MachineCheck {
   message: string;
 }
 
+/** One difference from the previous inspection: a fact, or a check whose status changed (with its reason). */
+export type InspectionChange =
+  | { kind: "fact"; key: string; label: string; before: string | number | null; after: string | number | null }
+  | { kind: "check"; key: string; label: string; before: MachineCheck["status"] | null; after: MachineCheck["status"]; reason: string };
+
+/** GET /catalog/machine-inspection: the supported OS matrix and each check's meaning and rules. */
+export interface MachineInspectionReference {
+  supported_os: { id: string; name: string; versions: string[]; package_manager: string; notes: string }[];
+  architectures: string[];
+  checks: { key: string; label: string; meaning: string; passes: string; warns: string; fails: string }[];
+  required_facts: string[];
+}
+
 export type MachineState =
   | "requested"
   | "provisioning"
@@ -398,7 +411,13 @@ export interface Machine {
   checks: MachineCheck[];
   labels: Record<string, string>;
   last_error: string | null;
+  /** When the facts shown were gathered (the last inspection that read them). */
   inspected_at: string | null;
+  /** Outcome of the latest inspection attempt; null before the first one. */
+  inspection_status?: "succeeded" | "partial" | "failed" | null;
+  inspection_attempted_at?: string | null;
+  inspection_error?: string | null;
+  inspection_changes?: InspectionChange[];
   created_at: string;
   provider_connection_id: string;
   external_id: string;

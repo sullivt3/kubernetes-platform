@@ -56,6 +56,7 @@ import {
   useCredentials,
   useDeleteMachine,
   useInspectMachine,
+  useMachineInspectionReference,
   useMachines,
   useProviders,
   useRegisterMachine,
@@ -67,6 +68,8 @@ import { formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import {
   UNASSIGNED,
+  checkRule,
+  describeChange,
   distinctOptions,
   filterMachines,
   hasFilters,
@@ -143,7 +146,9 @@ export function InspectionCell({ machine }: { machine: Machine }) {
   const fact = inspectionFact(machine);
   return (
     <div>
-      {fact.state === "not_inspected" ? (
+      {fact.latest === "failed" ? (
+        <StatusPill tone="danger" icon={XCircle}>Latest inspection failed</StatusPill>
+      ) : fact.state === "not_inspected" ? (
         <StatusPill tone="neutral">Not inspected</StatusPill>
       ) : fact.state === "pass" ? (
         <StatusPill tone="success" icon={CheckCircle2}>{fact.pass} checks pass</StatusPill>
@@ -152,7 +157,16 @@ export function InspectionCell({ machine }: { machine: Machine }) {
       ) : (
         <StatusPill tone="danger" icon={XCircle}>{fact.fail} failed</StatusPill>
       )}
-      <FactTime>{fact.inspectedAt ? `Inspected ${formatRelative(fact.inspectedAt)}` : "No inspection recorded"}</FactTime>
+      {fact.latest === "partial" && <span className="ml-1"><StatusPill tone="warning">Partial</StatusPill></span>}
+      <FactTime>
+        {fact.outdated
+          ? fact.inspectedAt
+            ? `Facts from ${formatRelative(fact.inspectedAt)}`
+            : "No facts gathered yet"
+          : fact.inspectedAt
+            ? `Inspected ${formatRelative(fact.inspectedAt)}`
+            : "No inspection recorded"}
+      </FactTime>
     </div>
   );
 }
@@ -485,24 +499,84 @@ export function MachineDetails({ machine }: { machine: Machine }) {
     ["containerd", machine.os_info.kubernetes?.containerd],
     ["kubeadm", machine.os_info.kubernetes?.kubeadm],
   ];
+  const fact = inspectionFact(machine);
+  const changes = machine.inspection_changes ?? [];
+  const [showReference, setShowReference] = useState(false);
+  const reference = useMachineInspectionReference();
+  const definitions = new Map((reference.data?.checks ?? []).map((c) => [c.key, c]));
   return (
     <div className="grid gap-6 bg-muted/20 px-6 py-4 lg:grid-cols-2">
+      {(fact.latest === "failed" || fact.latest === "partial") && (
+        <div
+          role="status"
+          className={cn(
+            "flex gap-2 rounded-md border px-3 py-2 text-sm lg:col-span-2",
+            fact.latest === "failed" ? "border-red-500/40 bg-red-500/10" : "border-amber-500/40 bg-amber-500/10",
+          )}
+        >
+          {fact.latest === "failed" ? (
+            <XCircle className="mt-0.5 size-4 shrink-0 text-red-400" />
+          ) : (
+            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-400" />
+          )}
+          <div>
+            <p className="font-medium">
+              {fact.latest === "failed"
+                ? `The latest inspection failed${fact.attemptedAt ? ` ${formatRelative(fact.attemptedAt)}` : ""}.`
+                : "The latest inspection was partial."}{" "}
+              {fact.latest === "failed"
+                ? fact.inspectedAt
+                  ? `The facts below are from ${formatRelative(fact.inspectedAt)} and may be out of date.`
+                  : "No facts have been gathered yet."
+                : "Facts it could not read are left empty, and their checks say so."}
+            </p>
+            {fact.error && <p className="mt-0.5 text-xs text-muted-foreground">{fact.error}</p>}
+          </div>
+        </div>
+      )}
       <div>
-        <p className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Kubernetes prerequisites</p>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Kubernetes prerequisites</p>
+          <Button variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => setShowReference(true)}>
+            Checks and supported systems
+          </Button>
+        </div>
         {machine.checks.length === 0 ? (
           <p className="text-sm text-muted-foreground">Not inspected yet.</p>
         ) : (
           <ul className="space-y-1.5">
-            {machine.checks.map((check) => (
-              <li key={check.key} className="flex gap-2 text-sm">
-                <span className="mt-0.5"><CheckIcon status={check.status} /></span>
-                <span>
-                  <span className="font-medium">{check.label}:</span>{" "}
-                  <span className="text-muted-foreground">{check.message}</span>
-                </span>
-              </li>
-            ))}
+            {machine.checks.map((check) => {
+              const definition = definitions.get(check.key);
+              const rule = check.status === "pass" ? null : checkRule(definition, check.status);
+              return (
+                <li key={check.key} className="flex gap-2 text-sm">
+                  <span className="mt-0.5"><CheckIcon status={check.status} /></span>
+                  <span>
+                    <span className="font-medium" title={definition?.meaning}>{check.label}:</span>{" "}
+                    <span className="text-muted-foreground">{check.message}</span>
+                    {rule && (
+                      <span className="block text-xs text-muted-foreground/80">
+                        {check.status === "warn" ? "Warns when" : "Fails when"}: {rule}
+                        {check.status === "fail" ? " The machine cannot join a cluster until this passes." : " This does not block clusters."}
+                      </span>
+                    )}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
+        )}
+        {changes.length > 0 && (
+          <div className="mt-4">
+            <p className="mb-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">
+              Changed since the previous inspection
+            </p>
+            <ul className="list-disc space-y-0.5 pl-5 text-sm">
+              {changes.map((change) => (
+                <li key={`${change.kind}:${change.key}`}>{describeChange(change)}</li>
+              ))}
+            </ul>
+          </div>
         )}
       </div>
       <div>
@@ -524,10 +598,84 @@ export function MachineDetails({ machine }: { machine: Machine }) {
           <dd className="truncate text-sm leading-5"><ClusterLink machine={machine} /></dd>
         </dl>
         {machine.inspected_at && (
-          <p className="mt-2 text-xs text-muted-foreground">Inspected {formatRelative(machine.inspected_at)}</p>
+          <p className="mt-2 text-xs text-muted-foreground" title={machine.inspected_at}>
+            Facts gathered {formatRelative(machine.inspected_at)}
+            {fact.outdated && fact.attemptedAt ? ` · latest attempt ${formatRelative(fact.attemptedAt)} failed` : ""}
+          </p>
         )}
       </div>
+      {showReference && <InspectionReferenceDialog onClose={() => setShowReference(false)} />}
     </div>
+  );
+}
+
+function InspectionReferenceDialog({ onClose }: { onClose: () => void }) {
+  const reference = useMachineInspectionReference();
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-3xl">
+        <DialogHeader>
+          <DialogTitle>Checks and supported systems</DialogTitle>
+          <DialogDescription>
+            Inspection is read-only: it runs a sudo probe (<code>true</code>) and a detection script without sudo, and
+            installs nothing. A failed check keeps the machine out of clusters; a warning does not.
+          </DialogDescription>
+        </DialogHeader>
+        {reference.isLoading ? (
+          <TableSkeleton rows={4} />
+        ) : reference.error ? (
+          <ErrorState error={reference.error} onRetry={() => reference.refetch()} />
+        ) : reference.data ? (
+          <div className="space-y-5 text-sm">
+            <section>
+              <h3 className="mb-2 font-medium">Supported operating systems</h3>
+              <Table containerClassName="scrollbar-visible">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>System</TableHead>
+                    <TableHead>Versions</TableHead>
+                    <TableHead>Packages</TableHead>
+                    <TableHead>Notes</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {reference.data.supported_os.map((family) => (
+                    <TableRow key={family.id}>
+                      <TableCell className="font-medium">{family.name}</TableCell>
+                      <TableCell>{family.versions.join(", ")}</TableCell>
+                      <TableCell className="font-mono text-xs">{family.package_manager}</TableCell>
+                      <TableCell className="whitespace-normal text-muted-foreground">{family.notes}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Architectures: {reference.data.architectures.join(", ")}.
+              </p>
+            </section>
+            <section>
+              <h3 className="mb-2 font-medium">Checks</h3>
+              <dl className="space-y-3">
+                {reference.data.checks.map((check) => (
+                  <div key={check.key}>
+                    <dt className="font-medium">{check.label}</dt>
+                    <dd className="text-muted-foreground">
+                      <p>{check.meaning}</p>
+                      <p><span className="text-foreground">Pass:</span> {check.passes}</p>
+                      {check.warns !== "Never." && <p><span className="text-foreground">Warn:</span> {check.warns}</p>}
+                      {check.fails !== "Never." && <p><span className="text-foreground">Fail:</span> {check.fails}</p>}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          </div>
+        ) : null}
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>Close</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -885,7 +1033,7 @@ export function MachinesPage() {
             />
           )}
           {visible.length > 0 && (
-            <Table>
+            <Table containerClassName="scrollbar-visible">
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-8" />
