@@ -5,7 +5,7 @@
 > Never treat historical dated snapshots in [`documentation/handoffs/`](handoffs/2026-11-to-12.md) as active authorization.
 
 **Last updated:** December 18, 2026
-**Git baseline:** branch `claude` (Phase 2 Steps 4–14 and 8b, and Phase 3 Steps 1–7, committed and pushed; not merged); parent of Phase 2 Step 4 is `5cf571c`
+**Git baseline:** branch `claude` (Phase 2 Steps 4–14 and 8b, and Phase 3 Steps 1–8, committed and pushed; not merged); parent of Phase 2 Step 4 is `5cf571c`
 **Alembic migration head:** `0029` (provider connection validation code and identity; applied to the live database)
 
 ---
@@ -37,7 +37,7 @@ See [`README.md`](../README.md) for product overview/setup and [`documentation/a
 
 ## 3. Currently In Progress
 
-- **Phase 3 — Steps 1–8 complete (Steps 1–7 committed and pushed; Step 8 not yet committed); see below.** Phase 2 closed on December 14, 2026 (Step 14): [closure record](phase-2-closure.md). Steps 13 and 14 are committed and pushed to branch `claude`.
+- **Phase 3 — Steps 1–8 complete, committed and pushed; see below.** Phase 2 closed on December 14, 2026 (Step 14): [closure record](phase-2-closure.md). Steps 13 and 14 are committed and pushed to branch `claude`.
   - Step 14 wrote the closure record, checked P2-14d (**56 of 56**), reconciled the plan, checklist, automated map, README, loose ends and AGENTS, and corrected two stale in-app Help statements (Help regenerated with `scripts/generate-help-guide.py`). No other application code changed.
   - The five empty Step 13 directories on tsnode1 (`/var/lib/kplatform-phase2/`) were removed by Thomas on December 14, 2026.
   - Phase 3: the [Phase 3 completion plan](phase-3-completion-plan.md) (12 steps: SSH machines, trust, credentials, inspection, discovery, provider connections, Local Docker, recovery, live validation, closure; Proxmox and cloud are future development). **Step 1 complete** (December 15): the [Phase 3 acceptance checklist](phase-3-acceptance-checklist.md) defines 48 criteria.
