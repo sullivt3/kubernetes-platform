@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -104,6 +105,10 @@ class DiscoveredMachine(BaseModel):
     # Machines the provider can resolve to an SSH-ready guest (not templates, not cloud
     # instances discovered read-only).
     importable: bool = True
+    # Carries the platform's ownership marker (a label or tag set when the platform created
+    # it). Only marked machines can be powered, reconfigured or destroyed after an import;
+    # an unmarked one can only be inspected and used over SSH.
+    managed: bool = False
 
 
 class MachineSpecRequest(BaseModel):
@@ -169,3 +174,14 @@ class ConnectionCheckResult(BaseModel):
     ok: bool
     message: str
     details: dict[str, str] = Field(default_factory=dict)
+
+
+class ConnectionSummary(BaseModel):
+    """Where a connection points and how the platform verifies it (no secrets)."""
+
+    endpoint: str | None
+    # system_trust: HTTPS checked against the system CA store; ca_bundle: against a supplied
+    # CA; pinned: against a SHA-256 certificate fingerprint; not_verified: TLS is not checked;
+    # local_socket: a local Docker socket, no network TLS; not_applicable: no endpoint.
+    tls_mode: Literal["system_trust", "ca_bundle", "pinned", "not_verified", "local_socket", "not_applicable"]
+    tls_detail: str | None = None

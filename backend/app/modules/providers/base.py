@@ -30,6 +30,7 @@ from app.modules.credentials.models import CredentialKind
 from app.modules.infrastructure.host_access import HostEndpoint
 from app.modules.providers.types import (
     ConnectionCheckResult,
+    ConnectionSummary,
     DiscoveredMachine,
     HardwareSpec,
     ImplementationStatus,
@@ -84,6 +85,19 @@ class InfrastructureProvider(ABC):
     config_model: ClassVar[type[BaseModel]] = EmptyConfig
     credential_kinds: ClassVar[frozenset[CredentialKind]] = frozenset()
     credential_required: ClassVar[bool] = True
+    # Configuration fields that point a connection at a different endpoint, account or
+    # project. While a connection owns machines, changing one is refused: its machines
+    # live behind the old value.
+    identity_fields: ClassVar[tuple[str, ...]] = ()
+    # Keys of ``ConnectionCheckResult.details`` that name what validation actually reached
+    # (an account, a project, a Docker engine). A credential swap can change them without
+    # any configuration change, so they are recorded and compared on every validation.
+    identity_details: ClassVar[tuple[str, ...]] = ()
+
+    @classmethod
+    def connection_summary(cls, config: BaseModel) -> ConnectionSummary:
+        """Where a connection points and how its TLS is verified, for display."""
+        return ConnectionSummary(endpoint=None, tls_mode="not_applicable", tls_detail=None)
 
     def __init__(self, config: BaseModel, credential: bytes | None) -> None:
         self.config = config

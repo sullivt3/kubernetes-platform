@@ -25,6 +25,17 @@ class ConnectionStatus(StrEnum):
     ERROR = "error"
 
 
+class ValidationFailure(StrEnum):
+    """Why a provider connection's validation failed (``ProviderConnection.status_code``)."""
+
+    AUTH_FAILED = "auth_failed"  # the provider refused the credential or its permissions
+    TLS_FAILED = "tls_failed"  # the endpoint's certificate did not verify (CA or pin)
+    UNREACHABLE = "unreachable"  # no answer: address, port, DNS, firewall or proxy
+    REJECTED = "rejected"  # reached and authenticated, but not usable (node offline, bad template...)
+    IDENTITY_CHANGED = "identity_changed"  # now reaches another account/project/engine than its machines
+    FAILED = "failed"  # any other provider error
+
+
 class ProviderConnection(UUIDPrimaryKey, Timestamps, OrganizationScoped, Base):
     """A configured instance of an infrastructure provider (e.g. "Proxmox lab", "AWS us-east-1")."""
 
@@ -39,7 +50,12 @@ class ProviderConnection(UUIDPrimaryKey, Timestamps, OrganizationScoped, Base):
     credential_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("credentials.id", ondelete="RESTRICT"))
     status: Mapped[ConnectionStatus] = mapped_column(str_enum(ConnectionStatus), default=ConnectionStatus.UNKNOWN)
     status_message: Mapped[str | None] = mapped_column(Text)
+    # Why the last validation failed (ValidationFailure); NULL when it passed or never ran.
+    status_code: Mapped[str | None] = mapped_column(String(32))
     last_validated_at: Mapped[datetime | None]
+    # What the last successful validation reached (provider ``identity_details``), compared on
+    # every later validation while the connection owns machines.
+    validated_identity: Mapped[JsonDict | None]
 
 
 class MachineLifecycleState(StrEnum):

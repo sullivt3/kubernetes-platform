@@ -42,11 +42,24 @@ from app.modules.providers.base import InfrastructureProvider
 from app.modules.providers.registry import provider_registry
 from app.modules.providers.types import ImplementationStatus, PowerAction, ProviderCapability, ProviderType
 from app.orchestration.models import ACTIVE_STATUSES as ACTIVE_OPERATION_STATUSES
-from app.orchestration.models import Operation
+from app.orchestration.models import Operation, OperationStatus
 from app.orchestration.service import OperationService
 
 CONNECTION_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,126}[A-Za-z0-9)]$")
 MAX_BATCH = 20
+
+
+def _not_owned(machine: Machine, action: str) -> ConflictError:
+    return ConflictError(
+        f"{machine.name} does not carry the platform's ownership marker (it was not created by the platform), "
+        f"so it cannot be {action} from here. It can still be inspected and used over SSH.",
+        details={"reason": "not_platform_owned"},
+    )
+
+
+def _names(machines: list[Machine], limit: int = 5) -> str:
+    shown = ", ".join(m.name for m in machines[:limit])
+    return shown + (f" and {len(machines) - limit} more" if len(machines) > limit else "")
 
 
 class ProviderConnectionService:
@@ -76,6 +89,67 @@ class ProviderConnectionService:
         return int(
             self.session.scalar(select(func.count()).where(Machine.provider_connection_id == connection_id)) or 0
         )
+
+    def credential(self, connection: ProviderConnection) -> Credential | None:
+        """The connection's credential record (for its name and kind; the value stays sealed)."""
+        return self.session.get(Credential, connection.credential_id) if connection.credential_id else None
+
+    def owned_machines(self, connection_id: uuid.UUID) -> list[Machine]:
+        """The machines that belong to a connection, by name."""
+        return list(
+            self.session.scalars(
+                select(Machine).where(Machine.provider_connection_id == connection_id).order_by(Machine.name)
+            )
+        )
+
+    def latest_validations(self, principal: Principal, connection_ids: list[uuid.UUID]) -> dict[uuid.UUID, Operation]:
+        """The most recent ``provider.validate`` operation of each connection."""
+        if not connection_ids:
+            return {}
+        ranked = (
+            select(
+                Operation.id,
+                func.row_number()
+                .over(partition_by=Operation.target_id, order_by=Operation.created_at.desc())
+                .label("rank"),
+            )
+            .where(
+                Operation.organization_id == principal.organization_id,
+                Operation.type == wf.PROVIDER_VALIDATE,
+                Operation.target_type == "provider_connection",
+                Operation.target_id.in_([str(i) for i in connection_ids]),
+            )
+            .subquery()
+        )
+        rows = self.session.scalars(
+            select(Operation).join(ranked, ranked.c.id == Operation.id).where(ranked.c.rank == 1)
+        )
+        return {uuid.UUID(str(op.target_id)): op for op in rows}
+
+    def _refuse_if_busy(self, principal: Principal, connection: ProviderConnection, action: str) -> None:
+        """Refuse while an operation runs on the connection, naming the operation."""
+        busy = self.session.scalars(
+            select(Operation)
+            .where(
+                Operation.organization_id == principal.organization_id,
+                Operation.status.in_(ACTIVE_OPERATION_STATUSES),
+                Operation.target_type == "provider_connection",
+                Operation.target_id == str(connection.id),
+            )
+            .order_by(Operation.created_at)
+            .limit(1)
+        ).first()
+        if busy is not None:
+            raise ConflictError(
+                f'Cannot {action} while "{busy.title}" is {busy.status.value}. '
+                "Wait for it to finish, or cancel it, then try again.",
+                details={
+                    "reason": "operation_in_progress",
+                    "operation_id": str(busy.id),
+                    "operation_title": busy.title,
+                    "operation_status": busy.status.value,
+                },
+            )
 
     def _provider_class(self, provider_type: ProviderType) -> type[InfrastructureProvider]:
         cls = provider_registry.get_class(provider_type)
@@ -159,18 +233,48 @@ class ProviderConnectionService:
         credential_id: uuid.UUID | None,
         clear_credential: bool = False,
     ) -> tuple[ProviderConnection, Operation]:
+        """Change a connection's configuration or credential, then validate it again.
+
+        An identity field (the provider's ``identity_fields``: endpoint, account, project...)
+        cannot change while the connection owns machines, because they live behind the old
+        value. Without machines the change is allowed; the recorded identity is reset and the
+        connection is unusable for provisioning until the new validation passes.
+        """
         connection = self.get(principal, connection_id)
         cls = self._provider_class(connection.provider_type)
+        self._refuse_if_busy(principal, connection, "change it")
         changed: list[str] = []
+        identity: dict[str, dict[str, Any]] = {}
         if config is not None:
-            validated = provider_registry.validate_config(connection.provider_type, config)
-            connection.config = validated.model_dump(mode="json", exclude_none=True)
-            changed.append("config")
+            new_config = provider_registry.validate_config(connection.provider_type, config).model_dump(
+                mode="json", exclude_none=True
+            )
+            old_config = connection.config or {}
+            changed = sorted(k for k in {*old_config, *new_config} if old_config.get(k) != new_config.get(k))
+            identity = {
+                k: {"from": old_config.get(k), "to": new_config.get(k)} for k in cls.identity_fields if k in changed
+            }
+            if identity:
+                machines = self.owned_machines(connection.id)
+                if machines:
+                    raise ConflictError(
+                        f"Cannot change {', '.join(identity)} while {len(machines)} machine(s) belong to "
+                        f"'{connection.name}' ({_names(machines)}): they live behind the current value. "
+                        "Create a separate connection for the new one, or destroy or remove the machines first.",
+                        details={
+                            "reason": "identity_change",
+                            "fields": sorted(identity),
+                            "machines": [m.name for m in machines],
+                        },
+                    )
+                connection.validated_identity = None
+            connection.config = new_config
         if credential_id is not None or clear_credential:
             credential = self._check_credential(principal, cls, None if clear_credential else credential_id)
+            if credential_id != connection.credential_id or clear_credential:
+                changed.append("credential")
             connection.credential_id = credential.id if credential else None
-            changed.append("credential")
-        connection.status = ConnectionStatus.UNKNOWN
+        connection.status, connection.status_code = ConnectionStatus.UNKNOWN, None
         audit.record(
             self.session,
             principal=principal,
@@ -178,7 +282,8 @@ class ProviderConnectionService:
             resource_type="provider_connection",
             resource_id=connection.id,
             resource_name=connection.name,
-            details={"changed": changed},
+            # Configuration is non-secret; identity values are kept so the change can be traced.
+            details={"changed": changed, "identity": identity},
         )
         self.session.commit()
         operation = self.validate(principal, connection.id)
@@ -188,13 +293,20 @@ class ProviderConnectionService:
         connection = self.get(principal, connection_id)
         if connection.provider_type is ProviderType.SSH:
             raise ConflictError("The built-in SSH connection is managed by the platform")
+        machines = self.owned_machines(connection.id)
+        if machines:
+            raise ConflictError(
+                f"{len(machines)} machine(s) still belong to '{connection.name}' ({_names(machines)}). "
+                "Destroy them (platform-created machines) or remove them from the inventory first; "
+                "deleting the connection would leave them without a way to reach the provider.",
+                details={"reason": "machines_exist", "machines": [m.name for m in machines]},
+            )
+        self._refuse_if_busy(principal, connection, "delete it")
         if confirm != connection.name:
             raise ConfirmationRequiredError(
                 "Deleting a provider connection cannot be undone. Repeat its name to confirm.",
                 details={"expected_confirmation": connection.name},
             )
-        if self.machine_count(connection.id):
-            raise ConflictError("Machines still belong to this connection; destroy or remove them first")
         audit.record(
             self.session,
             principal=principal,
@@ -271,7 +383,16 @@ class ProviderConnectionService:
         cls = self._provider_class(connection.provider_type)
         self._require(cls, ProviderCapability.PROVISION)
         if connection.status is ConnectionStatus.ERROR:
-            raise ConflictError(f"Connection '{connection.name}' failed validation: {connection.status_message}")
+            raise ConflictError(
+                f"Connection '{connection.name}' failed validation: {connection.status_message}",
+                details={"reason": "not_validated", "status_code": connection.status_code},
+            )
+        if connection.status is not ConnectionStatus.CONNECTED:
+            raise ConflictError(
+                f"Connection '{connection.name}' has not passed validation since it was created or changed. "
+                "Validate it, then provision.",
+                details={"reason": "not_validated", "status_code": None},
+            )
         if not names or len(names) > MAX_BATCH:
             raise ValidationFailedError(f"Provision between 1 and {MAX_BATCH} machines at a time")
         if len(set(names)) != len(names):
@@ -381,6 +502,7 @@ class ProviderConnectionService:
             )
         ):
             raise ConflictError(f"{external_id} is already in the inventory")
+        found = self._discovered(principal, connection, external_id)
         metadata: dict[str, Any] = {}
         if kube_api_host and kube_api_port:
             metadata = {"kube_api_host": kube_api_host, "kube_api_port": str(kube_api_port)}
@@ -394,9 +516,10 @@ class ProviderConnectionService:
             ssh_port=port,
             ssh_username=username or credential.public_metadata.get("username") or "platform",
             access_credential_id=credential.id,
-            # Only containers created with the platform's marker can be destroyed later;
-            # the provider re-checks the marker before deleting anything.
-            provisioned=connection.provider_type is ProviderType.LOCAL,
+            # Lifecycle control (power, network, destroy) only for a machine that carried the
+            # platform's ownership marker in the discovery result; the provider re-checks the
+            # marker before deleting anything. Anything else is only inspected and used over SSH.
+            provisioned=bool(found.get("managed")),
             provider_metadata=metadata,
         )
         self.session.add(machine)
@@ -408,13 +531,59 @@ class ProviderConnectionService:
             resource_type="machine",
             resource_id=machine.id,
             resource_name=name,
-            details={"connection": connection.name, "external_id": external_id, "address": f"{host}:{port}"},
+            details={
+                "connection": connection.name,
+                "external_id": external_id,
+                "address": f"{host}:{port}",
+                "ownership_marker": bool(found.get("managed")),
+                "discovery_operation_id": found["operation_id"],
+            },
         )
         self.session.commit()
         operation = self.operations.submit(
             principal, MACHINE_INSPECT, {"machine_id": str(machine.id), "machine_name": name}
         )
         return machine, operation
+
+    def _discovered(self, principal: Principal, connection: ProviderConnection, external_id: str) -> dict[str, Any]:
+        """The machine's entry in the connection's latest discovery, checked before an import.
+
+        Import takes what it trusts (the machine exists, can be imported, and whether it carries
+        the platform's ownership marker) from the server's own discovery result, never from the
+        request. A discovery made before the connection's identity last changed does not count.
+        """
+        latest = self.session.scalars(
+            select(Operation)
+            .where(
+                Operation.organization_id == principal.organization_id,
+                Operation.type == wf.PROVIDER_DISCOVER,
+                Operation.target_type == "provider_connection",
+                Operation.target_id == str(connection.id),
+                Operation.status == OperationStatus.SUCCEEDED,
+            )
+            .order_by(Operation.created_at.desc())
+            .limit(1)
+        ).first()
+        identity = wf.configured_identity(connection)
+        result = (latest.result or {}) if latest else {}
+        if latest is None or result.get("identity", identity) != identity:
+            raise ConflictError(
+                f"Discover machines on '{connection.name}' first: an import uses the latest discovery result"
+                + (" made with the connection's current endpoint and account." if latest else "."),
+                details={"reason": "not_discovered"},
+            )
+        entry = next((m for m in result.get("machines", []) if m.get("external_id") == external_id), None)
+        if entry is None:
+            raise ConflictError(
+                f"{external_id} was not in the latest discovery of '{connection.name}'. Discover again, then import.",
+                details={"reason": "not_discovered", "operation_id": str(latest.id)},
+            )
+        if not entry.get("importable", True):
+            raise ConflictError(
+                f"{external_id} cannot be imported (for example a template or a read-only cloud instance)",
+                details={"reason": "not_importable"},
+            )
+        return {**entry, "operation_id": str(latest.id)}
 
     def _managed_machine(self, principal: Principal, machine_id: uuid.UUID) -> tuple[Machine, ProviderConnection]:
         machine = MachineService(self.session, self.operations).get(principal, machine_id)
@@ -428,6 +597,8 @@ class ProviderConnectionService:
         machine, connection = self._managed_machine(principal, machine_id)
         cls = provider_registry.get_class(connection.provider_type)
         self._require(cls, ProviderCapability.POWER)
+        if not machine.provisioned:
+            raise _not_owned(machine, "powered on, off or restarted")
         if machine.external_id.startswith(wf.PENDING_PREFIX):
             raise ConflictError("The machine has not been created yet")
         cluster, _role = MachineService(self.session, self.operations).assignment(machine.id)
@@ -463,8 +634,10 @@ class ProviderConnectionService:
     ) -> Operation:
         machine, connection = self._managed_machine(principal, machine_id)
         self._require(provider_registry.get_class(connection.provider_type), ProviderCapability.NETWORK)
-        if not machine.provisioned or machine.external_id.startswith(wf.PENDING_PREFIX):
-            raise ConflictError("Network changes require a platform-provisioned machine")
+        if not machine.provisioned:
+            raise _not_owned(machine, "reconfigured")
+        if machine.external_id.startswith(wf.PENDING_PREFIX):
+            raise ConflictError("The machine has not been created yet")
         if confirm != machine.name:
             raise ConfirmationRequiredError(
                 "Network changes may interrupt SSH and cluster traffic. Repeat the machine name to confirm.",

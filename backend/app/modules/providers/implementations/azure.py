@@ -26,6 +26,7 @@ from app.modules.providers.implementations.cloud_actions import CloudMachineActi
 from app.modules.providers.implementations.managed_actions import ManagedClusterActions
 from app.modules.providers.types import (
     ConnectionCheckResult,
+    ConnectionSummary,
     DiscoveredMachine,
     HardwareSpec,
     ImplementationStatus,
@@ -93,6 +94,18 @@ class AzureProvider(CloudMachineActions, ManagedClusterActions, InfrastructurePr
     implementation_status = ImplementationStatus.PREVIEW
     config_model = AzureConfig
     credential_kinds = frozenset({CredentialKind.AZURE_SERVICE_PRINCIPAL})
+    # VMs live in one subscription (and resource group) of one tenant. Another service
+    # principal (client_id) in the same scope is a rotation, not an identity change.
+    identity_fields = ("tenant_id", "subscription_id", "resource_group")
+
+    @classmethod
+    def connection_summary(cls, config: BaseModel) -> ConnectionSummary:
+        cfg: AzureConfig = config  # type: ignore[assignment]
+        group = f", resource group {cfg.resource_group}" if cfg.resource_group else ""
+        return ConnectionSummary(
+            endpoint=f"Azure subscription {cfg.subscription_id}{group} (management.azure.com)",
+            tls_mode="system_trust",
+        )
 
     def __init__(self, config: BaseModel, credential: bytes | None) -> None:
         super().__init__(config, credential)
@@ -366,6 +379,7 @@ class AzureProvider(CloudMachineActions, ManagedClusterActions, InfrastructurePr
                         else "",
                     },
                     importable=False,
+                    managed=(vm.get("tags") or {}).get("kubernetes-platform-managed") == "true",
                 )
             )
         return machines

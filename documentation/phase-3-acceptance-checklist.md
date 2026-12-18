@@ -3,7 +3,7 @@
 **Established:** December 15, 2026, against baseline `ac7c813` and the
 [Phase 3 completion plan](phase-3-completion-plan.md).
 **Step 1: complete — acceptance contract, evidence ownership and live gates documented.**
-**Steps 2–12: unstarted. Phase 3 functional acceptance is open.**
+**Steps 2–8: complete (32 of 48 criteria verified); Steps 9–12 unstarted. Phase 3 functional acceptance is open.**
 
 Thomas authorized Step 1. This step read source and tests and made one read-only query of the
 platform database (the worker1 preflight below). It did not implement application behavior, run
@@ -32,7 +32,7 @@ their code, simulator tests and **preview** label, and they have no criteria her
 | P3-05 Connectivity health | [Health](../backend/app/modules/infrastructure/health.py); `test_machine_health.py`, `test_phase3_connectivity.py` | Done in Step 6 (result source, separate node fact, bounded and measured probing with a 200-machine fixture fleet) |
 | P3-06 Address change and removal | [Machine service](../backend/app/modules/infrastructure/service.py); `test_machine_addresses.py`, `test_phase3_connectivity.py` | Done in Step 6 (refusals name the reason, record-only removal stated and tested, actions on the machine page) |
 | P3-07 Network discovery | [Discovery](../backend/app/modules/infrastructure/discovery.py), [discovery UI](../frontend/features/infrastructure/discovery.tsx); `test_infrastructure_providers.py`, `test_provisioning_api.py` | Done in Step 7 (every target's outcome, inventory matches, partial and cancellable scans, published bounds, per-user limit, fuller audit); `test_phase3_discovery.py` |
-| P3-08 Provider connections | [Connection service](../backend/app/modules/infrastructure/connections.py), [connections UI](../frontend/features/infrastructure/connections.tsx) | Step 8: delete of a connection that owns machines is **already refused**; missing are validation age, identity-changing update rules and a usage view |
+| P3-08 Provider connections | [Connection service](../backend/app/modules/infrastructure/connections.py), [connections UI](../frontend/features/infrastructure/connections.tsx) | Done in Step 8 (credential, endpoint, TLS mode, latest validation and owned machines shown; classified, secret-free failures; identity fields and validated identity guarded; imports checked against discovery and its ownership marker); `test_phase3_connections.py` |
 | P3-09 Local Docker | [Local provider](../backend/app/modules/providers/implementations/local.py); `test_infrastructure_providers.py` (fake engine) | Step 9: restart recovery, conflict and full-disk paths, cleanup reporting, host requirements |
 | P3-10 Operations and recovery | [Provider workflows](../backend/app/modules/infrastructure/provider_workflows.py), [machine workflows](../backend/app/modules/infrastructure/workflows.py) | Step 10: exclusivity, retry identity, cancellation and crash recovery checked for every operation type |
 | P3-11 Authorization and tenancy | [Role policy](../backend/app/modules/organizations/policy.py), service organization filters | Steps 2–11: no route-wide test for Phase 3 routes yet; Step 2 tests machine tenancy (see "Tenancy") |
@@ -164,10 +164,10 @@ There are twelve groups of four criteria: **48 criteria in total**. **28 are ver
 
 ### P3-08 Provider connections — Step 8
 
-- [ ] **08a:** Each connection shows its provider, status (including preview), credential, endpoint, TLS mode, last validation time and result, and the machines it owns.
-- [ ] **08b:** Validation errors are clear and contain no secrets; validation is explicit and repeatable.
-- [ ] **08c:** An update that changes identity (endpoint, account, project) is refused or requires re-validation; delete stays refused while machines belong to the connection.
-- [ ] **08d:** Discovery and import from a connection never adopt resources without the platform's ownership marker.
+- [x] **08a:** Each connection shows its provider, status (including preview), credential, endpoint, TLS mode, last validation time and result, and the machines it owns.
+- [x] **08b:** Validation errors are clear and contain no secrets; validation is explicit and repeatable.
+- [x] **08c:** An update that changes identity (endpoint, account, project) is refused or requires re-validation; delete stays refused while machines belong to the connection.
+- [x] **08d:** Discovery and import from a connection never adopt resources without the platform's ownership marker.
 
 ### P3-09 Local Docker — Step 9
 
@@ -247,11 +247,13 @@ Consequences for the live run (scope authorized by Thomas on December 14, 2026):
 
 ## Closure boundary and next authorized work
 
-Steps 1–7 are complete and live. Step 3 added migration `0026`; Step 4 needs no migration,
+Steps 1–8 are complete and live. Step 3 added migration `0026`; Step 4 needs no migration,
 and a Level 1 drill on worker1 passed; Step 5 added migration `0027`, applied to the live
 database on December 17, 2026. Step 6 added migration `0028`, applied to the live
-database on December 17, 2026, with Thomas's approval. Step 7 needs no migration. The next proposed step is
-Step 8 (provider connections); **do not begin it without Thomas's instruction**.
+database on December 17, 2026, with Thomas's approval. Step 7 needs no migration. Step 8 added
+migration `0029`, applied to the live database on December 18, 2026, with Thomas's approval, and a
+Level 1 drill through the UI passed. The next proposed step is Step 9 (Local Docker); **do not
+begin it without Thomas's instruction**.
 Phases 1 and 2 stay closed under their contracts. Proxmox and cloud remain preview / future
 development, and production readiness gates stay separate.
 
@@ -1127,3 +1129,128 @@ drill):**
 - Confirmed live by Thomas: after re-inspection, worker1 and tsnode1 show "Existing Kubernetes"
   passing as nodes of `test-cluster`.
 - Stored checks change at a machine's next inspection.
+
+## Step 8 completion evidence — December 18, 2026
+
+**What a connection shows (08a):**
+- `GET /provider-connections` and `/{id}` now return, besides status and machine count:
+  - `credential`: `{id, name, kind}`, never the value;
+  - `endpoint`, `tls_mode` and `tls_detail`, from a summary each provider declares
+    (`connection_summary`): Local Docker names its socket and network (`local_socket`); Proxmox
+    its URL and node, with `pinned` (the fingerprint), `ca_bundle` or `system_trust` (a pin wins
+    over a CA, as in `http.py`); AWS, Azure and GCP their region, subscription or project
+    (`system_trust`); vSphere its server, `not_verified` when `verify_tls` is off;
+  - `validation`: the latest `provider.validate` run (operation, status, times);
+  - on `/{id}`, `machines`: those that belong to the connection, with whether each is
+    platform-created.
+- The list shows the provider and preview badge, credential, endpoint and TLS badge, and links
+  each connection to its own page. The page shows the validation (with the failure's
+  explanation), what it reached, the identity fields, access details, owned machines and the
+  provider's machines. The list row and the page share their actions (`useConnectionActions`);
+  the actions column is pinned to the right edge.
+- **Found and fixed:** any connection never validated showed a spinning "Validating". It now
+  shows "Validating" only while a validation operation runs, and "Not validated" otherwise; the
+  list polls only while a validation runs.
+- Tests: `test_a_connection_shows_provider_credential_endpoint_tls_validation_and_machines` and
+  `test_every_provider_summarizes_its_endpoint_and_tls_and_declares_real_identity_fields`.
+  Vitest: `connection-model.test.ts` (5 tests).
+
+**Validation errors (08b):**
+- A validation runs once and is never retried. A failure sets `status: error` and a
+  `status_code`: `auth_failed`, `tls_failed`, `unreachable`, `rejected` (reached and
+  authenticated but not usable, such as an offline node), `identity_changed` or `failed`. The UI
+  labels each and explains what to do. TLS failures are now a separate error
+  (`ProviderTlsError`), not "unreachable".
+- **Found and fixed:** an error that was not a provider error (a provider bug or unexpected
+  response) left the connection "unknown" with no explanation. It is now recorded as a failure.
+- The stored message, the operation's error and result, and its logs are scrubbed of the
+  credential. Tested with a provider that quotes the token in its error.
+- Tests: `test_validation_failures_say_why_and_never_contain_the_secret` (Proxmox: refused
+  token, offline node, TLS, unreachable, an echoed secret, five runs each its own operation) and
+  `test_cloud_validation_failures_are_explained` (Azure refused secret; AWS account recorded).
+
+**Identity, re-validation and delete (08c):**
+- Each provider declares `identity_fields`: Local Docker `docker_host`, `network`, `subnet`;
+  Proxmox `api_url`, `node`; AWS `region`, `assume_role_arn`; Azure `tenant_id`,
+  `subscription_id`, `resource_group`; GCP `project_id`; vSphere `server`, `datacenter`. A key
+  or token rotation (a new AWS access key ID, Proxmox token ID or Azure client) is not an
+  identity change.
+- While machines belong to the connection, a change to one is refused with 409
+  `identity_change`, naming the fields and machines. Without machines it is allowed, the recorded
+  identity starts over, and the connection is validated again. The audit record carries the
+  changed keys and the identity values before and after.
+- Validation records what it reached (`identity_details`: AWS `account`, GCP `project`, Local
+  Docker `engine_id`) in `validated_identity`. While machines exist, reaching another one (for
+  example after a credential swap) fails with `identity_changed` and keeps the recorded identity.
+- Provisioning needs a passing latest validation; before, only a failed one was refused.
+- Delete is refused while machines belong to the connection (naming up to five and the count)
+  and while an operation runs on it, before asking for the name.
+- The editor locks the identity fields while machines exist and announces an identity change
+  otherwise.
+- Migration `0029` adds `status_code` and `validated_identity` to `provider_connections`.
+- Tests: `test_identity_cannot_change_while_the_connection_owns_machines`,
+  `test_provisioning_needs_a_passing_validation`,
+  `test_validation_that_reaches_another_engine_or_account_does_not_adopt_it` and
+  `test_delete_is_refused_with_the_reason`.
+
+**Discovery and import never adopt (08d):**
+- Discovery reports `managed` (the platform's ownership marker) for every provider: the
+  Local Docker label, the Proxmox `kplatform` tag, the AWS and Azure tags, the GCP label and the
+  vSphere guest setting. Its result records the connection's identity fields.
+- An import must match the connection's latest successful discovery made with its current
+  identity (409 `not_discovered` otherwise). Whether the machine is platform-owned
+  (`provisioned`) comes from that result, never from the request.
+- **Found and fixed:** power and network changes did not check ownership, so an imported Proxmox
+  VM the platform never created could be powered on and off. They now need a platform-owned
+  machine (409 `not_platform_owned`); destroy already did. The machine menu offers power only
+  for those.
+- Tests: `test_import_uses_the_discovery_result_and_only_marked_machines_get_lifecycle_control`
+  and `test_a_discovery_from_before_an_identity_change_cannot_be_imported`;
+  `test_import_discovered_machine` now discovers first.
+
+**Checks:**
+- **Backend:** `test_phase3_connections.py`: 10 tests. **Full suite: 1707 passed** in 6 min 47 s
+  on the new Apple Silicon machine (1692 before, plus 5 tool-lock tests and the 10 new ones).
+  Ruff, format and Mypy clean.
+- **Frontend:** typecheck, lint, **166 Vitest tests**, and the image
+  `kplatform-test-ui:phase3-step8` (the same checks and the production build in Linux).
+- **Browser:** the new `scripts/check-phase3-connections.py` passed for platform-admin, operator
+  and viewer. The machines, credentials, inspection, connectivity and discovery checks passed
+  again on the same image; the machines check's connection fixture gained the new fields. The
+  first runs failed because macOS had not yet let `chrome-headless-shell` into the Documents
+  folder (see [setup on a new machine](setup-on-new-machine-requirements.md)).
+- **Local stack (rolled out with Thomas's approval):**
+  - Idle check: 0 active operations.
+  - Migration `0029` applied to the live database.
+  - The API and worker were restarted: pids 21086 and 21087 (beat 10446 unchanged). Readiness is
+    ok with the database at `0029`.
+  - :3000 now runs `kplatform-test-ui:phase3-step8`; `phase3-step7` is kept as the one backup
+    image. The Help check, the Phase 1 UI suite and the Step 8 check passed for all roles.
+
+**Level 1 live drill through the UI (authorized by Thomas; 34 checks, all passed):**
+- Run in the retained "Phase 3 live tests" organization with real Keycloak sign-ins
+  (platform-admin, a temporary operator and viewer); the database was only read.
+- **A, Local Docker on this Mac:** added in the UI with a socket that does not exist: "Not
+  reachable", with "Cannot reach the Docker daemon" and the explanation on its page. Edited in
+  the UI to Docker Desktop's socket (an identity field, allowed without machines, with the
+  editor's notice): connected, the reached engine ID equal to `docker info`, the change audited
+  from and to. Discovery on the connection's own network found nothing and recorded the identity
+  it ran with; no Docker container or network was created.
+- **B, Proxmox with a dummy token:** an endpoint answering without TLS (this Mac's UI port) gave
+  "Certificate not trusted"; the row showed the preview badge and the credential, and
+  "Provision (validate first)" disabled; the API refused provisioning (`not_validated`). After
+  an endpoint change to `192.0.2.10` (TEST-NET-1): "Not reachable". Each validation was its own
+  operation, and the dummy secret appeared in no response, operation, log or page.
+- **C:** the viewer saw the connections with no actions, and a write was refused (403). The
+  operator deleted both connections in the UI.
+- **Run 1** stopped at its first check: it assumed this Mac had no default Docker socket, but
+  docker-py reached Docker Desktop through it, so the connection validated. The drill was
+  corrected to use a socket path that does not exist; its cleanup and postflight were clean.
+- **Not covered live:** the identity guard while machines exist and the import rules need
+  machines, which this drill may not create; the automated tests cover them.
+- **Cleanup and postflight:** the connections, the credential and the temporary memberships are
+  gone (the organization keeps only its built-in SSH connection). The Default organization's
+  machines, credentials and connections, Docker's containers and networks, the cluster's nodes
+  (both Ready) and active pods are unchanged; 0 enabled schedules and 0 active operations.
+- Driver: `.tools/phase3-live/level1_step8.py`, with `level1_step8.json` and
+  `level1_step8-output.txt` (run 1: `level1_step8-run1*`), all gitignored.

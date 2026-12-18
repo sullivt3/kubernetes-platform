@@ -15,6 +15,7 @@ from app.modules.providers.base import InfrastructureProvider
 from app.modules.providers.http import ProviderApiError, ProviderUnreachableError
 from app.modules.providers.types import (
     ConnectionCheckResult,
+    ConnectionSummary,
     DiscoveredMachine,
     DiskInfo,
     HardwareSpec,
@@ -66,6 +67,17 @@ class VsphereProvider(InfrastructureProvider):
     implementation_status = ImplementationStatus.PREVIEW
     config_model = VsphereConfig
     credential_kinds = frozenset({CredentialKind.VSPHERE_PASSWORD})
+    # VMs live in one datacenter of one vCenter.
+    identity_fields = ("server", "datacenter")
+
+    @classmethod
+    def connection_summary(cls, config: BaseModel) -> ConnectionSummary:
+        cfg: VsphereConfig = config  # type: ignore[assignment]
+        return ConnectionSummary(
+            endpoint=f"{cfg.server} (datacenter {cfg.datacenter})",
+            tls_mode="system_trust" if cfg.verify_tls else "not_verified",
+            tls_detail=None if cfg.verify_tls else "verify_tls is off: the vCenter certificate is not checked",
+        )
 
     def __init__(self, config: BaseModel, credential: bytes | None) -> None:
         super().__init__(config, credential)
@@ -174,6 +186,7 @@ class VsphereProvider(InfrastructureProvider):
             addresses=addresses,
             hardware=self._hardware(vm),
             provider_metadata={"datacenter": self.cfg.datacenter, "guest_id": vm.config.guestId, "vm_moid": vm._moId},
+            managed={option.key: option.value for option in vm.config.extraConfig or []}.get(OWNER) == "true",
         )
 
     def validate_connection(self) -> ConnectionCheckResult:

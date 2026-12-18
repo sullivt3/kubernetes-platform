@@ -42,6 +42,12 @@ class ProviderUnreachableError(ProviderApiError):
     code = "provider_unreachable"
 
 
+class ProviderTlsError(ProviderUnreachableError):
+    """The endpoint answered, but its certificate did not verify (CA bundle, pin or system trust)."""
+
+    code = "provider_tls_failed"
+
+
 class ProviderAuthError(ProviderApiError):
     code = "provider_auth_failed"
 
@@ -111,7 +117,7 @@ def urllib3_transport(request: HttpRequest, tls: TlsPolicy) -> HttpResponse:
             request.method, request.url, body=request.body, headers=request.headers, preload_content=True
         )
     except urllib3.exceptions.SSLError as exc:
-        raise ProviderUnreachableError(f"TLS verification failed for {request.url.split('?')[0]}: {exc}") from exc
+        raise ProviderTlsError(f"TLS verification failed for {request.url.split('?')[0]}: {exc}") from exc
     except urllib3.exceptions.HTTPError as exc:
         raise ProviderUnreachableError(f"Cannot reach {request.url.split('?')[0]}: {exc}") from exc
     return HttpResponse(response.status, dict(response.headers), response.data)

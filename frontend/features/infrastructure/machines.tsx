@@ -966,7 +966,7 @@ export function useMachineActions({ onRemoved }: { onRemoved?: (machine: Machine
             <KeyRound /> Accept new host key…
           </DropdownMenuItem>
           {m.provisioned && can(m, "network") && <DropdownMenuItem onSelect={() => setNetworking(m)}>Configure network…</DropdownMenuItem>}
-          {can(m, "power") && !m.external_id.startsWith("pending:") && (
+          {m.provisioned && can(m, "power") && !m.external_id.startsWith("pending:") && (
             <>
               <DropdownMenuSeparator />
               {m.power_state !== "running" && (

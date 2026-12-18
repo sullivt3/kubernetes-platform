@@ -37,7 +37,7 @@ Support is capability-specific. Distinguish implemented behavior, simulator cove
 
 - **Frontend (`frontend/`):** Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4, shadcn/ui (Radix), TanStack Query, Lucide.
   - `app/` holds thin routes; `features/` holds feature UI; `components/` holds shared UI/layout/providers; `lib/api/` holds typed clients/hooks; `lib/navigation.ts` drives navigation and planned-feature pages.
-- **Backend (`backend/app/`):** Python 3.12+, FastAPI, Pydantic 2, SQLAlchemy 2, Alembic (`migrations/`, head `0028`), PostgreSQL 17.
+- **Backend (`backend/app/`):** Python 3.12+, FastAPI, Pydantic 2, SQLAlchemy 2, Alembic (`migrations/`, head `0029`), PostgreSQL 17.
   - Modular monolith: `main.py` wires routes/auth, `api/` holds HTTP/WebSocket endpoints, `core/` holds config/errors/principal/encrypted secret storage, and `modules/` holds domain modules (organizations/identity, credentials, auditing, providers, infrastructure, cluster lifecycle, Kubernetes access, workloads, Helm, GitOps, custom workflows, command center).
   - Networking/storage shares the Kubernetes/workload modules; do **not** create parallel modules merely to match a suggested directory tree.
 - **Orchestration (`backend/app/orchestration/`):** Celery 5 + Redis 7 with PostgreSQL-backed operations, steps, checkpoints, logs, and crash recovery. API, worker, and scheduler (`beat`) are separate process roles. SSE supplies live updates; WebSockets bridge pod/command terminals.

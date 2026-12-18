@@ -1,7 +1,7 @@
 # Phase 3 completion plan
 
 Recorded December 14, 2026, against baseline `6bbbe3a` (Phase 2 closed).
-**Status: Step 1 complete ([acceptance checklist](phase-3-acceptance-checklist.md), 48 criteria); Steps 2–12 unstarted.** Phases 1 and 2 remain closed within their
+**Status: Steps 1–8 complete ([acceptance checklist](phase-3-acceptance-checklist.md): 32 of 48 criteria verified); Steps 9–12 unstarted.** Phases 1 and 2 remain closed within their
 documented contracts ([Phase 1](phase-1-closure.md), [Phase 2](phase-2-closure.md)).
 Do not restart the project, replace the provider/host-execution architecture or begin
 Step 1 without Thomas's instruction. Each step needs its own authorization, as in Phase 2.
@@ -426,6 +426,48 @@ Primary source anchors:
    **Done when:** every provider's connection flow has tests for validate, update, delete
    guards and error explanations, and the UI makes preview status and validation age
    visible.
+
+   Completed December 18, 2026:
+   - Each connection shows its provider and preview badge, its credential (name and kind; the
+     value never reaches the browser), its endpoint and TLS mode (system CAs, supplied CA, pinned
+     certificate, not verified, local socket), its latest validation (time, result, linked
+     operation) and the machines it owns. Each provider declares its own endpoint and TLS summary.
+     Connections have their own page (`/infrastructure/providers/connections/<id>`) with the same
+     actions as the list row, and the actions column is pinned.
+   - The status says what is true: Validating only while a validation operation runs (it used to
+     spin for any connection never validated), Not validated, Connected, or the failure's reason.
+   - Validation runs once per request and is never retried. A failure is classified (credential
+     refused, certificate not trusted, not reachable, not usable, different account or engine,
+     other), stored as `status_code` with a message scrubbed of the credential, and explained in
+     the UI. An unexpected provider error is recorded as a failure instead of leaving the
+     connection unvalidated. TLS failures are now told apart from unreachable endpoints
+     (`ProviderTlsError`).
+   - Each provider declares its identity fields (Local Docker: socket, network, subnet; Proxmox:
+     endpoint, node; AWS: region, role; Azure: tenant, subscription, resource group; GCP:
+     project; vSphere: server, datacenter). Changing one is refused while machines belong to the
+     connection, naming them; without machines it is allowed and validated again. Rotating a key
+     or token is not an identity change. Validation also records what it reached (AWS account,
+     GCP project, Docker engine ID) and fails with `identity_changed`, keeping the recorded
+     identity, when a credential swap reaches another one while machines exist. The editor locks
+     these fields while machines exist and announces a change otherwise.
+   - Provisioning needs a connection whose latest validation passed (it used to be refused only
+     after a failure). Delete is refused while machines belong to the connection, naming them,
+     and while an operation runs on it, before the name confirmation.
+   - Discovery reports each machine's ownership marker for every provider and records the
+     connection's identity. An import must match the latest discovery made with the current
+     identity, and takes the marker from it, never from the request. Only a marked machine gets
+     power, network and destroy; an unmarked one is inspected and used over SSH. (Before, an
+     imported Proxmox VM without the marker could be powered on and off.)
+
+   Migration `0029` (`status_code`, `validated_identity` on provider connections), applied to the
+   live database with Thomas's approval, and rolled out live (API, worker and UI; beat unchanged)
+   after an idle check. A Level 1 drill through the UI passed 34 checks: Local Docker on this
+   Mac's real Docker (an unreachable socket explained, then the real socket, its engine ID
+   recorded, discovery finding nothing and creating nothing), Proxmox with a dummy token (a real
+   TLS failure, then an unreachable endpoint, provisioning refused, the secret in no page or
+   log), viewer read-only, deletes in the UI. The identity guard with machines and import
+   adoption are covered by the automated suite only. See the
+   [Step 8 evidence](phase-3-acceptance-checklist.md#step-8-completion-evidence--december-18-2026).
 
 9. **Harden the Local Docker provider**
 

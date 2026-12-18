@@ -1,4 +1,4 @@
-# Working requirements: environment, process and rules
+# Setting up on a new machine: environment, process and rules
 
 This is for whoever picks up the project on a new machine (a person or an AI coding agent). It
 lists what to read first, how the local stack and tests run, and the order work is done and
@@ -47,6 +47,63 @@ is `native` (`npm` on the host).
 The live hosts are reached over SSH from the API and worker: **worker1** (worker) and **tsnode1**
 (control plane), nodes of the platform-managed cluster **`test-cluster`**. The new machine must reach
 them on port 22. Their host keys are pinned in the database, so a copied database keeps trusting them.
+
+### What the move took (December 18, 2026, Intel Mac → Apple Silicon Mac)
+
+The private files came over as a migration bundle (`env/`, `database/kplatform-live.dump`, `tools/`,
+private documentation and Claude's memory notes) with its own `RESTORE.md`. In order:
+
+1. **Clone** the repository and `git checkout claude`. If the bundle is unpacked inside the checkout,
+   add its folder to `.git/info/exclude` first so none of its secrets can be committed; delete it
+   once the restore is verified.
+2. **Put the private files in place:** `backend/.env`, `.env.test-services` and `frontend/.env.local`
+   (then `chmod 600`), `.tools/`, `documentation/sales-pitch.txt` and `documentation/tutorial-videos/`.
+   Add `documentation/sales-pitch.txt` to `.git/info/exclude`.
+3. **Fix absolute paths.** `backend/.env` names the old checkout in `BACKUP_DIRECTORY`,
+   `BACKUP_IDENTITY_FILE`, `RECOVERY_KEY_DIRECTORY`, `OBSERVABILITY_DIRECTORY` and
+   `OBSERVABILITY_IDENTITY_FILE`; change only the leading folder, never `SECRET_ENCRYPTION_KEYS`.
+   Some drill scripts also hard-code the old checkout and the old user's `~/.docker/bin/kubectl`
+   (`.tools/fedora-recovery-drill/setup.py`, `.tools/observability/*.py`,
+   `.tools/loki-validation/fixture.py`); find them with `grep -rlI <old path> .tools`. The JSON run
+   records under `.tools/` also mention the old paths; leave them, they are history.
+4. **Docker.** Start Docker Desktop. Its command-line tools are not on a zsh PATH by default; with
+   `/Applications/Docker.app/Contents/Resources/bin` missing from PATH, `docker build` fails with
+   "docker-credential-desktop: executable file not found". `scripts/dev-env.sh` adds it.
+5. **Services:** `bash scripts/test-services.sh --profile notifications up -d --wait`. The
+   `notifications` profile adds Mailpit, which the live configuration uses
+   (`NOTIFICATION_ALLOW_TEST_SMTP`).
+6. **Restore the live database** into the fresh PostgreSQL container:
+   `docker exec -i kplatform-test-postgres-1 pg_restore -U kplatform -d kplatform --clean --if-exists --no-owner < kplatform-live.dump`.
+   Check `select version_num from alembic_version` (it must match the code's head; do not run
+   `alembic upgrade` on a restore), and that no operation is in an active state before starting the
+   worker, which would otherwise resume it.
+7. **Tooling:** `bash scripts/install-tools.sh --with-deps` (Homebrew must be present on macOS for
+   the PostgreSQL 17 client). The old machine's `.tools` binaries were Intel builds and are not
+   reused. The exact versions matter: GitOps rendering and the Helm runtime accept only Helm 4.3.2 and
+   kubectl 1.37.2, and age must stay on 1.3.x (see `scripts/tools.lock`). With other versions the
+   backend suite fails 8 tests (GitOps rendering and the backup recovery drill).
+8. **Use bash for `dev-env.sh`.** It relies on `BASH_SOURCE`; sourced from zsh (the macOS default
+   shell) it silently leaves PATH unchanged. Use `bash -c 'source scripts/dev-env.sh && …'`.
+9. **Rebuild the UI image** and start it (section 3). Its build also runs the frontend checks.
+10. **Start the API, worker and beat** (section 3). Rename the copied `.tools/command-recovery/*.log`
+    first if you want fresh logs, and write the new process IDs to
+    `.tools/notifications-validation/local-pids.json` and `STATUS.md`.
+11. **Check:** readiness returns 200, sign in at `http://localhost:3000`, stored credentials decrypt
+    (unseal each credential with the app's secret store; print only success and length), and
+    worker1 and tsnode1 become reachable. On the first monitor cycles both showed unreachable and
+    even ping failed with "No route to host" while the new machine's network settled; they turned
+    reachable within a minute without any change.
+12. **Allow the browsers into the Documents folder.** The checkout (and so
+    `.tools/playwright-browsers`) is under `~/Documents`, which macOS protects. Until
+    `chrome-headless-shell` was given access, every browser check failed with
+    `TargetClosedError: Target page, context or browser has been closed` (no console error, no crash
+    event). Grant it when macOS asks, or in System Settings → Privacy & Security → Files and Folders,
+    or keep the checkout outside Documents.
+13. **Claude's memory notes** (optional): copy them to
+    `~/.claude/projects/<folder key of the directory Claude Code starts in>/memory/`.
+14. **Pushing** needs GitHub credentials on the new machine (for example `brew install gh`,
+    `gh auth login`, `gh auth setup-git`).
+15. **Run the full backend suite** once to confirm the machine (section 4).
 
 ---
 
@@ -103,7 +160,7 @@ source ../scripts/dev-env.sh
 ruff check app tests
 ruff format --check app tests
 mypy app
-pytest -p no:cacheprovider -q            # full suite, about 1,700 tests, 32 to 40 minutes
+pytest -p no:cacheprovider -q            # full suite, about 1,700 tests: 32 to 40 minutes on the Intel Mac, about 7 on Apple Silicon
 pytest -q tests/test_phase3_discovery.py # one file while developing
 ```
 

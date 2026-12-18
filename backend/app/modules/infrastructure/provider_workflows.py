@@ -20,10 +20,11 @@ from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import BaseModel, Field
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.errors import PlatformError
 from app.modules.credentials.models import Credential, CredentialKind
 from app.modules.credentials.service import CredentialService
 from app.modules.infrastructure import discovery
@@ -34,13 +35,15 @@ from app.modules.infrastructure.models import (
     MachineLifecycleState,
     PowerState,
     ProviderConnection,
+    ValidationFailure,
 )
 from app.modules.infrastructure.ssh import load_private_key
 from app.modules.infrastructure.workflows import step_connect, step_inspect
 from app.modules.providers.base import InfrastructureProvider
-from app.modules.providers.http import ProviderApiError, ProviderUnreachableError
+from app.modules.providers.http import ProviderApiError, ProviderAuthError, ProviderTlsError, ProviderUnreachableError
 from app.modules.providers.registry import provider_registry
 from app.modules.providers.types import (
+    ConnectionCheckResult,
     DiscoveredMachine,
     MachineRef,
     MachineSpecRequest,
@@ -151,31 +154,102 @@ class ConnectionParams(BaseModel):
     connection_name: str
 
 
+def configured_identity(connection: ProviderConnection) -> dict[str, Any]:
+    """The connection's identity fields (endpoint, account, project...) as configured."""
+    fields = provider_registry.get_class(connection.provider_type).identity_fields
+    return {key: (connection.config or {}).get(key) for key in fields}
+
+
+def classify_failure(exc: BaseException) -> ValidationFailure:
+    """Why a provider call failed, for the connection's status code and the UI's explanation."""
+    if isinstance(exc, ProviderTlsError):
+        return ValidationFailure.TLS_FAILED
+    if isinstance(exc, ProviderUnreachableError):
+        return ValidationFailure.UNREACHABLE
+    if isinstance(exc, ProviderAuthError):
+        return ValidationFailure.AUTH_FAILED
+    return ValidationFailure.FAILED
+
+
+def identity_change(previous: dict[str, Any] | None, reached: dict[str, str]) -> dict[str, tuple[str, str]]:
+    """The identity values validation reached that differ from the recorded ones."""
+    previous = previous or {}
+    return {
+        key: (str(previous[key]), value) for key, value in reached.items() if previous.get(key) not in (None, value)
+    }
+
+
 def step_validate(ctx: StepContext) -> dict[str, Any]:
+    """Validate once and record the outcome; never retried, so each run is one explicit check.
+
+    The status message is scrubbed of the credential (a provider may quote the request). When
+    validation reaches a different account, project or engine than the one recorded while the
+    connection owns machines, the connection is marked failed instead of adopting it.
+    """
     p: ConnectionParams = ctx.params  # type: ignore[assignment]
-    error: str | None = None
-    try:
-        with provider_for(ctx, p.connection_id) as provider:
-            result = provider.validate_connection()
-    except (StepFailedError, RetryableStepError) as exc:
-        error = str(exc)
-        result = None
+    result: ConnectionCheckResult | None = None
+    failure: tuple[ValidationFailure, str] | None = None
     with ctx.db() as session:
         connection = session.get(ProviderConnection, p.connection_id)
-        if connection is not None:
-            connection.last_validated_at = datetime.now(UTC)
-            connection.status = ConnectionStatus.CONNECTED if result and result.ok else ConnectionStatus.ERROR
-            # A provider may quote the request (and so the secret) in its error text.
-            message = result.message if result else error
-            connection.status_message = ctx.scrub(message) if message else message
-    if result is None:
-        raise StepFailedError(error or "Validation failed", code="validation_failed")
-    for key, value in result.details.items():
-        ctx.info(f"{key}: {value}")
-    ctx.set_result({"ok": result.ok, "message": result.message, "details": result.details})
-    if not result.ok:
-        raise StepFailedError(result.message, code="validation_failed", details=result.details)
-    ctx.info(result.message)
+        if connection is None or connection.organization_id != ctx.organization_id:
+            raise StepFailedError("The provider connection was deleted", code="connection_not_found")
+        provider_cls = provider_registry.get_class(connection.provider_type)
+        try:
+            provider: InfrastructureProvider | None = open_provider(session, ctx, connection)
+        except PlatformError as exc:
+            provider, failure = None, (ValidationFailure.FAILED, exc.message)
+    if provider is not None:
+        try:
+            result = provider.validate_connection()
+        except PlatformError as exc:
+            failure = (classify_failure(exc), exc.message)
+        except Exception as exc:  # a provider bug or unexpected response is still a recorded failure
+            failure = (ValidationFailure.FAILED, f"{type(exc).__name__}: {exc}")
+        finally:
+            provider.close()
+    if result is not None and not result.ok:
+        failure = (ValidationFailure.REJECTED, result.message)
+
+    reached = {k: result.details[k] for k in provider_cls.identity_details if result and result.details.get(k)}
+    with ctx.db() as session:
+        connection = session.get(ProviderConnection, p.connection_id)
+        if connection is None:
+            raise StepFailedError("The provider connection was deleted", code="connection_not_found")
+        owned = int(session.scalar(select(func.count()).where(Machine.provider_connection_id == connection.id)) or 0)
+        changed = identity_change(connection.validated_identity, reached) if failure is None else {}
+        if changed and owned:
+            described = "; ".join(
+                f"{key} {new} (its machines belong to {key} {old})" for key, (old, new) in changed.items()
+            )
+            failure = (
+                ValidationFailure.IDENTITY_CHANGED,
+                f"This connection now reaches {described}. It owns {owned} machine(s), so it cannot move to "
+                "another account, project or engine: restore the previous credential or configuration, or "
+                "create a separate connection for the new one.",
+            )
+        connection.last_validated_at = datetime.now(UTC)
+        if failure is None:
+            connection.status, connection.status_code = ConnectionStatus.CONNECTED, None
+            connection.status_message = ctx.scrub(result.message) if result else None
+            if reached:
+                connection.validated_identity = reached
+        else:
+            connection.status, connection.status_code = ConnectionStatus.ERROR, failure[0].value
+            connection.status_message = ctx.scrub(failure[1])
+
+    if result is not None:
+        for key, value in result.details.items():
+            ctx.info(f"{key}: {value}")
+    outcome: dict[str, Any] = {
+        "ok": failure is None,
+        "message": ctx.scrub(failure[1] if failure else result.message if result else ""),
+        "code": failure[0].value if failure else None,
+        "details": result.details if result else {},
+    }
+    ctx.set_result(outcome)
+    if failure is not None:
+        raise StepFailedError(outcome["message"], code=failure[0].value, details=outcome["details"])
+    ctx.info(outcome["message"])
     return {"ok": True}
 
 
@@ -206,13 +280,19 @@ def step_discover(ctx: StepContext) -> dict[str, Any]:
                 select(Machine.external_id, Machine.name).where(Machine.provider_connection_id == p.connection_id)
             ).all()
         }
+        connection = session.get(ProviderConnection, p.connection_id)
+        # The identity the inventory was taken with: an import refuses a result taken before
+        # the connection was pointed elsewhere.
+        identity = configured_identity(connection) if connection else {}
     machines = []
     for item in found:
         entry = item.model_dump(mode="json")
         entry["inventory_machine"] = known.get(item.external_id)
         machines.append(entry)
     ctx.info(f"Found {len(machines)} machine(s); {sum(1 for m in machines if m['inventory_machine'])} in the inventory")
-    ctx.set_result({"machines": machines, "discovered_at": datetime.now(UTC).isoformat()})
+    owned = sum(1 for m in machines if m["managed"])
+    ctx.info(f"{owned} of {len(machines)} carry the platform's ownership marker")
+    ctx.set_result({"machines": machines, "discovered_at": datetime.now(UTC).isoformat(), "identity": identity})
     return {"count": len(machines)}
 
 

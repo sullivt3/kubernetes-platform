@@ -5,12 +5,15 @@ import {
   CheckCircle2,
   CircleHelp,
   Download,
+  Lock,
   MoreHorizontal,
+  Pencil,
   Plug,
   Plus,
   Radar,
   RefreshCw,
   Rocket,
+  ShieldCheck,
   Trash2,
   XCircle,
 } from "lucide-react";
@@ -26,6 +29,7 @@ import {
   SchemaForm,
   schemaDefaults,
   schemaPayload,
+  schemaValues,
   type SchemaValues,
 } from "@/components/common/schema-form";
 import { ImplementationBadge, StatusPill } from "@/components/common/status";
@@ -60,17 +64,64 @@ import {
   useDiscoverMachines,
   useImportMachine,
   useOperationResult,
+  useUpdateConnection,
   useValidateConnection,
 } from "@/lib/api/infra";
 import type { DiscoveredMachine, ProviderConnection, ProviderDescriptor } from "@/lib/api/types";
 import { formatRelative, humanize } from "@/lib/format";
 
+import { changedIdentity, connectionState, FAILURE_EXPLANATION, lockedFields, TLS_LABEL } from "./connection-model";
+
 const NAME_PATTERN = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
 
 export function ConnectionStatus({ connection }: { connection: ProviderConnection }) {
-  if (connection.status === "connected") return <StatusPill tone="success" icon={CheckCircle2}>Connected</StatusPill>;
-  if (connection.status === "error") return <StatusPill tone="danger" icon={XCircle}>Failed</StatusPill>;
-  return <StatusPill tone="info" icon={RefreshCw} spin>Validating</StatusPill>;
+  const state = connectionState(connection);
+  if (state === "validating") return <StatusPill tone="info" icon={RefreshCw} spin>Validating</StatusPill>;
+  if (state === "connected") return <StatusPill tone="success" icon={CheckCircle2}>Connected</StatusPill>;
+  if (state === "failed")
+    return (
+      <StatusPill tone="danger" icon={XCircle}>
+        {connection.status_code ? FAILURE_EXPLANATION[connection.status_code].label : "Failed"}
+      </StatusPill>
+    );
+  return <StatusPill tone="neutral" icon={CircleHelp}>Not validated</StatusPill>;
+}
+
+/** The latest validation: when it ran, its message, and for a failure what to do about it. */
+export function ValidationResult({ connection, explain = false }: { connection: ProviderConnection; explain?: boolean }) {
+  const failed = connection.status === "error";
+  return (
+    <div className="space-y-1">
+      <ConnectionStatus connection={connection} />
+      {connection.status_message && (
+        <p className={failed ? "text-xs text-red-300" : "text-xs text-muted-foreground"}>{connection.status_message}</p>
+      )}
+      {explain && failed && connection.status_code && (
+        <p className="text-xs text-muted-foreground">{FAILURE_EXPLANATION[connection.status_code].hint}</p>
+      )}
+      <p className="text-xs text-muted-foreground">
+        {connection.last_validated_at ? `Last validated ${formatRelative(connection.last_validated_at)}` : "Never validated"}
+        {connection.validation && (
+          <>
+            {" · "}
+            <Link className="underline underline-offset-4" href={`/operations/${connection.validation.operation_id}`}>
+              latest run
+            </Link>
+          </>
+        )}
+      </p>
+    </div>
+  );
+}
+
+export function TlsBadge({ connection }: { connection: ProviderConnection }) {
+  const tls = TLS_LABEL[connection.tls_mode];
+  if (connection.tls_mode === "not_applicable") return null;
+  return (
+    <StatusPill tone={tls.tone} icon={tls.tone === "warning" ? AlertTriangle : ShieldCheck}>
+      {tls.label}
+    </StatusPill>
+  );
 }
 
 /** Provider-specific hints that the schema alone cannot express. */
@@ -242,14 +293,10 @@ function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onOpenChan
 }
 
 export function ConnectionsSection({ categories, providers }: { categories?: string[]; providers?: ProviderDescriptor[] }) {
-  const router = useRouter();
   const connections = useConnections();
-  const validate = useValidateConnection();
-  const remove = useDeleteConnection();
+  const actions = useConnectionActions();
   const canWrite = useCan("infrastructure.write");
   const [adding, setAdding] = useState(false);
-  const [deleting, setDeleting] = useState<ProviderConnection | null>(null);
-  const [discovering, setDiscovering] = useState<ProviderConnection | null>(null);
   const rows = (connections.data ?? []).filter(
     (c) => c.provider_type !== "ssh" && (!categories || categories.includes(c.category)),
   );
@@ -277,88 +324,56 @@ export function ConnectionsSection({ categories, providers }: { categories?: str
             />
           )}
           {rows.length > 0 && (
-            <Table>
+            <Table containerClassName="scrollbar-visible">
               <TableHeader>
                 <TableRow>
                   <TableHead>Connection</TableHead>
                   <TableHead>Status</TableHead>
+                  <TableHead>Credential</TableHead>
+                  <TableHead>Endpoint</TableHead>
                   <TableHead>Machines</TableHead>
-                  <TableHead>Validated</TableHead>
-                  <TableHead className="w-12" />
+                  <TableHead className="sticky right-0 z-10 w-12 bg-card"><span className="sr-only">Actions</span></TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {rows.map((c) => {
-                  const canProvision = c.capabilities.includes("provision");
                   const descriptor = providers?.find((p) => p.type === c.provider_type);
                   return (
-                    <TableRow key={c.id} id={`connection-${c.id}`} className="scroll-mt-24 target:bg-sky-500/10">
+                    <TableRow key={c.id} id={`connection-${c.id}`} className="group scroll-mt-24 target:bg-sky-500/10">
                       <TableCell>
-                        <p className="font-medium">{c.name}</p>
-                        <p className="text-xs text-muted-foreground">
+                        <Link className="font-medium underline-offset-4 hover:underline" href={`/infrastructure/providers/connections/${c.id}`}>
+                          {c.name}
+                        </Link>
+                        <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
                           {c.provider_name}
-                          {c.implementation_status === "preview" && " · preview"}
-                        </p>
+                          {c.implementation_status !== "available" && (
+                            <ImplementationBadge status={c.implementation_status} phase={descriptor?.planned_phase ?? null} />
+                          )}
+                        </div>
                       </TableCell>
                       <TableCell className="max-w-96 whitespace-normal">
-                        <ConnectionStatus connection={c} />
-                        {c.status_message && (
-                          <p className={c.status === "error" ? "mt-1 text-xs text-red-300" : "mt-1 text-xs text-muted-foreground"}>
-                            {c.status_message}
-                          </p>
+                        <ValidationResult connection={c} />
+                      </TableCell>
+                      <TableCell className="text-sm">
+                        {c.credential ? (
+                          <>
+                            <p>{c.credential.name}</p>
+                            <p className="text-xs text-muted-foreground">{humanize(c.credential.kind)}</p>
+                          </>
+                        ) : (
+                          <span className="text-muted-foreground">None</span>
                         )}
+                      </TableCell>
+                      <TableCell className="max-w-80 whitespace-normal">
+                        <p className="break-all font-mono text-xs">{c.endpoint ?? "—"}</p>
+                        <div className="mt-1"><TlsBadge connection={c} /></div>
                       </TableCell>
                       <TableCell className="tabular-nums">
                         {c.machine_count > 0 ? (
                           <Link className="underline underline-offset-4" href={`/infrastructure/machines?connection=${c.id}`}>{c.machine_count}</Link>
                         ) : c.machine_count}
                       </TableCell>
-                      <TableCell className="text-sm text-muted-foreground">
-                        {c.last_validated_at ? formatRelative(c.last_validated_at) : "—"}
-                      </TableCell>
-                      <TableCell>
-                        {canWrite && <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button variant="ghost" size="icon" aria-label={`Actions for ${c.name}`}><MoreHorizontal /></Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
-                            <DropdownMenuItem
-                              onSelect={() =>
-                                validate.mutate(c.id, {
-                                  onSuccess: (op) =>
-                                    toast.info(`Validating ${c.name}`, {
-                                      action: { label: "View", onClick: () => router.push(`/operations/${op.id}`) },
-                                    }),
-                                  onError: (e) => toast.error("Could not validate", { description: e.message }),
-                                })
-                              }
-                            >
-                              <RefreshCw /> Validate again
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onSelect={() => setDiscovering(c)} disabled={!c.capabilities.includes("discover")}>
-                              <Radar /> Discover machines
-                            </DropdownMenuItem>
-                            {canProvision ? (
-                              <DropdownMenuItem asChild>
-                                <Link href={`/infrastructure/provisioning?connection=${c.id}`}><Rocket /> Provision machines</Link>
-                              </DropdownMenuItem>
-                            ) : (
-                              <DropdownMenuItem disabled>
-                                <Rocket /> Provisioning
-                                {descriptor?.planned_capabilities_phase ? ` · Phase ${descriptor.planned_capabilities_phase}` : " unavailable"}
-                              </DropdownMenuItem>
-                            )}
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem
-                              className="text-red-400 focus:text-red-300"
-                              disabled={c.machine_count > 0}
-                              onSelect={() => setDeleting(c)}
-                            >
-                              <Trash2 /> {c.machine_count > 0 ? "Has machines" : "Delete connection"}
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>}
-                      </TableCell>
+                      <TableCell className="sticky right-0 z-10 bg-card group-hover:bg-muted/50">{actions.menu(c)}</TableCell>
                     </TableRow>
                   );
                 })}
@@ -369,12 +384,83 @@ export function ConnectionsSection({ categories, providers }: { categories?: str
       </Card>
 
       <AddConnectionDialog open={canWrite && adding} onOpenChange={setAdding} />
+      {actions.dialogs}
+    </div>
+  );
+}
+
+/**
+ * The actions of a connection, shared by the list row and the connection's own page: validate,
+ * edit, discover, provision and delete. Delete is offered only once no machine belongs to it.
+ */
+export function useConnectionActions({ onDeleted }: { onDeleted?: () => void } = {}) {
+  const router = useRouter();
+  const validate = useValidateConnection();
+  const remove = useDeleteConnection();
+  const canWrite = useCan("infrastructure.write");
+  const [editing, setEditing] = useState<ProviderConnection | null>(null);
+  const [deleting, setDeleting] = useState<ProviderConnection | null>(null);
+  const [discovering, setDiscovering] = useState<ProviderConnection | null>(null);
+
+  const startValidate = (c: ProviderConnection) =>
+    validate.mutate(c.id, {
+      onSuccess: (op) =>
+        toast.info(`Validating ${c.name}`, {
+          action: { label: "View", onClick: () => router.push(`/operations/${op.id}`) },
+        }),
+      onError: (e) => toast.error("Could not validate", { description: e.message }),
+    });
+
+  const menu = (c: ProviderConnection) => {
+    if (!canWrite) return null;
+    const busy = connectionState(c) === "validating";
+    const canProvision = c.capabilities.includes("provision");
+    return (
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon" aria-label={`Actions for ${c.name}`}><MoreHorizontal /></Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem disabled={busy} onSelect={() => startValidate(c)}>
+            <RefreshCw /> {busy ? "Validating…" : "Validate again"}
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={busy} onSelect={() => setEditing(c)}>
+            <Pencil /> Edit connection…
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setDiscovering(c)} disabled={!c.capabilities.includes("discover")}>
+            <Radar /> Discover machines
+          </DropdownMenuItem>
+          {canProvision && c.status === "connected" ? (
+            <DropdownMenuItem asChild>
+              <Link href={`/infrastructure/provisioning?connection=${c.id}`}><Rocket /> Provision machines</Link>
+            </DropdownMenuItem>
+          ) : (
+            <DropdownMenuItem disabled>
+              <Rocket /> {canProvision ? "Provision (validate first)" : "Provisioning unavailable"}
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            className="text-red-400 focus:text-red-300"
+            disabled={c.machine_count > 0}
+            onSelect={() => setDeleting(c)}
+          >
+            <Trash2 /> {c.machine_count > 0 ? `Delete (owns ${c.machine_count} machine${c.machine_count === 1 ? "" : "s"})` : "Delete connection…"}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+  };
+
+  const dialogs = (
+    <>
+      {canWrite && editing && <EditConnectionDialog key={editing.id} connection={editing} onClose={() => setEditing(null)} />}
       <DiscoveryDialog connection={canWrite ? discovering : null} onClose={() => setDiscovering(null)} />
       <ConfirmDialog
         open={canWrite && deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
         title={`Delete connection ${deleting?.name}?`}
-        description={<p>The platform forgets this connection. Nothing changes at the provider.</p>}
+        description={<p>The platform forgets this connection and stops using its credential here. Nothing changes at the provider.</p>}
         confirmText={deleting?.name}
         confirmLabel="Delete connection"
         pending={remove.isPending}
@@ -386,13 +472,134 @@ export function ConnectionsSection({ categories, providers }: { categories?: str
               onSuccess: () => {
                 toast.success(`Deleted ${deleting.name}`);
                 setDeleting(null);
+                onDeleted?.();
               },
               onError: (e) => toast.error("Could not delete", { description: e.message }),
             },
           )
         }
       />
-    </div>
+    </>
+  );
+  return { menu, dialogs };
+}
+
+function EditConnectionDialog({ connection, onClose }: { connection: ProviderConnection; onClose: () => void }) {
+  const providers = useProviders();
+  const provider = providers.data?.find((p) => p.type === connection.provider_type);
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Edit {connection.name}</DialogTitle>
+          <DialogDescription>
+            Saving validates the connection again. Until that validation passes, no machines can be provisioned through it.
+          </DialogDescription>
+        </DialogHeader>
+        {provider ? <EditConnectionForm connection={connection} provider={provider} onClose={onClose} /> : <TableSkeleton rows={3} columns={2} />}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function EditConnectionForm({
+  connection,
+  provider,
+  onClose,
+}: {
+  connection: ProviderConnection;
+  provider: ProviderDescriptor;
+  onClose: () => void;
+}) {
+  const router = useRouter();
+  const credentials = useCredentials();
+  const update = useUpdateConnection();
+  const [values, setValues] = useState<SchemaValues>(() => schemaValues(provider.config_schema, connection.config));
+  const [credentialId, setCredentialId] = useState(connection.credential_id ?? "");
+  const [error, setError] = useState<string | null>(null);
+  const usable = (credentials.data?.items ?? []).filter((c) => provider.credential_kinds.includes(c.kind));
+  const locked = lockedFields(connection);
+  const payload = schemaPayload(provider.config_schema, values);
+  const identity = changedIdentity(connection, payload);
+  const missing = missingRequired(provider.config_schema, values);
+  const valid = missing.length === 0 && (!provider.credential_required || credentialId);
+
+  const submit = () => {
+    setError(null);
+    update.mutate(
+      {
+        id: connection.id,
+        config: payload,
+        ...(credentialId !== (connection.credential_id ?? "") ? { credential_id: credentialId || null } : {}),
+      },
+      {
+        onSuccess: ({ operation }) => {
+          toast.success(`Saved ${connection.name}`, {
+            description: "Validating the connection…",
+            action: { label: "View progress", onClick: () => router.push(`/operations/${operation.id}`) },
+          });
+          onClose();
+        },
+        onError: (e) => setError(e instanceof ApiError ? e.message : String(e)),
+      },
+    );
+  };
+
+  return (
+    <form
+      className="space-y-5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (valid) submit();
+      }}
+    >
+      {locked.length > 0 && (
+        <p className="flex gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/5 p-2 text-sm text-amber-200">
+          <Lock className="mt-0.5 size-3.5 shrink-0" />
+          {connection.machine_count} machine{connection.machine_count === 1 ? "" : "s"} belong to this connection, so{" "}
+          {locked.map(humanize).join(", ")} cannot change: the machines live behind the current value. To use another
+          endpoint or account, add a separate connection.
+        </p>
+      )}
+      {locked.length === 0 && identity.length > 0 && (
+        <p className="flex gap-1.5 rounded-md border border-sky-500/30 bg-sky-500/5 p-2 text-sm text-sky-200">
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+          Changing {identity.map(humanize).join(", ")} points this connection somewhere else. It is validated again, and its
+          earlier discovery results can no longer be imported.
+        </p>
+      )}
+      {provider.credential_kinds.length > 0 && (
+        <div className="space-y-1.5">
+          <Label>Credential{provider.credential_required ? "" : " (optional)"}</Label>
+          <Select value={credentialId} onValueChange={setCredentialId}>
+            <SelectTrigger className="w-full"><SelectValue placeholder="Select a credential" /></SelectTrigger>
+            <SelectContent>
+              {usable.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          {connection.machine_count > 0 && (
+            <p className="text-xs text-muted-foreground">
+              Validation checks that a different credential still reaches the same account, project or engine.
+            </p>
+          )}
+        </div>
+      )}
+      <SchemaForm
+        schema={provider.config_schema}
+        values={values}
+        onChange={setValues}
+        idPrefix="edit"
+        locked={locked}
+        lockedReason="Locked while machines belong to this connection."
+      />
+      {error && <p role="alert" className="rounded border border-red-500/30 bg-red-500/5 p-2 text-sm text-red-300">{error}</p>}
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+        <Button type="submit" disabled={!valid || update.isPending}>
+          {update.isPending ? "Saving…" : "Save and validate"}
+        </Button>
+      </DialogFooter>
+    </form>
   );
 }
 
@@ -483,6 +690,7 @@ function DiscoveredTable({ connection, machines }: { connection: ProviderConnect
             <TableHead>Addresses</TableHead>
             <TableHead>Size</TableHead>
             <TableHead>Details</TableHead>
+            <TableHead>Ownership</TableHead>
             <TableHead className="text-right">Inventory</TableHead>
           </TableRow>
         </TableHeader>
@@ -508,6 +716,13 @@ function DiscoveredTable({ connection, machines }: { connection: ProviderConnect
                   .slice(0, 3)
                   .map(([k, v]) => `${humanize(k)}: ${v}`)
                   .join(" · ")}
+              </TableCell>
+              <TableCell>
+                {m.managed ? (
+                  <StatusPill tone="success" icon={ShieldCheck}>Platform-created</StatusPill>
+                ) : (
+                  <span className="text-xs text-muted-foreground" title="No platform ownership marker">Not created by the platform</span>
+                )}
               </TableCell>
               <TableCell className="text-right">
                 {m.inventory_machine ? (
@@ -594,6 +809,13 @@ function ImportDialog({
             Adds this machine to the inventory and inspects it over SSH. The platform pins its host key on first contact.
           </DialogDescription>
         </DialogHeader>
+        {machine && !machine.managed && (
+          <p className="flex gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/5 p-2 text-sm text-amber-200">
+            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+            This machine was not created by the platform (it has no ownership marker). After the import it can be inspected
+            and used over SSH, but the platform will not power it on or off, reconfigure or destroy it.
+          </p>
+        )}
         <div className="space-y-4">
           <div className="space-y-1.5">
             <Label htmlFor="imp-name">Name</Label>

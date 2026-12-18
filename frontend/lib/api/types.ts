@@ -437,6 +437,18 @@ export interface Machine {
   cluster_role: string | null;
 }
 
+/** How a connection's TLS is verified (backend ConnectionSummary.tls_mode). */
+export type TlsMode = "system_trust" | "ca_bundle" | "pinned" | "not_verified" | "local_socket" | "not_applicable";
+
+/** Why a connection's last validation failed (backend ValidationFailure). */
+export type ValidationFailureCode =
+  | "auth_failed"
+  | "tls_failed"
+  | "unreachable"
+  | "rejected"
+  | "identity_changed"
+  | "failed";
+
 export interface ProviderConnection {
   id: string;
   name: string;
@@ -447,11 +459,31 @@ export interface ProviderConnection {
   capabilities: string[];
   config: Record<string, unknown>;
   credential_id: string | null;
+  /** The credential's name and kind; its value never reaches the browser. */
+  credential: { id: string; name: string; kind: string } | null;
+  endpoint: string | null;
+  tls_mode: TlsMode;
+  tls_detail: string | null;
+  /** Configuration fields that cannot change while the connection owns machines. */
+  identity_fields: string[];
+  /** What the last successful validation reached (an account, a project, a Docker engine). */
+  validated_identity: Record<string, string> | null;
   status: "unknown" | "connected" | "error";
+  status_code: ValidationFailureCode | null;
   status_message: string | null;
   last_validated_at: string | null;
+  /** The latest validation operation; it may still be running. */
+  validation: { operation_id: string; status: OperationStatus; created_at: string; finished_at: string | null } | null;
   created_at: string;
   machine_count: number;
+  /** Only on the single-connection endpoint. */
+  machines: {
+    id: string;
+    name: string;
+    lifecycle_state: string;
+    connectivity_status: string;
+    provisioned: boolean;
+  }[] | null;
 }
 
 export interface Endpoint {
@@ -470,6 +502,8 @@ export interface DiscoveredMachine {
   ssh_endpoint: Endpoint | null;
   kube_api_endpoint: Endpoint | null;
   importable: boolean;
+  /** Carries the platform's ownership marker; only then does an import get power, network and destroy. */
+  managed: boolean;
   inventory_machine: string | null;
 }
 

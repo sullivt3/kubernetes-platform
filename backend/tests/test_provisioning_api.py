@@ -207,6 +207,19 @@ def test_import_discovered_machine(
     client: TestClient, engine: FakeDocker, fleet: FakeCluster, ssh_key_credential: str
 ) -> None:
     connection = local_connection(client)
+    # A platform-labelled node that exists on the engine; an import starts from discovery.
+    engine.add_container(
+        "kplatform-dev-1",
+        {
+            "io.kplatform.local-node": "true",
+            "io.kplatform.network": "kplatform-local",
+            "io.kplatform.machine-name": "dev-1",
+        },
+        network="kplatform-local",
+        ports={"22/tcp": ("127.0.0.1", 40022), "6443/tcp": ("127.0.0.1", 40023)},
+    )
+    discovered = client.post(f"{API}/provider-connections/{connection['id']}/discover").json()
+    assert [m["managed"] for m in discovered["result"]["machines"]] == [True]
     response = client.post(
         f"{API}/provider-connections/{connection['id']}/import",
         json={
@@ -223,6 +236,7 @@ def test_import_discovered_machine(
     assert response.json()["operation"]["status"] == "succeeded"
     machine = client.get(f"{API}/machines/{response.json()['machine']['id']}").json()
     assert machine["lifecycle_state"] == "ready" and machine["provider_metadata"]["kube_api_port"] == "40023"
+    assert machine["provisioned"] is True  # taken from the discovery's ownership marker
 
 
 def test_cluster_on_container_machines_gets_container_defaults(

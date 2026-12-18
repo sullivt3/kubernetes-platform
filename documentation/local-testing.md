@@ -47,7 +47,7 @@ bash scripts/test-services.sh ps
 These files are ignored by Git. Keep `backend/.env` and its encryption key when
 retaining application data; generating a different key cannot decrypt old data.
 To recreate the setup on another machine, install Docker and run
-`bash scripts/install-tools.sh --with-deps`; see [working requirements](requirements.md)
+`bash scripts/install-tools.sh --with-deps`; see [setup on a new machine](setup-on-new-machine-requirements.md)
 for what else to carry over. (On the earlier Intel Mac the cryptography wheel had to
 be selected with `pip install --only-binary=cryptography -e './backend[dev,browser]'`;
 the Apple Silicon setup on December 18, 2026 needed no such step.)

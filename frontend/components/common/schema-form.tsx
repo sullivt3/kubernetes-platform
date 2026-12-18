@@ -74,6 +74,19 @@ export function schemaPayload(schema: JsonSchema, values: SchemaValues): Record<
   return payload;
 }
 
+/** Form values for an existing configuration (fields it leaves out take their defaults). */
+export function schemaValues(schema: JsonSchema, config: Record<string, unknown>): SchemaValues {
+  const values = schemaDefaults(schema);
+  for (const field of schemaFields(schema)) {
+    const value = config[field.name];
+    if (value === undefined || value === null) continue;
+    if (field.type === "boolean") values[field.name] = value === true;
+    else if (Array.isArray(value)) values[field.name] = value.join(", ");
+    else values[field.name] = String(value);
+  }
+  return values;
+}
+
 export function missingRequired(schema: JsonSchema, values: SchemaValues): string[] {
   return schemaFields(schema)
     .filter((f) => f.required && f.type !== "boolean" && !String(values[f.name] ?? "").trim())
@@ -85,11 +98,16 @@ export function SchemaForm({
   values,
   onChange,
   idPrefix = "cfg",
+  locked = [],
+  lockedReason,
 }: {
   schema: JsonSchema;
   values: SchemaValues;
   onChange: (values: SchemaValues) => void;
   idPrefix?: string;
+  /** Fields shown read-only, with ``lockedReason`` under each. */
+  locked?: string[];
+  lockedReason?: string;
 }) {
   const fields = schemaFields(schema);
   if (!fields.length) return <p className="text-sm text-muted-foreground">No configuration required.</p>;
@@ -99,6 +117,7 @@ export function SchemaForm({
       {fields.map((field) => {
         const id = `${idPrefix}-${field.name}`;
         const wide = field.multiline || (field.description?.length ?? 0) > 70;
+        const isLocked = locked.includes(field.name);
         if (field.type === "boolean") {
           return (
             <label key={field.name} className="flex items-start gap-2 text-sm sm:col-span-2">
@@ -106,6 +125,7 @@ export function SchemaForm({
                 type="checkbox"
                 className="mt-1"
                 checked={Boolean(values[field.name])}
+                disabled={isLocked}
                 onChange={(e) => set(field.name, e.target.checked)}
               />
               <span>
@@ -122,18 +142,19 @@ export function SchemaForm({
               {field.required ? <span className="text-red-400">*</span> : <span className="text-xs font-normal text-muted-foreground">(optional)</span>}
             </Label>
             {field.options ? (
-              <Select value={String(values[field.name] ?? "")} onValueChange={(v) => set(field.name, v)}>
+              <Select value={String(values[field.name] ?? "")} onValueChange={(v) => set(field.name, v)} disabled={isLocked}>
                 <SelectTrigger id={id} className="w-full"><SelectValue placeholder="Choose…" /></SelectTrigger>
                 <SelectContent>
                   {field.options.map((o) => <SelectItem key={o} value={o}>{humanize(o)}</SelectItem>)}
                 </SelectContent>
               </Select>
             ) : field.multiline ? (
-              <Textarea id={id} rows={4} className="font-mono text-xs" value={String(values[field.name] ?? "")} onChange={(e) => set(field.name, e.target.value)} />
+              <Textarea id={id} rows={4} className="font-mono text-xs" value={String(values[field.name] ?? "")} disabled={isLocked} onChange={(e) => set(field.name, e.target.value)} />
             ) : (
               <Input
                 id={id}
                 value={String(values[field.name] ?? "")}
+                disabled={isLocked}
                 onChange={(e) => set(field.name, e.target.value)}
                 inputMode={field.type === "integer" || field.type === "number" ? "numeric" : undefined}
                 placeholder={field.type === "array" ? "comma-separated" : undefined}
@@ -141,6 +162,7 @@ export function SchemaForm({
               />
             )}
             {field.description && <p className="text-xs text-muted-foreground">{field.description}</p>}
+            {isLocked && lockedReason && <p className="text-xs text-amber-300/90">{lockedReason}</p>}
           </div>
         );
       })}

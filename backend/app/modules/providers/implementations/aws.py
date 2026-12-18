@@ -31,6 +31,7 @@ from app.modules.providers.implementations.cloud_actions import CloudMachineActi
 from app.modules.providers.implementations.managed_actions import ManagedClusterActions
 from app.modules.providers.types import (
     ConnectionCheckResult,
+    ConnectionSummary,
     DiscoveredMachine,
     HardwareSpec,
     ImplementationStatus,
@@ -219,6 +220,18 @@ class AwsProvider(CloudMachineActions, ManagedClusterActions, InfrastructureProv
     implementation_status = ImplementationStatus.PREVIEW
     config_model = AwsConfig
     credential_kinds = frozenset({CredentialKind.AWS_ACCESS_KEY})
+    # Instances live in the home region of one account. A new access key for the same user
+    # is a rotation, not an identity change; the account it reaches is checked on validation.
+    identity_fields = ("region", "assume_role_arn")
+    identity_details = ("account",)
+
+    @classmethod
+    def connection_summary(cls, config: BaseModel) -> ConnectionSummary:
+        cfg: AwsConfig = config  # type: ignore[assignment]
+        role = f", role {cfg.assume_role_arn}" if cfg.assume_role_arn else ""
+        return ConnectionSummary(
+            endpoint=f"AWS {cfg.region} (ec2.{cfg.region}.amazonaws.com){role}", tls_mode="system_trust"
+        )
 
     def __init__(self, config: BaseModel, credential: bytes | None) -> None:
         super().__init__(config, credential)
@@ -365,6 +378,7 @@ class AwsProvider(CloudMachineActions, ManagedClusterActions, InfrastructureProv
                             "image": _text(item, "imageId"),
                         },
                         importable=False,
+                        managed=tags.get("kubernetes-platform:managed") == "true",
                     )
                 )
         return machines

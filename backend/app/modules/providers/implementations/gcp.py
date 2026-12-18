@@ -27,6 +27,7 @@ from app.modules.providers.implementations.cloud_actions import CloudMachineActi
 from app.modules.providers.implementations.managed_actions import ManagedClusterActions
 from app.modules.providers.types import (
     ConnectionCheckResult,
+    ConnectionSummary,
     DiscoveredMachine,
     HardwareSpec,
     ImplementationStatus,
@@ -114,6 +115,18 @@ class GcpProvider(CloudMachineActions, ManagedClusterActions, InfrastructureProv
     implementation_status = ImplementationStatus.PREVIEW
     config_model = GcpConfig
     credential_kinds = frozenset({CredentialKind.GCP_SERVICE_ACCOUNT})
+    # Instances live in one project. Without project_id the key names it, so the project
+    # validation reaches is also recorded and compared.
+    identity_fields = ("project_id",)
+    identity_details = ("project",)
+
+    @classmethod
+    def connection_summary(cls, config: BaseModel) -> ConnectionSummary:
+        cfg: GcpConfig = config  # type: ignore[assignment]
+        project = cfg.project_id or "the service account key's project"
+        return ConnectionSummary(
+            endpoint=f"Google Cloud project {project} (compute.googleapis.com)", tls_mode="system_trust"
+        )
 
     def __init__(self, config: BaseModel, credential: bytes | None) -> None:
         super().__init__(config, credential)
@@ -517,6 +530,7 @@ class GcpProvider(CloudMachineActions, ManagedClusterActions, InfrastructureProv
                     hardware=HardwareSpec(cpu_cores=cores or None, memory_mb=memory or None),
                     provider_metadata={"zone": zone, "machine_type": machine_type, "project": self.project},
                     importable=False,
+                    managed=(instance.get("labels") or {}).get("kplatform_managed") == "true",
                 )
             )
         return machines

@@ -34,6 +34,7 @@ from app.modules.providers.base import InfrastructureProvider
 from app.modules.providers.http import ProviderApiError, TlsPolicy
 from app.modules.providers.types import (
     ConnectionCheckResult,
+    ConnectionSummary,
     DiscoveredMachine,
     DiskInfo,
     HardwareSpec,
@@ -131,6 +132,20 @@ class ProxmoxProvider(InfrastructureProvider):
     implementation_status = ImplementationStatus.PREVIEW
     config_model = ProxmoxConfig
     credential_kinds = frozenset({CredentialKind.PROXMOX_API_TOKEN})
+    # The API endpoint and the node the VMs live on. Not token_id: a token is rotated by
+    # creating a new one, which changes its ID but not where the machines are.
+    identity_fields = ("api_url", "node")
+
+    @classmethod
+    def connection_summary(cls, config: BaseModel) -> ConnectionSummary:
+        cfg: ProxmoxConfig = config  # type: ignore[assignment]
+        if cfg.tls_fingerprint:  # pinning replaces chain validation (http.py)
+            mode, detail = "pinned", f"SHA-256 {cfg.tls_fingerprint}"
+        elif cfg.ca_certificate:
+            mode, detail = "ca_bundle", "Supplied CA certificate"
+        else:
+            mode, detail = "system_trust", None
+        return ConnectionSummary(endpoint=f"{cfg.api_url} (node {cfg.node})", tls_mode=mode, tls_detail=detail)
 
     # Seams for tests (fast polling).
     poll_interval_seconds = 2.0
@@ -236,6 +251,8 @@ class ProxmoxProvider(InfrastructureProvider):
                 else [],
             ),
             provider_metadata={"node": node, "vmid": str(vmid), "tags": str(vm.get("tags", ""))},
+            # The tag is set at provisioning; delete re-checks the description marker as well.
+            managed=MANAGED_TAG in re.split(r"[;,\s]+", str(vm.get("tags", ""))),
         )
 
     # ---- capabilities -------------------------------------------------------------

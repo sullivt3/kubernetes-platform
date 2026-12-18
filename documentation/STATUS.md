@@ -6,7 +6,7 @@
 
 **Last updated:** December 18, 2026
 **Git baseline:** branch `claude` (Phase 2 Steps 4–14 and 8b, and Phase 3 Steps 1–7, committed and pushed; not merged); parent of Phase 2 Step 4 is `5cf571c`
-**Alembic migration head:** `0028` (machine connectivity source; applied to the live database)
+**Alembic migration head:** `0029` (provider connection validation code and identity; applied to the live database)
 
 ---
 
@@ -25,7 +25,7 @@ See [`README.md`](../README.md) for product overview/setup and [`documentation/a
 
 | Phase / Area | Completed Scope | Key Reference |
 |---|---|---|
-| **Phase 0 — Foundation** | API/UI foundations, PostgreSQL/Alembic (`0001`–`0028`), Celery + Redis orchestration, encrypted secrets, audit trail, provider contracts | [`architecture.md`](architecture.md) |
+| **Phase 0 — Foundation** | API/UI foundations, PostgreSQL/Alembic (`0001`–`0029`), Celery + Redis orchestration, encrypted secrets, audit trail, provider contracts | [`architecture.md`](architecture.md) |
 | **Phase 1 — Connectivity (Closed)** | All 10 steps and 39 acceptance criteria complete: cluster import, health probes, inventory, dashboard utilization, global metadata resource search, automated & bounded Fedora validation | [`phase-1-closure.md`](phase-1-closure.md) |
 | **Phase 2 — Workloads (Closed)** | All 14 steps and 56 acceptance criteria complete: workspaces for ten core kinds, reviewed YAML and guided create/edit forms (Pod/Deployment/ReplicaSet/StatefulSet/DaemonSet/Job/CronJob, Service, ConfigMap, Secret), guarded actions, logs/events/terminals, API explorer with schema-generated forms, route-wide authorization tests and an isolated live validation (StatefulSet persistence on a hostPath PV, not CSI) | [`phase-2-closure.md`](phase-2-closure.md) |
 | **Phases 3–5 — Infra & Lifecycle** | SSH registration/inspection/discovery/address update, Local Docker provisioning, kubeadm HA/node lifecycle/upgrades/firewalld automation, plus preview Proxmox/vSphere/cloud VM & EKS/AKS/GKE/Kind/k3d/K3s/RKE2 paths | [`cluster-integrations.md`](cluster-integrations.md) |
@@ -37,7 +37,7 @@ See [`README.md`](../README.md) for product overview/setup and [`documentation/a
 
 ## 3. Currently In Progress
 
-- **Phase 3 — Steps 1–7 complete, committed and pushed; see below.** Phase 2 closed on December 14, 2026 (Step 14): [closure record](phase-2-closure.md). Steps 13 and 14 are committed and pushed to branch `claude`.
+- **Phase 3 — Steps 1–8 complete (Steps 1–7 committed and pushed; Step 8 not yet committed); see below.** Phase 2 closed on December 14, 2026 (Step 14): [closure record](phase-2-closure.md). Steps 13 and 14 are committed and pushed to branch `claude`.
   - Step 14 wrote the closure record, checked P2-14d (**56 of 56**), reconciled the plan, checklist, automated map, README, loose ends and AGENTS, and corrected two stale in-app Help statements (Help regenerated with `scripts/generate-help-guide.py`). No other application code changed.
   - The five empty Step 13 directories on tsnode1 (`/var/lib/kplatform-phase2/`) were removed by Thomas on December 14, 2026.
   - Phase 3: the [Phase 3 completion plan](phase-3-completion-plan.md) (12 steps: SSH machines, trust, credentials, inspection, discovery, provider connections, Local Docker, recovery, live validation, closure; Proxmox and cloud are future development). **Step 1 complete** (December 15): the [Phase 3 acceptance checklist](phase-3-acceptance-checklist.md) defines 48 criteria.
@@ -69,9 +69,14 @@ See [`README.md`](../README.md) for product overview/setup and [`documentation/a
     - Bounds published and shown (`GET /network-discovery/limits`); 1 running scan per user; fuller scan audit; viewers can read scans; Register opens normal registration and trusts nothing from the banner.
     - Inspection no longer records pod-network, tunnel or bridge addresses (`detect.sh` v3). No migration. Rolled out live (API, worker and UI) with Thomas's approval after an idle check. A Level 1 drill passed 33 checks: re-inspecting worker1 and tsnode1 dropped their Calico and `virbr0` addresses; a scan of just their two addresses found both, matched by endpoint.
     - Follow-up: the "Existing Kubernetes" check now passes for nodes of a cluster the platform manages, naming the cluster and role, and still warns for machines in any other cluster. Deployed; worker1 and tsnode1 confirmed after re-inspection.
-  - Local stack (moved to a new machine, an Apple Silicon Mac, on December 18, 2026; see [`requirements.md`](requirements.md)):
-    - The live DB was restored from a dump taken on the old machine and is at `0028`; stored credentials decrypt with the carried-over key, and worker1, tsnode1 and `test-cluster` are reachable from the new machine.
-    - :3000 runs `kplatform-test-ui:phase3-step7` (rebuilt on the new machine); API 10444, worker 10445 and beat 10446 run commit `01519f7` (Step 7 code with the follow-up).
+  - **Step 8** (December 18): provider connections. **32 of 48** criteria are verified (08a–08d).
+    - Each connection shows its credential (name and kind), endpoint, TLS mode, latest validation and owned machines, on the list and its own page; "Validating" only while a validation runs.
+    - Failures are classified (credential refused, TLS, unreachable, not usable, different account or engine) and secret-free; identity fields cannot change while machines exist, and a validation reaching another account or engine is refused; provisioning needs a passing validation.
+    - Imports are checked against the latest discovery and take its ownership marker; power and network need a platform-owned machine (an imported foreign Proxmox VM could be powered before).
+    - Migration `0029`, applied live with Thomas's approval; API, worker and UI rolled out after an idle check (beat unchanged). A Level 1 drill through the UI passed 34 checks on this Mac's Docker and a dummy Proxmox endpoint; cleaned up, Default records unchanged.
+  - Local stack (moved to a new machine, an Apple Silicon Mac, on December 18, 2026; see [`setup-on-new-machine-requirements.md`](setup-on-new-machine-requirements.md)):
+    - The live DB was restored from a dump taken on the old machine (at `0028`; now `0029`); stored credentials decrypt with the carried-over key, and worker1, tsnode1 and `test-cluster` are reachable from the new machine.
+    - :3000 runs `kplatform-test-ui:phase3-step8` (`phase3-step7` kept as the one backup image); API 21086 and worker 21087 run Step 8 code, and beat 10446 runs Step 7 code (no Step 8 change affects it).
     - Tooling was reinstalled, now from `scripts/install-tools.sh` and the pinned versions and checksums in `scripts/tools.lock`: Python 3.13.18, Node 24.24.0, kubectl 1.37.2 (Kustomize 5.8.1) and Helm 4.3.2, the versions GitOps rendering pins; age 1.3.2 (1.4 generates post-quantum keys by default, which the backup recipient check rejects); PostgreSQL 17 client.
     - Backup schedules stay paused.
 

@@ -17,13 +17,40 @@ from app.api.schemas import ApiModel
 from app.core.principal import Principal
 from app.modules.infrastructure import discovery
 from app.modules.infrastructure.connections import ProviderConnectionService
-from app.modules.infrastructure.models import ProviderConnection
+from app.modules.infrastructure.models import Machine, ProviderConnection
 from app.modules.providers.registry import provider_registry
 from app.modules.providers.types import ProviderType
+from app.orchestration.models import Operation
 
 router = APIRouter(tags=["provider connections"])
 
 SSH_USER = r"^[a-z_][a-z0-9_-]{0,31}$"
+
+
+class CredentialRef(BaseModel):
+    """The credential a connection uses: its name and kind, never its value."""
+
+    id: uuid.UUID
+    name: str
+    kind: str
+
+
+class ValidationRun(BaseModel):
+    """The connection's latest validation operation (it may still be running)."""
+
+    operation_id: uuid.UUID
+    status: str
+    created_at: datetime
+    finished_at: datetime | None
+
+
+class OwnedMachine(BaseModel):
+    id: uuid.UUID
+    name: str
+    lifecycle_state: str
+    connectivity_status: str
+    # Carries the platform's ownership marker: power, network and destroy are available.
+    provisioned: bool
 
 
 class ConnectionOut(ApiModel):
@@ -36,14 +63,36 @@ class ConnectionOut(ApiModel):
     capabilities: list[str] = Field(default_factory=list)
     config: dict[str, Any]
     credential_id: uuid.UUID | None
+    credential: CredentialRef | None = None
+    # Where the connection points and how TLS is verified (ConnectionSummary.tls_mode).
+    endpoint: str | None = None
+    tls_mode: str = "not_applicable"
+    tls_detail: str | None = None
+    # Configuration fields that cannot change while the connection owns machines.
+    identity_fields: list[str] = Field(default_factory=list)
+    # What the last successful validation reached (an account, a project, a Docker engine).
+    validated_identity: dict[str, Any] | None = None
     status: str
+    # Why the last validation failed (auth_failed, tls_failed, unreachable, rejected,
+    # identity_changed, failed); null when it passed or has not run.
+    status_code: str | None = None
     status_message: str | None
     last_validated_at: datetime | None
+    validation: ValidationRun | None = None
     created_at: datetime
     machine_count: int = 0
+    # Listed on the single-connection endpoint only.
+    machines: list[OwnedMachine] | None = None
 
 
-def _out(connection: ProviderConnection, machines: int) -> ConnectionOut:
+def _out(
+    connection: ProviderConnection,
+    machines: int,
+    service: ProviderConnectionService,
+    *,
+    validation: Operation | None = None,
+    owned: list[Machine] | None = None,
+) -> ConnectionOut:
     out = ConnectionOut.model_validate(connection)
     cls = provider_registry.get_class(connection.provider_type)
     out.provider_name = cls.display_name
@@ -51,6 +100,30 @@ def _out(connection: ProviderConnection, machines: int) -> ConnectionOut:
     out.implementation_status = cls.implementation_status.value
     out.capabilities = sorted(c.value for c in cls.capabilities)
     out.machine_count = machines
+    credential = service.credential(connection)
+    if credential is not None:
+        out.credential = CredentialRef(id=credential.id, name=credential.name, kind=credential.kind.value)
+    summary = cls.connection_summary(provider_registry.validate_config(connection.provider_type, connection.config))
+    out.endpoint, out.tls_mode, out.tls_detail = summary.endpoint, summary.tls_mode, summary.tls_detail
+    out.identity_fields = list(cls.identity_fields)
+    if validation is not None:
+        out.validation = ValidationRun(
+            operation_id=validation.id,
+            status=validation.status.value,
+            created_at=validation.created_at,
+            finished_at=validation.finished_at,
+        )
+    if owned is not None:
+        out.machines = [
+            OwnedMachine(
+                id=m.id,
+                name=m.name,
+                lifecycle_state=m.lifecycle_state.value,
+                connectivity_status=m.connectivity_status.value,
+                provisioned=m.provisioned,
+            )
+            for m in owned
+        ]
     return out
 
 
@@ -118,7 +191,9 @@ def list_connections(
     principal: Principal = Depends(get_principal),
     service: ProviderConnectionService = Depends(get_connection_service),
 ) -> list[ConnectionOut]:
-    return [_out(c, n) for c, n in service.list_connections(principal)]
+    rows = service.list_connections(principal)
+    validations = service.latest_validations(principal, [c.id for c, _ in rows])
+    return [_out(c, n, service, validation=validations.get(c.id)) for c, n in rows]
 
 
 @router.post("/provider-connections", response_model=ConnectionWithOperation, status_code=201)
@@ -135,7 +210,10 @@ def create_connection(
         config=body.config,
         credential_id=body.credential_id,
     )
-    return ConnectionWithOperation(connection=_out(connection, 0), operation=OperationDetail.model_validate(operation))
+    return ConnectionWithOperation(
+        connection=_out(connection, 0, service, validation=operation),
+        operation=OperationDetail.model_validate(operation),
+    )
 
 
 @router.get("/provider-connections/{connection_id}", response_model=ConnectionOut)
@@ -144,8 +222,11 @@ def get_connection(
     principal: Principal = Depends(get_principal),
     service: ProviderConnectionService = Depends(get_connection_service),
 ) -> ConnectionOut:
+    """One connection with the machines it owns and its latest validation."""
     connection = service.get(principal, connection_id)
-    return _out(connection, service.machine_count(connection.id))
+    owned = service.owned_machines(connection.id)
+    validation = service.latest_validations(principal, [connection.id]).get(connection.id)
+    return _out(connection, len(owned), service, validation=validation, owned=owned)
 
 
 @router.put("/provider-connections/{connection_id}", response_model=ConnectionWithOperation)
@@ -163,7 +244,7 @@ def update_connection(
         clear_credential=body.clear_credential,
     )
     return ConnectionWithOperation(
-        connection=_out(connection, service.machine_count(connection.id)),
+        connection=_out(connection, service.machine_count(connection.id), service, validation=operation),
         operation=OperationDetail.model_validate(operation),
     )
 

@@ -193,6 +193,16 @@ class FakeDocker:
         self.containers = _Containers(self)
         self.volumes = _Volumes(self)
         self.api = _Api()
+        # Docker's daemon ID (``docker info`` "ID"); a test changes it to stand for another engine.
+        self.engine_id = "FAKE:ENGINE:0001"
+
+    def add_container(
+        self, name: str, labels: dict[str, str], *, network: str | None = None, ports: dict[str, Any] | None = None
+    ) -> FakeContainer:
+        """A container that already exists on the engine (not created through the provider)."""
+        container = FakeContainer(self, name, "ubuntu:24.04", {"labels": labels, "network": network, "ports": ports})
+        self.containers_by_name[name] = container
+        return container
 
     def ping(self) -> bool:
         return True
@@ -201,7 +211,13 @@ class FakeDocker:
         return {"Version": "29.0.0"}
 
     def info(self) -> dict[str, Any]:
-        return {"OperatingSystem": "FakeOS", "NCPU": 8, "MemTotal": 16 * 1024**3, "CgroupVersion": "2"}
+        return {
+            "ID": self.engine_id,
+            "OperatingSystem": "FakeOS",
+            "NCPU": 8,
+            "MemTotal": 16 * 1024**3,
+            "CgroupVersion": "2",
+        }
 
     def close(self) -> None:
         pass

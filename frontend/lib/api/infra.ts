@@ -55,12 +55,24 @@ function useInvalidate() {
   };
 }
 
+const validating = (c: ProviderConnection) =>
+  Boolean(c.validation && !["succeeded", "failed", "cancelled"].includes(c.validation.status));
+
 export function useConnections() {
   return useQuery({
     queryKey: infraKeys.connections,
     queryFn: () => api.get<ProviderConnection[]>("/provider-connections"),
-    refetchInterval: (query) =>
-      query.state.data?.some((c) => c.status === "unknown") ? 3_000 : false,
+    // Poll only while a validation runs; a never-validated connection is not "in progress".
+    refetchInterval: (query) => (query.state.data?.some(validating) ? 3_000 : false),
+  });
+}
+
+/** One connection, with the machines it owns. */
+export function useConnection(id: string) {
+  return useQuery({
+    queryKey: infraKeys.connection(id),
+    queryFn: () => api.get<ProviderConnection>(`/provider-connections/${id}`),
+    refetchInterval: (query) => (query.state.data && validating(query.state.data) ? 3_000 : false),
   });
 }
 
@@ -76,7 +88,15 @@ export function useCreateConnection() {
 export function useUpdateConnection() {
   const invalidate = useInvalidate();
   return useMutation({
-    mutationFn: ({ id, ...body }: { id: string; config?: Record<string, unknown>; credential_id?: string | null }) =>
+    mutationFn: ({
+      id,
+      ...body
+    }: {
+      id: string;
+      config?: Record<string, unknown>;
+      credential_id?: string | null;
+      clear_credential?: boolean;
+    }) =>
       apiRequest<{ connection: ProviderConnection; operation: OperationDetail }>(`/provider-connections/${id}`, {
         method: "PUT",
         body,

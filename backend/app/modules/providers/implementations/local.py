@@ -27,6 +27,7 @@ from app.modules.providers.base import InfrastructureProvider
 from app.modules.providers.http import ProviderApiError, ProviderUnreachableError
 from app.modules.providers.types import (
     ConnectionCheckResult,
+    ConnectionSummary,
     DiscoveredMachine,
     DiskInfo,
     Endpoint,
@@ -130,6 +131,18 @@ class LocalProvider(InfrastructureProvider):
     config_model = LocalConfig
     credential_required = False
     container_machines = True
+    # The machines are containers on one Docker engine, attached to one network and subnet.
+    identity_fields = ("docker_host", "network", "subnet")
+    identity_details = ("engine_id",)
+
+    @classmethod
+    def connection_summary(cls, config: BaseModel) -> ConnectionSummary:
+        cfg: LocalConfig = config  # type: ignore[assignment]
+        return ConnectionSummary(
+            endpoint=cfg.docker_host or "Default Docker socket (DOCKER_HOST or the system default)",
+            tls_mode="local_socket",
+            tls_detail=f"Network {cfg.network}" + (f", subnet {cfg.subnet}" if cfg.subnet else ""),
+        )
 
     def __init__(self, config: BaseModel, credential: bytes | None) -> None:
         super().__init__(config, credential)
@@ -325,6 +338,7 @@ class LocalProvider(InfrastructureProvider):
             },
             ssh_endpoint=published(SSH_PORT),
             kube_api_endpoint=published(API_PORT),
+            managed=container.labels.get(LABEL_MANAGED) == "true",
         )
 
     # ---- capabilities -------------------------------------------------------------
@@ -350,6 +364,8 @@ class LocalProvider(InfrastructureProvider):
                 "memory_mb": str(int(info.get("MemTotal", 0) / (1024 * 1024))),
                 "cgroup_version": str(info.get("CgroupVersion")),
                 "node_image": image,
+                # Docker's ID for the daemon: a different value means a different engine.
+                "engine_id": str(info.get("ID") or ""),
             },
         )
 
