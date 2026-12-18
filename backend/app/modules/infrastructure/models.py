@@ -118,8 +118,13 @@ class Machine(UUIDPrimaryKey, Timestamps, OrganizationScoped, Base):
         str_enum(MachineLifecycleState), default=MachineLifecycleState.REQUESTED
     )
     power_state: Mapped[PowerState] = mapped_column(str_enum(PowerState), default=PowerState.UNKNOWN)
-    # When the provider last reported power_state (provisioning, address wait or a power action).
+    # When the provider last reported power_state (provisioning, address wait, a power action or a
+    # provider check).
     power_observed_at: Mapped[datetime | None]
+    # The last comparison with the provider (provider_check.py): when, and what needs attention
+    # as [{code, message}] ([] when nothing). NULL until the first check.
+    provider_checked_at: Mapped[datetime | None]
+    provider_problems: Mapped[JsonList | None]
 
     # [{"type": "internal"|"external", "address": "10.0.0.5"}]
     addresses: Mapped[JsonList] = mapped_column(default=list)

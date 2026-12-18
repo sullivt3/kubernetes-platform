@@ -3,7 +3,7 @@
 **Established:** December 15, 2026, against baseline `ac7c813` and the
 [Phase 3 completion plan](phase-3-completion-plan.md).
 **Step 1: complete — acceptance contract, evidence ownership and live gates documented.**
-**Steps 2–8: complete (32 of 48 criteria verified); Steps 9–12 unstarted. Phase 3 functional acceptance is open.**
+**Steps 2–9: complete (36 of 48 criteria verified); Steps 10–12 unstarted. Phase 3 functional acceptance is open.**
 
 Thomas authorized Step 1. This step read source and tests and made one read-only query of the
 platform database (the worker1 preflight below). It did not implement application behavior, run
@@ -33,7 +33,7 @@ their code, simulator tests and **preview** label, and they have no criteria her
 | P3-06 Address change and removal | [Machine service](../backend/app/modules/infrastructure/service.py); `test_machine_addresses.py`, `test_phase3_connectivity.py` | Done in Step 6 (refusals name the reason, record-only removal stated and tested, actions on the machine page) |
 | P3-07 Network discovery | [Discovery](../backend/app/modules/infrastructure/discovery.py), [discovery UI](../frontend/features/infrastructure/discovery.tsx); `test_infrastructure_providers.py`, `test_provisioning_api.py` | Done in Step 7 (every target's outcome, inventory matches, partial and cancellable scans, published bounds, per-user limit, fuller audit); `test_phase3_discovery.py` |
 | P3-08 Provider connections | [Connection service](../backend/app/modules/infrastructure/connections.py), [connections UI](../frontend/features/infrastructure/connections.tsx) | Done in Step 8 (credential, endpoint, TLS mode, latest validation and owned machines shown; classified, secret-free failures; identity fields and validated identity guarded; imports checked against discovery and its ownership marker); `test_phase3_connections.py` |
-| P3-09 Local Docker | [Local provider](../backend/app/modules/providers/implementations/local.py); `test_infrastructure_providers.py` (fake engine) | Step 9: restart recovery, conflict and full-disk paths, cleanup reporting, host requirements |
+| P3-09 Local Docker | [Local provider](../backend/app/modules/providers/implementations/local.py); `test_infrastructure_providers.py` (fake engine) | Done in Step 9 (documented and validated host requirements, provider check after restarts, coded and retryable Docker failures, network cleanup and cleanup report on destroy, missing machines in discovery); `test_phase3_local_docker.py`, [Local Docker](local-docker.md) |
 | P3-10 Operations and recovery | [Provider workflows](../backend/app/modules/infrastructure/provider_workflows.py), [machine workflows](../backend/app/modules/infrastructure/workflows.py) | Step 10: exclusivity, retry identity, cancellation and crash recovery checked for every operation type |
 | P3-11 Authorization and tenancy | [Role policy](../backend/app/modules/organizations/policy.py), service organization filters | Steps 2–11: no route-wide test for Phase 3 routes yet; Step 2 tests machine tenancy (see "Tenancy") |
 | P3-12 Qualification and closure | [Phase 2 model](phase-2-acceptance-checklist.md), [production gates](production-readiness-review.md) | Steps 11–12: acceptance map, browser runner, live run, closure |
@@ -171,10 +171,10 @@ There are twelve groups of four criteria: **48 criteria in total**. **28 are ver
 
 ### P3-09 Local Docker — Step 9
 
-- [ ] **09a:** Host requirements are documented: Docker Engine or Desktop, privileged containers, resources and the address pool.
-- [ ] **09b:** After a Docker or worker restart, provisioned machines keep their fixed IP, ports and host key, or are reported as needing attention.
-- [ ] **09c:** Port conflicts, a full disk, a missing image and build failures give clear states and retryable operations.
-- [ ] **09d:** Destroy removes only labelled containers, and the network once unused, and reports anything left behind; discovery matches the inventory.
+- [x] **09a:** Host requirements are documented: Docker Engine or Desktop, privileged containers, resources and the address pool.
+- [x] **09b:** After a Docker or worker restart, provisioned machines keep their fixed IP, ports and host key, or are reported as needing attention.
+- [x] **09c:** Port conflicts, a full disk, a missing image and build failures give clear states and retryable operations.
+- [x] **09d:** Destroy removes only labelled containers, and the network once unused, and reports anything left behind; discovery matches the inventory.
 
 ### P3-10 Operations and recovery — Step 10
 
@@ -247,13 +247,15 @@ Consequences for the live run (scope authorized by Thomas on December 14, 2026):
 
 ## Closure boundary and next authorized work
 
-Steps 1–8 are complete and live. Step 3 added migration `0026`; Step 4 needs no migration,
+Steps 1–9 are complete and live. Step 3 added migration `0026`; Step 4 needs no migration,
 and a Level 1 drill on worker1 passed; Step 5 added migration `0027`, applied to the live
 database on December 17, 2026. Step 6 added migration `0028`, applied to the live
 database on December 17, 2026, with Thomas's approval. Step 7 needs no migration. Step 8 added
 migration `0029`, applied to the live database on December 18, 2026, with Thomas's approval, and a
-Level 1 drill through the UI passed. The next proposed step is Step 9 (Local Docker); **do not
-begin it without Thomas's instruction**.
+Level 1 drill through the UI passed. Step 9 added migration `0030`, applied to the live database on
+December 18, 2026, with Thomas's approval, and a Level 1 drill provisioned and destroyed a real
+machine. The next proposed step is Step 10 (operation recovery); **do not begin it without Thomas's
+instruction**.
 Phases 1 and 2 stay closed under their contracts. Proxmox and cloud remain preview / future
 development, and production readiness gates stay separate.
 
@@ -1254,3 +1256,105 @@ drill):**
   (both Ready) and active pods are unchanged; 0 enabled schedules and 0 active operations.
 - Driver: `.tools/phase3-live/level1_step8.py`, with `level1_step8.json` and
   `level1_step8-output.txt` (run 1: `level1_step8-run1*`), all gitignored.
+
+## Step 9 completion evidence — December 18, 2026
+
+**Host requirements (09a):**
+- [`local-docker.md`](local-docker.md) documents Docker Engine or Docker Desktop (Linux
+  containers), privileged containers (with what that means for the host), cgroup v2, memory,
+  disk, internet for the first image build, the address pool and fixed ports, restart behavior,
+  the provider check's codes and the failure codes.
+  `test_host_requirements_are_documented_and_match_the_code` and
+  `test_failure_codes_in_the_document_are_the_providers` keep it in step with `local.py`.
+- Validation checks what Docker reports: an engine running Windows containers is refused;
+  cgroup v1 and less than 4096 MB of memory are warnings in the message and details.
+  Test: `test_validation_checks_what_docker_reports`.
+
+**After a Docker or worker restart (09b):**
+- Containers have `unless-stopped`, fixed addresses (label `io.kplatform.ip`) and fixed host
+  ports, and keep their SSH host keys in `/etc`. `test_after_a_docker_restart_machines_keep_address_ports_and_container`
+  restarts the fake engine: same container, address and ports; the check finds nothing.
+- **New provider check** (`provider_check.py`): a machine's provider state is compared with its
+  record and stored as `provider_checked_at` and `provider_problems` (migration `0030`). Codes:
+  `port_in_use` and `start_failed` (Docker's `State.Error` quoted), `address_changed`,
+  `network_detached`, `ssh_endpoint_changed`, `api_endpoint_changed`, `missing`,
+  `provider_unreachable`, `check_failed`. A stopped machine is not a problem; its power state and
+  time are updated.
+  - Background: `machines.provider_check` every 60 s (expires rather than queues) for Local
+    Docker connections, with 10 s Docker calls and a half-interval budget.
+  - On demand: `POST /provider-connections/{id}/check` (`provider.check`, read-only) for any
+    provider with the `status` capability.
+- Tests: `test_a_port_taken_during_the_restart_is_reported_and_recovers` (reported, power stopped,
+  start fails with `port_in_use`, the retried operation succeeds once the port is free, same
+  ports), `test_changed_address_endpoint_and_missing_container_need_attention`,
+  `test_the_background_check_covers_local_connections_and_an_unreachable_daemon`,
+  `test_a_provision_resumed_after_a_worker_restart_reuses_its_container` and
+  `test_the_background_check_is_scheduled_every_minute_and_never_queues_up`.
+- The UI shows "Needs attention" with the reason under the machine's lifecycle state (list and
+  page), a "Provider check" line in its details, and each owned machine's check on the
+  connection's page, with **Check machines** for writers.
+
+**Failures (09c):**
+- Docker errors are classified (`LocalDockerError`): `disk_full` ("no space left on device"),
+  `port_in_use`, `image_pull_failed` (the base image cannot be downloaded) and
+  `image_build_failed`. Each message says what to do; the code reaches the operation's error.
+  Before, a full disk and a pull failure surfaced as raw Docker text with a generic code.
+- The failed operation is retried from the operation page once the cause is fixed; provisioning
+  resumes and reuses what it created. Tests: `test_a_full_disk_fails_clearly_and_the_operation_can_be_retried`,
+  `test_image_failures_are_explained_and_retryable` (3 cases) and `test_a_missing_image_is_built_again`.
+- Port conflicts while provisioning were already retried with new ports
+  (`test_local_retries_when_a_parallel_provision_took_the_address`).
+
+**Destroy and discovery (09d):**
+- Only a container with the platform's label is removed (unchanged, `test_local_refuses_unmanaged_containers`).
+- **New:** destroy also removes the network once no container uses it, only when it carries the
+  platform's label; it returns a cleanup report (`removed`, `left_behind`) kept in the
+  operation's result, with a warning in its log for anything left behind. Before, the network
+  stayed and nothing was reported. Tests:
+  `test_destroy_removes_container_volume_and_the_unused_network_and_reports_it` (a network kept
+  while an unrelated container uses it; a volume in use reported as left behind) and
+  `test_destroy_never_removes_a_network_the_platform_did_not_create`.
+- Discovery's result lists `missing_from_provider`: inventory machines whose container is gone,
+  shown on the connection's page. Test: `test_discovery_lists_inventory_machines_the_provider_no_longer_has`.
+
+**Checks:**
+- **Backend:** `test_phase3_local_docker.py`: 17 tests. **Full suite: 1724 passed** (7 min 3 s;
+  1707 before plus the 17 new ones). Ruff, format and Mypy clean.
+- **Frontend:** typecheck, lint, **168 Vitest tests** (2 new for the provider check summary), and
+  the image `kplatform-test-ui:phase3-step9`.
+- **Browser:** the new `scripts/check-phase3-local-docker.py` passed for platform-admin, operator
+  and viewer, and the six earlier Phase 3 checks passed again on the same image.
+- **Local stack (rolled out with Thomas's approval):**
+  - Idle check: 0 active operations. Migration `0030` applied to the live database.
+  - API, worker and beat restarted (beat for the new schedule): pids 24591, 24592 and 24593.
+    Readiness ok; the first `machines.provider_check` ran (no Local Docker connection yet).
+  - :3000 now runs `kplatform-test-ui:phase3-step9`; `phase3-step8` is the one backup image and
+    `phase3-step7` was removed. The Help check, the Phase 1 UI suite and the Step 8 and Step 9
+    checks passed for all roles.
+
+**Level 1 live drill through the UI (authorized by Thomas; 35 checks, all passed on the first run):**
+- Run in the retained "Phase 3 live tests" organization on this Mac's Docker Desktop 29.10.2, as a
+  temporary operator; the platform database was only read.
+- **A:** a Local Docker connection on its own network (`kplatform-l1-<run>`), added and validated
+  in the UI.
+- **B:** one machine provisioned from the provisioning page. The node image did not exist and was
+  built (about 230 MB, from `ubuntu:24.04`); the machine became ready, inspected (Ubuntu 24.04.5)
+  with its host key pinned, on its fixed address `172.28.0.10` with SSH and the API published on
+  fixed `127.0.0.1` ports.
+- **C:** `docker restart` of its container: same container, address and ports; re-inspection from
+  the machine page succeeded against the pinned host key; **Check machines** found it matching.
+- **D:** Stop and Start from the machine page: the power state followed, nothing needed attention,
+  and the address and ports stayed the same.
+- **E:** `docker network disconnect`: the check reported `network_detached`, and the machine page
+  showed "Needs attention" with the reason; after reconnecting with its fixed address the check was
+  clean.
+- **F:** destroyed from the machine page: the result reported the container, its volume and the
+  network removed and nothing left behind; Docker confirmed all three gone, and the machine left
+  the inventory.
+- **Cleanup and postflight:** the connection, the key credential and the temporary membership are
+  gone. Docker's containers, networks and volumes are exactly as before; the new node image and the
+  `ubuntu:24.04` base stay cached (expected, as for any first provision). The Default
+  organization's records, the cluster's nodes (both Ready) and active pods are unchanged; 0 enabled
+  schedules and 0 active operations.
+- Driver: `.tools/phase3-live/level1_step9.py`, with `level1_step9.json` and
+  `level1_step9-output.txt` (gitignored).

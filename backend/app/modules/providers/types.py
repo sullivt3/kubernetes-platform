@@ -127,6 +127,13 @@ class MachineSpecRequest(BaseModel):
     ssh_public_key: str | None = None
 
 
+class ProviderProblem(BaseModel):
+    """Something about a machine at its provider that needs attention (e.g. it failed to start)."""
+
+    code: str
+    message: str
+
+
 class MachineStatus(BaseModel):
     external_id: str
     exists: bool
@@ -134,6 +141,16 @@ class MachineStatus(BaseModel):
     addresses: list[MachineAddress] = Field(default_factory=list)
     ssh_endpoint: Endpoint | None = None
     kube_api_endpoint: Endpoint | None = None
+    # Provider-specific findings, such as a container that failed to start or lost its fixed
+    # address. The platform adds its own comparisons with the inventory record.
+    problems: list[ProviderProblem] = Field(default_factory=list)
+
+
+class CleanupReport(BaseModel):
+    """What a delete removed at the provider and anything it left behind."""
+
+    removed: list[str] = Field(default_factory=list)
+    left_behind: list[str] = Field(default_factory=list)
 
 
 class NetworkConfigRequest(BaseModel):

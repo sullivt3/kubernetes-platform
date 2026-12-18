@@ -10,6 +10,7 @@ import {
   hasFilters,
   inspectionFact,
   livenessFact,
+  providerCheckSummary,
   machineInventoryState,
   normalizeFingerprint,
   powerFact,
@@ -180,5 +181,25 @@ describe("SSH trust", () => {
     expect(normalizeFingerprint("MD5:16:27:ac")).toBeNull();
     expect(normalizeFingerprint("SHA256:")).toBeNull();
     expect(normalizeFingerprint("SHA256:has spaces")).toBeNull();
+  });
+});
+
+describe("provider check", () => {
+  const now = Date.parse("2026-12-18T12:00:00Z");
+  const checked = "2026-12-18T11:59:00Z";
+  it("is not shown for registered SSH servers", () => {
+    expect(providerCheckSummary({ provider_type: "ssh", provider_checked_at: checked, provider_problems: [] }, now)).toBeUndefined();
+  });
+  it("says when a machine was never checked, matches, or needs attention", () => {
+    expect(providerCheckSummary({ provider_type: "local", provider_checked_at: null, provider_problems: null }, now)).toBe(
+      "Not checked against the provider yet",
+    );
+    expect(providerCheckSummary({ provider_type: "local", provider_checked_at: checked, provider_problems: [] }, now)).toBe(
+      "Matches the provider (checked 1 minute ago)",
+    );
+    const problems = [{ code: "port_in_use", message: "A published port is already in use." }];
+    expect(providerCheckSummary({ provider_type: "local", provider_checked_at: checked, provider_problems: problems }, now)).toBe(
+      "A published port is already in use. (checked 1 minute ago)",
+    );
   });
 });

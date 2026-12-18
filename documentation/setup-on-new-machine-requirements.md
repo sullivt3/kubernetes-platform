@@ -21,7 +21,7 @@ progress, [`STATUS.md`](STATUS.md) is the source of truth, not this file.
 | 8 | [`../frontend/AGENTS.md`](../frontend/AGENTS.md) | Required before editing `frontend/`; also consult `frontend/node_modules/next/dist/docs/` (Next.js 16) |
 
 Read as needed:
-- **Infrastructure work (Phase 3):** [`machine-inspection.md`](machine-inspection.md) (the published inspection rules; a test keeps it in step with `facts.py`), [`cluster-integrations.md`](cluster-integrations.md), [`fedora.md`](fedora.md), [`../automation/README.md`](../automation/README.md).
+- **Infrastructure work (Phase 3):** [`machine-inspection.md`](machine-inspection.md) (the published inspection rules; a test keeps it in step with `facts.py`), [`local-docker.md`](local-docker.md) (Local Docker host requirements, restart checks and failure codes), [`cluster-integrations.md`](cluster-integrations.md), [`fedora.md`](fedora.md), [`../automation/README.md`](../automation/README.md).
 - **Earlier phases, for precedent:** [`phase-2-closure.md`](phase-2-closure.md), [`phase-2-completion-plan.md`](phase-2-completion-plan.md), [`phase-1-closure.md`](phase-1-closure.md).
 - **Readiness and remaining work:** [`production-readiness-review.md`](production-readiness-review.md), [`phase-8-remaining.md`](phase-8-remaining.md).
 - **History only:** [`handoffs/2026-11-to-12.md`](handoffs/2026-11-to-12.md). Never treat it as current authorization.

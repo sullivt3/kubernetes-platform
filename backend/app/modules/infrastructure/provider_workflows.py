@@ -2,6 +2,7 @@
 
 provider.validate     check a provider connection and record its status
 provider.discover     list the machines a provider knows about (read-only)
+provider.check        compare the machines with the provider and record what needs attention
 machine.provision     create a machine through its provider, wait for SSH, inspect it
 machine.power         start / stop / reboot a provider-managed machine
 machine.deprovision   destroy a platform-provisioned machine and drop it from the inventory
@@ -64,6 +65,7 @@ from app.orchestration.workflow import (
 
 PROVIDER_VALIDATE = "provider.validate"
 PROVIDER_DISCOVER = "provider.discover"
+PROVIDER_CHECK = "provider.check"
 MACHINE_PROVISION = "machine.provision"
 MACHINE_POWER = "machine.power"
 MACHINE_NETWORK = "machine.network"
@@ -292,7 +294,23 @@ def step_discover(ctx: StepContext) -> dict[str, Any]:
     ctx.info(f"Found {len(machines)} machine(s); {sum(1 for m in machines if m['inventory_machine'])} in the inventory")
     owned = sum(1 for m in machines if m["managed"])
     ctx.info(f"{owned} of {len(machines)} carry the platform's ownership marker")
-    ctx.set_result({"machines": machines, "discovered_at": datetime.now(UTC).isoformat(), "identity": identity})
+    found_ids = {item.external_id for item in found}
+    # Inventory machines of this connection the provider no longer lists (removed outside the platform).
+    missing = sorted(
+        name
+        for external_id, name in known.items()
+        if external_id not in found_ids and not external_id.startswith(PENDING_PREFIX)
+    )
+    if missing:
+        ctx.warning(f"In the inventory but not found at the provider: {', '.join(missing)}")
+    ctx.set_result(
+        {
+            "machines": machines,
+            "missing_from_provider": missing,
+            "discovered_at": datetime.now(UTC).isoformat(),
+            "identity": identity,
+        }
+    )
     return {"count": len(machines)}
 
 
@@ -307,6 +325,51 @@ workflow_registry.register(
             type="provider_connection", id=str(p.connection_id), name=p.connection_name, exclusive=False
         ),
         title_for=lambda p: f"Discover machines on {p.connection_name}",
+    )
+)
+
+
+# ---- provider.check -------------------------------------------------------------------
+
+
+def step_check(ctx: StepContext) -> dict[str, Any]:
+    """Compare every machine of the connection with the provider (provider_check.py)."""
+    from app.modules.infrastructure import provider_check
+
+    p: ConnectionParams = ctx.params  # type: ignore[assignment]
+    with ctx.db() as session:
+        machines = provider_check.checked_machines(session, p.connection_id)
+        names = [m.name for m in machines]
+    if not names:
+        ctx.info("No machines to check (machines being provisioned or destroyed are left to their operation)")
+        ctx.set_result({"machines": []})
+        return {"checked": 0}
+    with provider_for(ctx, p.connection_id) as provider, ctx.db() as session:
+        machines = provider_check.checked_machines(session, p.connection_id)
+        results = provider_check.check_machines(provider, machines, datetime.now(UTC))
+    for name, problems in results.items():
+        if problems:
+            for item in problems:
+                ctx.warning(f"{name}: {item['message']}")
+        else:
+            ctx.info(f"{name}: matches the provider")
+    attention = sum(1 for problems in results.values() if problems)
+    ctx.set_result({"machines": [{"name": n, "problems": pr} for n, pr in results.items()], "attention": attention})
+    ctx.info(f"Checked {len(results)} machine(s); {attention} need attention")
+    return {"checked": len(results), "attention": attention}
+
+
+workflow_registry.register(
+    WorkflowDefinition(
+        type=PROVIDER_CHECK,
+        title="Check machines against the provider",
+        description="Compare each machine with the provider's state and record what needs attention (read-only).",
+        params_model=ConnectionParams,
+        plan=lambda _p: [StepDefinition("check", "Compare machines with the provider", step_check, max_attempts=2)],
+        target=lambda p: OperationTarget(
+            type="provider_connection", id=str(p.connection_id), name=p.connection_name, exclusive=False
+        ),
+        title_for=lambda p: f"Check machines on {p.connection_name}",
     )
 )
 
@@ -552,9 +615,14 @@ def step_destroy(ctx: StepContext) -> dict[str, Any]:
                 ctx.info("Nothing was created at the provider")
                 return {"deleted": None}
             external_id = match.external_id
-        provider.delete(MachineRef(external_id=external_id))
+        report = provider.delete(MachineRef(external_id=external_id))
     ctx.info(f"Deleted {external_id} at the provider")
-    return {"deleted": external_id}
+    cleanup: dict[str, list[str]] = report.model_dump() if report else {}
+    for item in cleanup.get("removed", []):
+        ctx.info(f"Removed {item}")
+    for item in cleanup.get("left_behind", []):
+        ctx.warning(f"Left behind: {item}")
+    return {"deleted": external_id, "cleanup": cleanup}
 
 
 def step_forget(ctx: StepContext) -> dict[str, Any]:
@@ -564,7 +632,10 @@ def step_forget(ctx: StepContext) -> dict[str, Any]:
         if machine is not None:
             session.delete(machine)
     ctx.info(f"{p.machine_name} removed from the inventory")
-    ctx.set_result({"machine": p.machine_name, "deleted": ctx.outputs.get("destroy", {}).get("deleted")})
+    destroyed = ctx.outputs.get("destroy", {})
+    ctx.set_result(
+        {"machine": p.machine_name, "deleted": destroyed.get("deleted"), "cleanup": destroyed.get("cleanup", {})}
+    )
     return {}
 
 

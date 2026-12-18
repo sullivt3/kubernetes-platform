@@ -95,6 +95,10 @@ class MachineOut(ApiModel):
     external_id: str
     power_state: str
     power_observed_at: datetime | None = None
+    # The last comparison with the provider and what needs attention ([{code, message}], [] when
+    # nothing); null before the first check.
+    provider_checked_at: datetime | None = None
+    provider_problems: list[dict[str, str]] | None = None
     provisioned: bool
     requested_spec: dict[str, Any]
     provider_metadata: dict[str, Any]

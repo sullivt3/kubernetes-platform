@@ -38,6 +38,12 @@ celery_app.conf.update(
             "schedule": float(settings.machine_probe_interval_seconds),
             "options": {"expires": float(settings.machine_probe_interval_seconds)},
         },
+        # Local Docker machines against their containers (address, ports, start failures).
+        "check-provider-machines": {
+            "task": "machines.provider_check",
+            "schedule": 60.0,
+            "options": {"expires": 60.0},
+        },
         "schedule-workflows": {"task": "workflows.schedule", "schedule": 30.0},
         "schedule-monitoring-backups": {"task": "observability.schedule", "schedule": 30.0},
         "reconcile-gitops": {"task": "gitops.reconcile", "schedule": 30.0},
@@ -114,6 +120,17 @@ def probe_machines() -> dict[str, int]:
 
     load_workflows()
     return run_probe(get_session_factory(), get_secret_store())
+
+
+@celery_app.task(name="machines.provider_check")
+def check_provider_machines() -> dict:
+    from app.core.secrets import get_secret_store
+    from app.db.session import get_session_factory
+    from app.modules.infrastructure.provider_check import check_local_connections
+    from app.orchestration.runtime import load_workflows
+
+    load_workflows()
+    return check_local_connections(get_session_factory(), get_secret_store())
 
 
 @celery_app.task(name="remediation.scan")

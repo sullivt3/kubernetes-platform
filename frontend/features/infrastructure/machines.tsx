@@ -82,6 +82,7 @@ import {
   selectionState,
   updateMachineInventory,
   type FilterKey,
+  providerCheckSummary,
 } from "./machine-inventory";
 
 const NAME_PATTERN = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
@@ -239,6 +240,22 @@ export function LifecycleCell({ machine }: { machine: Machine }) {
       {machine.last_error && (
         <p className="mt-1 max-w-64 truncate text-xs text-red-300" title={machine.last_error}>{machine.last_error}</p>
       )}
+      <ProviderAttention machine={machine} />
+    </div>
+  );
+}
+
+/** What the last comparison with the provider found, when something needs attention. */
+export function ProviderAttention({ machine }: { machine: Machine }) {
+  const problems = machine.provider_problems ?? [];
+  if (problems.length === 0) return null;
+  return (
+    <div className="mt-1 space-y-0.5" data-provider-attention>
+      <StatusPill tone="warning" icon={AlertTriangle}>Needs attention</StatusPill>
+      <p className="max-w-64 truncate text-xs text-amber-200" title={problems.map((p) => p.message).join("\n")}>
+        {problems[0].message}
+      </p>
+      {machine.provider_checked_at && <FactTime>Provider check {formatRelative(machine.provider_checked_at)}</FactTime>}
     </div>
   );
 }
@@ -522,6 +539,7 @@ export function MachineDetails({ machine }: { machine: Machine }) {
     ["Last seen", machine.last_seen_at ? formatRelative(machine.last_seen_at) : "Never"],
     ["Provisioned", machine.provisioned ? "By the platform" : "No (registered server)"],
     ["Provider ID", machine.provider_type && machine.provider_type !== "ssh" ? machine.external_id : undefined],
+    ["Provider check", providerCheckSummary(machine)],
     [
       "Requested size",
       machine.requested_spec.cpu_cores

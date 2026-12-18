@@ -327,6 +327,12 @@ class ProviderConnectionService:
         self._require(cls, ProviderCapability.VALIDATE_CONNECTION)
         return self.operations.submit(principal, wf.PROVIDER_VALIDATE, self._params(connection))
 
+    def check(self, principal: Principal, connection_id: uuid.UUID) -> Operation:
+        """Compare the connection's machines with the provider (read-only; ``provider.check``)."""
+        connection = self.get(principal, connection_id)
+        self._require(self._provider_class(connection.provider_type), ProviderCapability.STATUS)
+        return self.operations.submit(principal, wf.PROVIDER_CHECK, self._params(connection))
+
     def discover(self, principal: Principal, connection_id: uuid.UUID) -> Operation:
         connection = self.get(principal, connection_id)
         self._require(self._provider_class(connection.provider_type), ProviderCapability.DISCOVER)

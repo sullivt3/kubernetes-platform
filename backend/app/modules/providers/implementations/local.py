@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 from app.modules.providers.base import InfrastructureProvider
 from app.modules.providers.http import ProviderApiError, ProviderUnreachableError
 from app.modules.providers.types import (
+    CleanupReport,
     ConnectionCheckResult,
     ConnectionSummary,
     DiscoveredMachine,
@@ -41,6 +42,7 @@ from app.modules.providers.types import (
     PowerAction,
     ProviderCapability,
     ProviderCategory,
+    ProviderProblem,
     ProviderType,
 )
 
@@ -53,7 +55,52 @@ API_PORT = "6443/tcp"
 # Machines get .10-.199 of the network; .200-.254 stay free for virtual IPs (kube-vip).
 FIRST_HOST, LAST_HOST = 10, 199
 CREATE_ATTEMPTS = 5
+# Memory below which validation warns (one kubeadm node needs about 2 GB).
+MIN_MEMORY_MB = 4096
 CONFLICT_MARKERS = ("address already in use", "already allocated", "port is already allocated")
+
+
+# Docker error text -> (code, what it means and what to do). Checked in order, case-insensitive.
+FAILURES: tuple[tuple[tuple[str, ...], str, str], ...] = (
+    (
+        ("no space left on device",),
+        "disk_full",
+        "The Docker host is out of disk space. Free space (for example `docker system prune` for unused "
+        "images and build cache, or enlarge Docker Desktop's disk), then retry the operation.",
+    ),
+    (
+        CONFLICT_MARKERS,
+        "port_in_use",
+        "A port the machine publishes on 127.0.0.1 is already in use by another program on the Docker host. "
+        "Stop that program, then retry; or destroy the machine and provision it again to get new ports.",
+    ),
+)
+IMAGE_PULL_MARKERS = (
+    "pull access denied",
+    "dial tcp",
+    "no such host",
+    "i/o timeout",
+    "tls handshake",
+    "manifest unknown",
+    "toomanyrequests",
+)
+
+
+class LocalDockerError(ProviderApiError):
+    """A Docker failure with a code (``disk_full``, ``port_in_use``, ``image_pull_failed``...)."""
+
+    def __init__(self, message: str, *, code: str, status: int = 0) -> None:
+        super().__init__(message, status=status, details={"reason": code})
+        self.code = code
+
+
+def explain(what: str, text: str, status: int = 0) -> ProviderApiError:
+    """A Docker error as a clear message, with a code for the failures the platform knows."""
+    lower = text.lower()
+    for markers, code, meaning in FAILURES:
+        if any(m in lower for m in markers):
+            return LocalDockerError(f"{what}: {meaning} (Docker: {text})", code=code, status=status)
+    return ProviderApiError(f"{what}: {text}", status=status)
 
 
 def node_image_tag() -> str:
@@ -147,6 +194,8 @@ class LocalProvider(InfrastructureProvider):
     def __init__(self, config: BaseModel, credential: bytes | None) -> None:
         super().__init__(config, credential)
         self._client: Any = None
+        # Seconds for each Docker API call; the background machine check uses a short one.
+        self.timeout = 120
 
     @property
     def cfg(self) -> LocalConfig:
@@ -160,9 +209,9 @@ class LocalProvider(InfrastructureProvider):
 
             try:
                 self._client = (
-                    docker.DockerClient(base_url=self.cfg.docker_host, timeout=120)
+                    docker.DockerClient(base_url=self.cfg.docker_host, timeout=self.timeout)
                     if self.cfg.docker_host
-                    else docker.from_env(timeout=120)
+                    else docker.from_env(timeout=self.timeout)
                 )
                 self._client.ping()
             except docker.errors.DockerException as exc:
@@ -178,8 +227,10 @@ class LocalProvider(InfrastructureProvider):
         except docker.errors.NotFound:
             raise
         except docker.errors.APIError as exc:
-            raise ProviderApiError(f"{what}: {exc.explanation or exc}", status=exc.status_code or 0) from exc
+            raise explain(what, str(exc.explanation or exc), exc.status_code or 0) from exc
         except docker.errors.DockerException as exc:
+            if any(m in str(exc).lower() for markers, _, _ in FAILURES for m in markers):
+                raise explain(what, str(exc)) from exc
             raise ProviderUnreachableError(f"{what}: {exc}") from exc
 
     def _container(self, external_id: str) -> Any | None:
@@ -282,6 +333,23 @@ class LocalProvider(InfrastructureProvider):
             probe.bind(("127.0.0.1", 0))
             return int(probe.getsockname()[1])
 
+    @staticmethod
+    def _image_error(text: str) -> ProviderApiError:
+        lower = text.lower()
+        if any(m in lower for markers, _, _ in FAILURES for m in markers):
+            return explain("Building the node image", text)
+        if any(m in lower for m in IMAGE_PULL_MARKERS):
+            return LocalDockerError(
+                "Building the node image failed: the base image (ubuntu:24.04) could not be downloaded. The first "
+                f"machine needs internet access from the Docker host; check it, then retry. (Docker: {text})",
+                code="image_pull_failed",
+            )
+        return LocalDockerError(
+            f"Building the node image failed; retry the operation, and check the Docker host if it fails again. "
+            f"(Docker: {text})",
+            code="image_build_failed",
+        )
+
     def ensure_image(self) -> str:
         import docker
 
@@ -294,9 +362,9 @@ class LocalProvider(InfrastructureProvider):
                 client.images.build(fileobj=_build_context(), custom_context=True, tag=tag, rm=True, pull=True)
             except docker.errors.BuildError as exc:
                 tail = " ".join(str(line.get("stream", "")).strip() for line in list(exc.build_log)[-5:])
-                raise ProviderApiError(f"Building the node image failed: {exc.msg} {tail}".strip()) from exc
+                raise self._image_error(f"{exc.msg} {tail}".strip()) from exc
             except docker.errors.APIError as exc:
-                raise ProviderApiError(f"Building the node image failed: {exc.explanation or exc}") from exc
+                raise self._image_error(str(exc.explanation or exc)) from exc
         return tag
 
     def _describe(self, container: Any) -> DiscoveredMachine:
@@ -354,18 +422,37 @@ class LocalProvider(InfrastructureProvider):
             image = "present"
         except docker.errors.ImageNotFound:
             image = "built on first provision (needs internet access)"
+        summary = f"Docker {version.get('Version')} on {info.get('OperatingSystem')}"
+        memory_mb = int(info.get("MemTotal", 0) / (1024 * 1024))
+        # The host requirements (documentation/local-docker.md) that Docker reports itself.
+        if str(info.get("OSType", "linux")).lower() != "linux":
+            return ConnectionCheckResult(
+                ok=False,
+                message=f"{summary} runs {info.get('OSType')} containers; machines need Linux containers "
+                "(in Docker Desktop: Switch to Linux containers)",
+                details={"os_type": str(info.get("OSType"))},
+            )
+        warnings = []
+        if str(info.get("CgroupVersion", "2")) == "1":
+            warnings.append("cgroup v1: current Kubernetes versions need cgroup v2")
+        if memory_mb and memory_mb < MIN_MEMORY_MB:
+            warnings.append(
+                f"{memory_mb} MB of memory for Docker; a Kubernetes node needs about 2 GB, "
+                f"so plan for {MIN_MEMORY_MB} MB or more"
+            )
         return ConnectionCheckResult(
             ok=True,
-            message=f"Docker {version.get('Version')} on {info.get('OperatingSystem')}",
+            message=summary + (f"; warnings: {'; '.join(warnings)}" if warnings else ""),
             details={
                 "docker_version": str(version.get("Version")),
                 "os": str(info.get("OperatingSystem")),
                 "cpus": str(info.get("NCPU")),
-                "memory_mb": str(int(info.get("MemTotal", 0) / (1024 * 1024))),
+                "memory_mb": str(memory_mb),
                 "cgroup_version": str(info.get("CgroupVersion")),
                 "node_image": image,
                 # Docker's ID for the daemon: a different value means a different engine.
                 "engine_id": str(info.get("ID") or ""),
+                **({"warnings": "; ".join(warnings)} if warnings else {}),
             },
         )
 
@@ -455,17 +542,52 @@ class LocalProvider(InfrastructureProvider):
             return self._describe(container)
         raise ProviderApiError(f"Could not allocate a free address/port after {CREATE_ATTEMPTS} attempts: {last_error}")
 
-    def delete(self, machine: MachineRef) -> None:
+    def delete(self, machine: MachineRef) -> CleanupReport:
+        """Remove the platform's container, its /var volume and, once unused, its network.
+
+        Only a container with the platform's label is removed (``_container`` refuses others), and
+        only a network the platform created. Anything that could not be removed is reported.
+        """
         import docker
 
+        report = CleanupReport()
         container = self._container(machine.external_id)
         if container is not None:
             self._call("Remove container", container.remove, force=True, v=False)
+            report.removed.append(f"container {machine.external_id}")
+        volume_name = f"{machine.external_id}-var"
         try:
-            volume = self._docker().volumes.get(f"{machine.external_id}-var")
-            self._call("Remove volume", volume.remove, force=True)
+            volume = self._docker().volumes.get(volume_name)
         except docker.errors.NotFound:
-            pass
+            volume = None
+        if volume is not None:
+            try:
+                self._call("Remove volume", volume.remove, force=True)
+                report.removed.append(f"volume {volume_name}")
+            except ProviderApiError as exc:
+                report.left_behind.append(f"volume {volume_name}: {exc.message}")
+        self._remove_network_if_unused(report)
+        return report
+
+    def _remove_network_if_unused(self, report: CleanupReport) -> None:
+        import docker
+
+        try:
+            network = self._docker().networks.get(self.cfg.network)
+        except docker.errors.NotFound:
+            return
+        if (network.attrs.get("Labels") or {}).get(LABEL_NETWORK) != "true":
+            return  # not created by the platform: never removed
+        users = self._call(
+            "List containers", self._docker().containers.list, all=True, filters={"network": self.cfg.network}
+        )
+        if users:
+            return  # still used by other machines (or other containers)
+        try:
+            self._call("Remove network", network.remove)
+            report.removed.append(f"network {self.cfg.network}")
+        except ProviderApiError as exc:
+            report.left_behind.append(f"network {self.cfg.network}: {exc.message}")
 
     def get_status(self, machine: MachineRef) -> MachineStatus:
         container = self._container(machine.external_id)
@@ -479,7 +601,53 @@ class LocalProvider(InfrastructureProvider):
             addresses=described.addresses,
             ssh_endpoint=described.ssh_endpoint,
             kube_api_endpoint=described.kube_api_endpoint,
+            problems=self._problems(container),
         )
+
+    def _problems(self, container: Any) -> list[ProviderProblem]:
+        """What Docker reports that needs attention (after ``_describe`` reloaded the container).
+
+        A container stopped on purpose is not a problem. One that failed to start (for example
+        because a published port is taken after a Docker restart), keeps restarting, or runs
+        without its fixed address is.
+        """
+        attrs = container.attrs
+        state = attrs.get("State") or {}
+        status = str(state.get("Status") or container.status)
+        error = str(state.get("Error") or "")
+        problems: list[ProviderProblem] = []
+        if error or status in ("dead", "restarting", "created"):
+            detail = error or {
+                "dead": "Docker marks it dead",
+                "restarting": "it keeps restarting",
+                "created": "it was created but never started",
+            }.get(status, status)
+            explained = explain(f"The container is {status}", detail)
+            code = explained.code if isinstance(explained, LocalDockerError) else "start_failed"
+            problems.append(ProviderProblem(code=code, message=explained.message))
+        if status == "running":
+            fixed = container.labels.get("io.kplatform.ip", "")
+            network = ((attrs.get("NetworkSettings") or {}).get("Networks") or {}).get(self.cfg.network)
+            actual = (network or {}).get("IPAddress", "")
+            if network is None:
+                problems.append(
+                    ProviderProblem(
+                        code="network_detached",
+                        message=f"The container is not attached to network {self.cfg.network}, so it has lost "
+                        f"its fixed address {fixed or ''}. Reconnect it, or destroy and provision it again.".replace(
+                            "  ", " "
+                        ),
+                    )
+                )
+            elif fixed and actual and actual != fixed:
+                problems.append(
+                    ProviderProblem(
+                        code="address_changed",
+                        message=f"The container has {actual} instead of its fixed address {fixed}. A Kubernetes "
+                        "node whose address changes breaks its cluster; destroy and provision it again.",
+                    )
+                )
+        return problems
 
     def get_specifications(self, machine: MachineRef) -> HardwareSpec:
         container = self._container(machine.external_id)

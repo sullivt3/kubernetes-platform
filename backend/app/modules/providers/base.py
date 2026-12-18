@@ -29,6 +29,7 @@ from app.core.errors import CapabilityNotSupportedError
 from app.modules.credentials.models import CredentialKind
 from app.modules.infrastructure.host_access import HostEndpoint
 from app.modules.providers.types import (
+    CleanupReport,
     ConnectionCheckResult,
     ConnectionSummary,
     DiscoveredMachine,
@@ -120,7 +121,8 @@ class InfrastructureProvider(ABC):
     def provision(self, request: MachineSpecRequest) -> DiscoveredMachine:
         raise self._unsupported(ProviderCapability.PROVISION)
 
-    def delete(self, machine: MachineRef) -> None:
+    def delete(self, machine: MachineRef) -> CleanupReport | None:
+        """Delete the machine; optionally report what was removed and anything left behind."""
         raise self._unsupported(ProviderCapability.DELETE)
 
     def get_status(self, machine: MachineRef) -> MachineStatus:

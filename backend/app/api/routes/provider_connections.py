@@ -51,6 +51,9 @@ class OwnedMachine(BaseModel):
     connectivity_status: str
     # Carries the platform's ownership marker: power, network and destroy are available.
     provisioned: bool
+    # The last comparison with the provider and what needs attention (see machines).
+    provider_checked_at: datetime | None = None
+    provider_problems: list[dict[str, str]] | None = None
 
 
 class ConnectionOut(ApiModel):
@@ -121,6 +124,8 @@ def _out(
                 lifecycle_state=m.lifecycle_state.value,
                 connectivity_status=m.connectivity_status.value,
                 provisioned=m.provisioned,
+                provider_checked_at=m.provider_checked_at,
+                provider_problems=m.provider_problems,
             )
             for m in owned
         ]
@@ -267,6 +272,20 @@ def validate_connection(
     service: ProviderConnectionService = Depends(get_connection_service),
 ) -> OperationDetail:
     return OperationDetail.model_validate(service.validate(principal, connection_id))
+
+
+@router.post("/provider-connections/{connection_id}/check", response_model=OperationDetail, status_code=202)
+def check_machines(
+    connection_id: uuid.UUID,
+    principal: Principal = Depends(get_principal),
+    service: ProviderConnectionService = Depends(get_connection_service),
+) -> OperationDetail:
+    """Compare each machine with the provider and record what needs attention (`provider.check`, read-only).
+
+    Each machine's `provider_checked_at` and `provider_problems` are updated; the operation's result lists
+    them. Local Docker connections are also checked in the background every minute.
+    """
+    return OperationDetail.model_validate(service.check(principal, connection_id))
 
 
 @router.post("/provider-connections/{connection_id}/discover", response_model=OperationDetail, status_code=202)

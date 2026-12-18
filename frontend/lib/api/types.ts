@@ -427,6 +427,10 @@ export interface Machine {
   power_state: "unknown" | "running" | "stopped" | "suspended";
   /** When the provider last reported power_state; null if it never has. */
   power_observed_at?: string | null;
+  /** The last comparison with the provider; null before the first one. */
+  provider_checked_at?: string | null;
+  /** What that comparison found ([] when nothing needs attention); null before the first one. */
+  provider_problems?: { code: string; message: string }[] | null;
   provisioned: boolean;
   requested_spec: { cpu_cores?: number; memory_mb?: number; disk_gb?: number };
   provider_metadata: Record<string, string>;
@@ -483,6 +487,8 @@ export interface ProviderConnection {
     lifecycle_state: string;
     connectivity_status: string;
     provisioned: boolean;
+    provider_checked_at: string | null;
+    provider_problems: { code: string; message: string }[] | null;
   }[] | null;
 }
 

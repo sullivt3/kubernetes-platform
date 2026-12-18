@@ -122,6 +122,15 @@ export function useValidateConnection() {
   });
 }
 
+/** Compare a connection's machines with the provider (read-only; ``provider.check``). */
+export function useCheckMachines() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (id: string) => api.post<OperationDetail>(`/provider-connections/${id}/check`, {}),
+    onSuccess: invalidate,
+  });
+}
+
 export function useDiscoverMachines() {
   const invalidate = useInvalidate();
   return useMutation({

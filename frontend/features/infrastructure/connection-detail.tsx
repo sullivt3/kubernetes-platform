@@ -1,17 +1,20 @@
 "use client";
 
-import { ArrowLeft, Lock, Plug } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Lock, Plug, ScanSearch } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 
 import { EmptyState, ErrorState } from "@/components/common/page";
 import { ImplementationBadge, StatusPill } from "@/components/common/status";
+import { useCan } from "@/components/providers/auth";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ApiError } from "@/lib/api/client";
 import { useProviders } from "@/lib/api/hooks";
-import { useConnection } from "@/lib/api/infra";
+import { useCheckMachines, useConnection } from "@/lib/api/infra";
 import type { ProviderConnection } from "@/lib/api/types";
 import { formatRelative, humanize } from "@/lib/format";
 
@@ -139,11 +142,39 @@ function IdentityFacts({ connection }: { connection: ProviderConnection }) {
 }
 
 function OwnedMachines({ connection }: { connection: ProviderConnection }) {
+  const router = useRouter();
   const machines = connection.machines ?? [];
+  const check = useCheckMachines();
+  const canCheck = useCan("infrastructure.write") && connection.capabilities.includes("status") && machines.length > 0;
   return (
     <Card>
-      <CardHeader>
-        <CardTitle className="text-base">Machines that belong to this connection</CardTitle>
+      <CardHeader className="flex flex-row items-start justify-between gap-3">
+        <div className="space-y-1">
+          <CardTitle className="text-base">Machines that belong to this connection</CardTitle>
+          {connection.provider_type === "local" && machines.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              Compared with their containers every minute: address, ports and whether they started.
+            </p>
+          )}
+        </div>
+        {canCheck && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={check.isPending}
+            onClick={() =>
+              check.mutate(connection.id, {
+                onSuccess: (op) =>
+                  toast.info(`Checking machines on ${connection.name}`, {
+                    action: { label: "View", onClick: () => router.push(`/operations/${op.id}`) },
+                  }),
+                onError: (e) => toast.error("Could not check the machines", { description: e.message }),
+              })
+            }
+          >
+            <ScanSearch /> Check machines
+          </Button>
+        )}
       </CardHeader>
       <CardContent className="px-0">
         {machines.length === 0 ? (
@@ -158,6 +189,7 @@ function OwnedMachines({ connection }: { connection: ProviderConnection }) {
                 <TableHead>State</TableHead>
                 <TableHead>SSH</TableHead>
                 <TableHead>Lifecycle control</TableHead>
+                <TableHead>Provider check</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -175,6 +207,23 @@ function OwnedMachines({ connection }: { connection: ProviderConnection }) {
                       <StatusPill tone="success">Platform-created</StatusPill>
                     ) : (
                       <span className="text-xs text-muted-foreground">Imported: inspect and SSH only</span>
+                    )}
+                  </TableCell>
+                  <TableCell className="max-w-96 whitespace-normal" data-provider-check={m.name}>
+                    {!m.provider_checked_at ? (
+                      <span className="text-xs text-muted-foreground">Not checked yet</span>
+                    ) : m.provider_problems?.length ? (
+                      <div className="space-y-1">
+                        <StatusPill tone="warning" icon={AlertTriangle}>Needs attention</StatusPill>
+                        {m.provider_problems.map((p) => (
+                          <p key={p.code} className="text-xs text-amber-200">{p.message}</p>
+                        ))}
+                      </div>
+                    ) : (
+                      <StatusPill tone="success">Matches the provider</StatusPill>
+                    )}
+                    {m.provider_checked_at && (
+                      <p className="text-xs text-muted-foreground">Checked {formatRelative(m.provider_checked_at)}</p>
                     )}
                   </TableCell>
                 </TableRow>

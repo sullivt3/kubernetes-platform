@@ -1,4 +1,5 @@
 import type { InspectionChange, Machine } from "@/lib/api/types";
+import { formatRelative } from "@/lib/format";
 
 /** URL-held machine inventory state: filters (replaced while typing) and the selected machine (pushed). */
 export const FILTER_KEYS = ["q", "provider", "lifecycle", "connectivity", "cluster", "connection"] as const;
@@ -169,4 +170,18 @@ export function distinctOptions(machines: Machine[]) {
   }
   const sorted = (map: Map<string, string>) => [...map.entries()].sort((a, b) => a[1].localeCompare(b[1]));
   return { providers, clusters: sorted(clusters), connections: sorted(connections) };
+}
+
+/** The last check against the provider as a sentence; undefined for registered SSH servers. */
+export function providerCheckSummary(
+  machine: Pick<Machine, "provider_type" | "provider_checked_at" | "provider_problems">,
+  now: number = Date.now(),
+): string | undefined {
+  if (!machine.provider_type || machine.provider_type === "ssh") return undefined;
+  if (!machine.provider_checked_at) return "Not checked against the provider yet";
+  const when = formatRelative(machine.provider_checked_at, now);
+  const problems = machine.provider_problems ?? [];
+  return problems.length
+    ? `${problems.map((p) => p.message).join(" ")} (checked ${when})`
+    : `Matches the provider (checked ${when})`;
 }

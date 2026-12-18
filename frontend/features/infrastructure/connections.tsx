@@ -127,7 +127,7 @@ export function TlsBadge({ connection }: { connection: ProviderConnection }) {
 /** Provider-specific hints that the schema alone cannot express. */
 const SETUP_HINTS: Record<string, string> = {
   local:
-    "Machines are privileged containers on the Docker host this platform's workers use. The first machine builds the node image (needs internet access). Docker access equals root on that host.",
+    "Machines are privileged containers on the Docker host this platform's workers use: Docker Engine, or Docker Desktop with Linux containers, cgroup v2 and about 2 GB of memory per machine. The first machine builds the node image (needs internet access). Docker access equals root on that host.",
   proxmox:
     "Create an API token (Datacenter → Permissions → API Tokens) and store its secret as a Proxmox API token credential. Clone source: a VM template with a cloud-init drive and the QEMU guest agent enabled. Self-signed certificates: paste the CA or the SHA-256 fingerprint shown under the node's Certificates.",
   aws: "Store the secret access key as an AWS access key credential; the access key ID goes in this form. Provisioning also needs ec2:RunInstances, ec2:CreateTags and ec2:TerminateInstances. Restrict the role to the intended subnets, images and security groups where possible.",
@@ -648,6 +648,7 @@ export function ConnectionInventory({ connection, autoStart = false }: { connect
   }, [autoStart, canDiscover, isPending, opId, recent.isSuccess, run]);
 
   const machines = (op.data?.result?.machines as DiscoveredMachine[] | undefined) ?? [];
+  const missing = (op.data?.result?.missing_from_provider as string[] | undefined) ?? [];
   const running = op.data && !["succeeded", "failed", "cancelled"].includes(op.data.status);
   return (
     <div className="space-y-3">
@@ -667,6 +668,13 @@ export function ConnectionInventory({ connection, autoStart = false }: { connect
       {op.data?.status === "failed" && (
         <p className="rounded border border-red-500/30 bg-red-500/5 p-2 text-sm text-red-300">
           {String(op.data.error?.message ?? "Discovery failed")}
+        </p>
+      )}
+      {op.data?.status === "succeeded" && missing.length > 0 && (
+        <p role="status" className="flex gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/5 p-2 text-sm text-amber-200">
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+          In the inventory but not found at the provider: {missing.join(", ")}. If they were removed outside the
+          platform, remove them from the inventory.
         </p>
       )}
       {op.data?.status === "succeeded" && machines.length === 0 && (

@@ -1,7 +1,7 @@
 # Phase 3 completion plan
 
 Recorded December 14, 2026, against baseline `6bbbe3a` (Phase 2 closed).
-**Status: Steps 1–8 complete ([acceptance checklist](phase-3-acceptance-checklist.md): 32 of 48 criteria verified); Steps 9–12 unstarted.** Phases 1 and 2 remain closed within their
+**Status: Steps 1–9 complete ([acceptance checklist](phase-3-acceptance-checklist.md): 36 of 48 criteria verified); Steps 10–12 unstarted.** Phases 1 and 2 remain closed within their
 documented contracts ([Phase 1](phase-1-closure.md), [Phase 2](phase-2-closure.md)).
 Do not restart the project, replace the provider/host-execution architecture or begin
 Step 1 without Thomas's instruction. Each step needs its own authorization, as in Phase 2.
@@ -484,6 +484,38 @@ Primary source anchors:
    **Done when:** fake-engine tests cover restart, conflict and cleanup paths. A bounded
    live check on the local Docker host (Step 11) provisions, power-cycles, inspects and
    destroys an owned machine with cleanup verified.
+
+   Completed December 18, 2026:
+   - The host requirements are written down in [Local Docker](local-docker.md): Docker Engine,
+     or Docker Desktop in Linux-containers mode; privileged containers; cgroup v2; about 2 GB of
+     memory per machine; disk for each machine's `/var` volume; internet for the first image
+     build; the address pool (a `/24` in `172.28.0.0/14`, machines on `.10–.199`, `.200–.254`
+     for virtual IPs) and the fixed `127.0.0.1` ports. A test keeps the page and the code in
+     step. Validation refuses an engine running Windows containers and warns on cgroup v1 and on
+     less than 4096 MB of memory.
+   - Restarts: Docker brings the machines back with their fixed address, ports and host key, and
+     the platform now checks it instead of assuming it. Every minute a background task compares
+     each Local Docker machine with its container, and **Check machines** (`provider.check`) does
+     the same on demand for any provider that reports status. A start failure (such as a port
+     taken while Docker was down), a changed address, a detached network, a moved SSH or API
+     port, a missing container or an unreachable daemon is recorded on the machine and shown as
+     "Needs attention" with the reason and the time of the check. A stopped machine is not a
+     problem. Before, nothing compared machines with Docker after a restart.
+   - Failures say why, with a code, and the operation can be retried once the cause is fixed:
+     `disk_full`, `port_in_use`, `image_pull_failed` (the base image cannot be downloaded) and
+     `image_build_failed`. A missing node image is built again.
+   - Destroy removes the labelled container and its volume, and now also the network once nothing
+     uses it, only if the platform created it. The operation's result and log list what was
+     removed and anything left behind. Discovery lists inventory machines whose container is gone.
+
+   Migration `0030` (`provider_checked_at`, `provider_problems` on machines), applied to the live
+   database with Thomas's approval, and rolled out live (API, worker, beat for the new schedule,
+   and UI) after an idle check. A Level 1 drill through the UI passed 35 checks on this Mac's
+   Docker Desktop: a machine provisioned from the UI (building the node image), its container
+   restarted with the same address, ports and host key, stopped and started, disconnected from its
+   network (reported as needing attention, then cleared), and destroyed with its container, volume
+   and network removed and reported. See the
+   [Step 9 evidence](phase-3-acceptance-checklist.md#step-9-completion-evidence--december-18-2026).
 
 10. **Make machine and provider operations recoverable**
 

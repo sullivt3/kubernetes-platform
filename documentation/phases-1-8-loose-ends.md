@@ -28,7 +28,7 @@ blockers remain unresolved.
 The [Phase 1 completion plan](phase-1-completion-plan.md) breaks the first phase
 into ten focused steps. All ten steps are complete within the [closure contract](phase-1-closure.md). The linked acceptance checklist distinguishes implementation, test evidence and remaining qualification.
 The [Phase 2 completion plan](phase-2-completion-plan.md) follows the same acceptance → implementation → automated/live validation → closure approach, in fourteen focused steps. All fourteen steps are complete within the [closure contract](phase-2-closure.md).
-The [Phase 3 completion plan](phase-3-completion-plan.md) applies the same approach to SSH machines, inspection, discovery and the infrastructure providers; Steps 1–8 are complete (32 of 48 criteria), Steps 9–12 are open.
+The [Phase 3 completion plan](phase-3-completion-plan.md) applies the same approach to SSH machines, inspection, discovery and the infrastructure providers; Steps 1–9 are complete (36 of 48 criteria), Steps 10–12 are open.
 The separate [production readiness review](production-readiness-review.md) tracks
 dependency findings and release gates `PR-01`–`PR-10`; phase completion does not
 remove those gates. [Phase 8 remaining work](phase-8-remaining.md) retains the
