@@ -210,9 +210,11 @@ CHECKS: list[CheckDefinition] = [
     CheckDefinition(
         "existing_cluster",
         "Existing Kubernetes",
-        "Whether /etc/kubernetes/kubelet.conf or admin.conf exists.",
-        "No existing Kubernetes configuration.",
-        "The machine already belongs to a cluster and must be reset before joining another.",
+        "Whether /etc/kubernetes/kubelet.conf or admin.conf exists, "
+        "and whether the machine is a node of a cluster the platform manages.",
+        "No existing Kubernetes configuration, or the machine is a node of the platform cluster it is assigned to.",
+        "Kubernetes configuration exists but the machine is not a node of a platform cluster: "
+        "it belongs to another cluster and must be reset before joining one.",
         "Never.",
     ),
 ]
@@ -253,7 +255,9 @@ def describe_missing(missing: list[str]) -> str:
     return text[:1].upper() + text[1:]
 
 
-def evaluate(facts: dict[str, str], *, sudo_ok: bool) -> list[Check]:
+def evaluate(facts: dict[str, str], *, sudo_ok: bool, platform_cluster: tuple[str, str] | None = None) -> list[Check]:
+    """Evaluate every check. ``platform_cluster`` is the (name, role) of the platform cluster the
+    machine is assigned to, if any: its Kubernetes configuration is then expected, not a warning."""
     checks: list[Check] = []
     unknown = "could not be determined"
 
@@ -394,7 +398,15 @@ def evaluate(facts: dict[str, str], *, sudo_ok: bool) -> list[Check]:
         )
     else:
         add("dns", "DNS resolvers", CheckStatus.PASS, ", ".join(nameservers))
-    if facts.get("has_kubelet_conf") == "yes" or facts.get("has_admin_conf") == "yes":
+    if (facts.get("has_kubelet_conf") == "yes" or facts.get("has_admin_conf") == "yes") and platform_cluster:
+        name, role = platform_cluster
+        add(
+            "existing_cluster",
+            "Existing Kubernetes",
+            CheckStatus.PASS,
+            f"{role.replace('_', '-')} node of cluster '{name}', which the platform manages",
+        )
+    elif facts.get("has_kubelet_conf") == "yes" or facts.get("has_admin_conf") == "yes":
         add(
             "existing_cluster",
             "Existing Kubernetes",

@@ -7,7 +7,11 @@ credential is sent; registering a discovered host runs the normal inspection.
 
 Guard rails: only private, loopback and link-local ranges are accepted unless the
 operator enables ``DISCOVERY_ALLOW_PUBLIC_RANGES``, and a scan is capped at
-``MAX_PROBES`` connection attempts.
+``MAX_PROBES`` connection attempts, ``DISCOVERY_CONCURRENCY`` at a time.
+
+Every target gets an outcome (``OUTCOMES``). Probes run in rounds of one probe per
+worker, and the scan checks ``should_stop`` between rounds, so a cancelled scan stops
+within one round (at most two probe timeouts) and reports the targets it never probed.
 """
 
 from __future__ import annotations
@@ -17,12 +21,25 @@ import re
 import socket
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 
 from app.core.errors import ValidationFailedError
 
 MAX_PROBES = 8192
-MAX_WORKERS = 128
+MAX_WORKERS = 128  # upper bound for DISCOVERY_CONCURRENCY
+MAX_RANGES = 32
+MAX_PORTS = 8
+TIMEOUT_RANGE = (0.2, 10.0)
+DEFAULT_TIMEOUT = 1.5
+
+# Outcome of one address/port target.
+FOUND = "ssh"  # answered with an SSH identification banner
+REFUSED = "refused"  # the connection was refused: reachable, nothing listening
+TIMED_OUT = "timed_out"  # no answer within the timeout (filtered, or no host)
+UNREACHABLE = "unreachable"  # no route, host down or another network error
+NOT_SSH = "not_ssh"  # something accepted the connection but sent no SSH banner
+SKIPPED = "skipped"  # never probed: the scan was stopped first
+OUTCOMES = (FOUND, REFUSED, TIMED_OUT, UNREACHABLE, NOT_SSH, SKIPPED)
 RANGE_RE = re.compile(r"^(\d{1,3}(?:\.\d{1,3}){3})-(\d{1,3})$")
 
 _OS_HINTS: list[tuple[re.Pattern[str], str]] = [
@@ -97,50 +114,104 @@ def os_hint(banner: str) -> str | None:
 
 
 def probe(address: str, port: int, timeout: float) -> ProbeResult | None:
+    """The SSH server at ``address:port``, or None (whatever the reason)."""
+    return probe_target(address, port, timeout)[1]
+
+
+def probe_target(address: str, port: int, timeout: float) -> tuple[str, ProbeResult | None]:
+    """Probe one target: its outcome, and the server found (only for ``FOUND``)."""
     try:
-        with socket.create_connection((address, port), timeout=timeout) as sock:
+        sock = socket.create_connection((address, port), timeout=timeout)
+    except ConnectionRefusedError:
+        return REFUSED, None
+    except TimeoutError:
+        return TIMED_OUT, None
+    except OSError:
+        return UNREACHABLE, None
+    data = b""
+    with sock:
+        try:
             sock.settimeout(timeout)
-            data = b""
             while b"\n" not in data and len(data) < 512:
                 chunk = sock.recv(256)
                 if not chunk:
                     break
                 data += chunk
-    except OSError:
-        return None
+        except OSError:
+            pass  # connected, but no complete greeting in time
     banner = next((line for line in data.decode(errors="replace").splitlines() if line.startswith("SSH-")), "")
     if not banner:
-        return None  # something listens, but it is not SSH
+        return NOT_SSH, None  # something listens, but it is not SSH
     try:
         hostname: str | None = socket.gethostbyaddr(address)[0]
     except OSError:
         hostname = None
-    return ProbeResult(address, port, banner.strip()[:255], os_hint(banner), hostname)
+    return FOUND, ProbeResult(address, port, banner.strip()[:255], os_hint(banner), hostname)
+
+
+@dataclass
+class ScanReport:
+    hosts: list[dict[str, object]]
+    """The SSH servers found, by address and port."""
+    targets: dict[str, list[str]] = field(default_factory=dict)
+    """Every other target as ``address:port``, by outcome (``REFUSED`` … ``SKIPPED``)."""
+    probed: int = 0
+    total: int = 0
+
+    @property
+    def complete(self) -> bool:
+        return self.probed == self.total
+
+    @property
+    def counts(self) -> dict[str, int]:
+        return {FOUND: len(self.hosts), **{k: len(v) for k, v in self.targets.items()}}
+
+
+def endpoint(address: str, port: int) -> str:
+    return f"[{address}]:{port}" if ":" in address else f"{address}:{port}"
+
+
+def _key(target: tuple[str, int]) -> tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, int]:
+    return ipaddress.ip_address(target[0]), target[1]
 
 
 def scan(
     addresses: list[str],
     ports: list[int],
     *,
-    timeout: float = 1.5,
+    timeout: float = DEFAULT_TIMEOUT,
+    concurrency: int = MAX_WORKERS,
     on_progress: Callable[[int, int], None] | None = None,
     should_stop: Callable[[], bool] | None = None,
-) -> list[dict[str, object]]:
+) -> ScanReport:
     targets = [(a, p) for a in addresses for p in ports]
     if len(targets) > MAX_PROBES:
         raise ValidationFailedError(f"Scan too large: {len(targets)} probes (max {MAX_PROBES})")
+    workers = max(1, min(concurrency, MAX_WORKERS, len(targets)))
     found: list[ProbeResult] = []
+    other: dict[str, list[tuple[str, int]]] = {k: [] for k in OUTCOMES if k != FOUND}
     done = 0
-    with ThreadPoolExecutor(max_workers=min(MAX_WORKERS, len(targets))) as pool:
-        for batch_start in range(0, len(targets), 512):
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        # One probe per worker per round: a stop request waits for one round at most.
+        for start in range(0, len(targets), workers):
             if should_stop and should_stop():
                 break
-            batch = targets[batch_start : batch_start + 512]
-            for result in pool.map(lambda t: probe(t[0], t[1], timeout), batch):
-                if result:
+            batch = targets[start : start + workers]
+            for target, (outcome, result) in zip(
+                batch, pool.map(lambda t: probe_target(t[0], t[1], timeout), batch), strict=True
+            ):
+                if result is not None:
                     found.append(result)
+                else:
+                    other[outcome].append(target)
             done += len(batch)
             if on_progress:
                 on_progress(done, len(targets))
+    other[SKIPPED] = targets[done:]
     found.sort(key=lambda r: (ipaddress.ip_address(r.address), r.port))
-    return [asdict(r) for r in found]
+    return ScanReport(
+        hosts=[asdict(r) for r in found],
+        targets={k: [endpoint(a, p) for a, p in sorted(v, key=_key)] for k, v in other.items()},
+        probed=done,
+        total=len(targets),
+    )

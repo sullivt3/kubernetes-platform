@@ -384,6 +384,30 @@ Primary source anchors:
    **Done when:** tests cover target parsing, the bounds, cancellation, partial results,
    registering from a result, and that pod-network and bridge addresses are not recorded. Fixture browser checks cover the results view for three roles.
 
+   Completed December 17, 2026:
+   - Every target now has an outcome: SSH found, refused, timed out, unreachable, no SSH
+     greeting, or not probed. The results view lists the servers found (port, banner OS hint,
+     inventory match by endpoint or by known address, linked) and every other target by outcome.
+   - Cancel is in the UI. Probes now run in rounds of one per worker instead of batches of 512, so
+     a cancelled scan stops within one round. It keeps the results so far and is labelled partial,
+     with the probes done and the targets never probed.
+   - Register from a result opens the normal registration with only the address and port filled
+     in, and says that nothing is trusted from the banner.
+   - The bounds are published (`GET /network-discovery/limits`) and shown on the page, with a
+     probe estimate before scanning. New: `DISCOVERY_CONCURRENCY` (128 at once) and
+     `DISCOVERY_SCANS_PER_USER` (1 running scan per user; a second is refused, naming the
+     running one). The scan audit record now carries the ranges, ports, probe count and timeout.
+   - Viewers can open the page read-only (results, no scan, cancel or register controls); it
+     used to be write-only. The Register column is pinned.
+   - Inspection no longer records pod-network, tunnel and virtual-bridge addresses (`detect.sh`
+     version 3), so inventory matching and search use the machine's own addresses.
+
+   No migration. Rolled out live (API, worker and UI) with Thomas's approval after an idle
+   check. A Level 1 drill passed 33 checks: re-inspecting worker1 and tsnode1 dropped their Calico
+   and `virbr0` addresses, and a scan of just their two addresses found both, matched to their
+   machines. See the
+   [Step 7 evidence](phase-3-acceptance-checklist.md#step-7-completion-evidence--december-17-2026).
+
 8. **Make provider connections a managed lifecycle**
 
    Each connection shows:

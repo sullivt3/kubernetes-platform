@@ -62,7 +62,13 @@ def step_inspect(ctx: StepContext) -> dict[str, Any]:
     facts = facts_mod.parse_facts(result.stdout)
     if not facts:
         raise StepFailedError("The inspection script produced no facts", code="inspection_failed")
-    checks = facts_mod.evaluate(facts, sudo_ok=bool(ctx.outputs.get("connect", {}).get("sudo_ok")))
+    with ctx.db() as session:
+        from app.modules.infrastructure.service import platform_cluster_of
+
+        platform_cluster = platform_cluster_of(session, p.machine_id)
+    checks = facts_mod.evaluate(
+        facts, sudo_ok=bool(ctx.outputs.get("connect", {}).get("sudo_ok")), platform_cluster=platform_cluster
+    )
     os_info, hardware, addresses = facts_mod.summarize(facts)
     failures = [c for c in checks if c.status is facts_mod.CheckStatus.FAIL]
     missing = facts_mod.missing_facts(facts)

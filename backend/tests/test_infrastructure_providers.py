@@ -906,5 +906,7 @@ def test_scan_finds_ssh_servers_only() -> None:
     finally:
         ssh.close()
         web.close()
-    assert [(h["port"], h["os_hint"]) for h in hosts] == [(ssh_port, "Ubuntu")]
+    assert [(h["port"], h["os_hint"]) for h in hosts.hosts] == [(ssh_port, "Ubuntu")]
+    assert hosts.targets["not_ssh"] == [f"127.0.0.1:{web_port}"]
+    assert hosts.targets["refused"] == [f"127.0.0.1:{closed_port}"]
     assert progress[-1] == (3, 3)

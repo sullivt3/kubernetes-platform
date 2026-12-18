@@ -5,7 +5,7 @@
 > Never treat historical dated snapshots in [`documentation/handoffs/`](handoffs/2026-11-to-12.md) as active authorization.
 
 **Last updated:** December 17, 2026
-**Git baseline:** branch `claude` (Phase 2 Steps 4–14 and 8b, and Phase 3 Steps 1–6, committed and pushed; not merged); parent of Phase 2 Step 4 is `5cf571c`
+**Git baseline:** branch `claude` (Phase 2 Steps 4–14 and 8b, and Phase 3 Steps 1–7, committed and pushed; not merged); parent of Phase 2 Step 4 is `5cf571c`
 **Alembic migration head:** `0028` (machine connectivity source; applied to the live database)
 
 ---
@@ -37,7 +37,7 @@ See [`README.md`](../README.md) for product overview/setup and [`documentation/a
 
 ## 3. Currently In Progress
 
-- **Phase 3 — Steps 1–6 complete, committed and pushed; see below.** Phase 2 closed on December 14, 2026 (Step 14): [closure record](phase-2-closure.md). Steps 13 and 14 are committed and pushed to branch `claude`.
+- **Phase 3 — Steps 1–7 complete, committed and pushed; see below.** Phase 2 closed on December 14, 2026 (Step 14): [closure record](phase-2-closure.md). Steps 13 and 14 are committed and pushed to branch `claude`.
   - Step 14 wrote the closure record, checked P2-14d (**56 of 56**), reconciled the plan, checklist, automated map, README, loose ends and AGENTS, and corrected two stale in-app Help statements (Help regenerated with `scripts/generate-help-guide.py`). No other application code changed.
   - The five empty Step 13 directories on tsnode1 (`/var/lib/kplatform-phase2/`) were removed by Thomas on December 14, 2026.
   - Phase 3: the [Phase 3 completion plan](phase-3-completion-plan.md) (12 steps: SSH machines, trust, credentials, inspection, discovery, provider connections, Local Docker, recovery, live validation, closure; Proxmox and cloud are future development). **Step 1 complete** (December 15): the [Phase 3 acceptance checklist](phase-3-acceptance-checklist.md) defines 48 criteria.
@@ -64,9 +64,14 @@ See [`README.md`](../README.md) for product overview/setup and [`documentation/a
     - Probing is bounded (4 at once, capped at half the DB pool; oldest first; half-interval budget; expiring cycles) and measured with a 200-machine fixture fleet: 6.7 s, at most 4 probes and 7 pooled connections.
     - Refusals name the blocking operation, the cluster or the address in use; removal is record-only and says so; the ⋯ column is pinned and the machine page has the same actions.
     - Migration `0028`, applied live with Thomas's approval; API, worker, beat and UI rolled out after an idle check. The first monitor cycle recorded `monitor` as the source for worker1 and tsnode1.
+  - **Step 7** (December 17): network discovery. **28 of 48** criteria are verified (07a–07d).
+    - Every target gets an outcome (SSH found, refused, timed out, unreachable, no SSH greeting, not probed); found servers show their inventory match; cancel is in the UI and a cancelled scan keeps its results, labelled partial.
+    - Bounds published and shown (`GET /network-discovery/limits`); 1 running scan per user; fuller scan audit; viewers can read scans; Register opens normal registration and trusts nothing from the banner.
+    - Inspection no longer records pod-network, tunnel or bridge addresses (`detect.sh` v3). No migration. Rolled out live (API, worker and UI) with Thomas's approval after an idle check. A Level 1 drill passed 33 checks: re-inspecting worker1 and tsnode1 dropped their Calico and `virbr0` addresses; a scan of just their two addresses found both, matched by endpoint.
+    - Follow-up: the "Existing Kubernetes" check now passes for nodes of a cluster the platform manages, naming the cluster and role, and still warns for machines in any other cluster. Deployed; worker1 and tsnode1 confirmed after re-inspection.
   - Local stack:
     - The live DB is at `0028`.
-    - :3000 runs `kplatform-test-ui:phase3-step6`; API 48291, worker 48292 and beat 48293 run Step 6 code.
+    - :3000 runs `kplatform-test-ui:phase3-step7`; API 58123 and worker 58124 run Step 7 code with the follow-up, and beat 48293 runs Step 6 code (no Step 7 change affects it).
     - Backup schedules stay paused.
 
 ## 4. What Still Needs To Be Done

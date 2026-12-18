@@ -85,6 +85,9 @@ class Settings(BaseSettings):
     # --- Infrastructure --------------------------------------------------------
     # Network discovery only scans private, loopback and link-local ranges unless enabled.
     discovery_allow_public_ranges: bool = False
+    # Network discovery bounds: probes in flight per scan, and scans running at once per user.
+    discovery_concurrency: int = Field(default=128, ge=1, le=128)
+    discovery_scans_per_user: int = Field(default=1, ge=1, le=8)
     machine_probe_interval_seconds: int = Field(default=30, ge=10, le=300)
     # Machines probed at once, capped at half the database pool (a probe holds up to two
     # connections). Each probe is bounded (5 s connect, 5 s command); a cycle stops starting

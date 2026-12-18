@@ -31,7 +31,7 @@ their code, simulator tests and **preview** label, and they have no criteria her
 | P3-04 Inspection | [Facts](../backend/app/modules/infrastructure/facts.py), [Fedora guide](fedora.md) | Step 5: publish the OS matrix and check meanings; keep failed or partial inspections from showing old facts as current |
 | P3-05 Connectivity health | [Health](../backend/app/modules/infrastructure/health.py); `test_machine_health.py`, `test_phase3_connectivity.py` | Done in Step 6 (result source, separate node fact, bounded and measured probing with a 200-machine fixture fleet) |
 | P3-06 Address change and removal | [Machine service](../backend/app/modules/infrastructure/service.py); `test_machine_addresses.py`, `test_phase3_connectivity.py` | Done in Step 6 (refusals name the reason, record-only removal stated and tested, actions on the machine page) |
-| P3-07 Network discovery | [Discovery](../backend/app/modules/infrastructure/discovery.py), [discovery UI](../frontend/features/infrastructure/discovery.tsx); `test_infrastructure_providers.py`, `test_provisioning_api.py` | Step 7: results only exist in the operation result; the backend stops between 512-probe batches when an operation is cancelled, but the UI has no cancel; no per-user scan limit or scan audit |
+| P3-07 Network discovery | [Discovery](../backend/app/modules/infrastructure/discovery.py), [discovery UI](../frontend/features/infrastructure/discovery.tsx); `test_infrastructure_providers.py`, `test_provisioning_api.py` | Done in Step 7 (every target's outcome, inventory matches, partial and cancellable scans, published bounds, per-user limit, fuller audit); `test_phase3_discovery.py` |
 | P3-08 Provider connections | [Connection service](../backend/app/modules/infrastructure/connections.py), [connections UI](../frontend/features/infrastructure/connections.tsx) | Step 8: delete of a connection that owns machines is **already refused**; missing are validation age, identity-changing update rules and a usage view |
 | P3-09 Local Docker | [Local provider](../backend/app/modules/providers/implementations/local.py); `test_infrastructure_providers.py` (fake engine) | Step 9: restart recovery, conflict and full-disk paths, cleanup reporting, host requirements |
 | P3-10 Operations and recovery | [Provider workflows](../backend/app/modules/infrastructure/provider_workflows.py), [machine workflows](../backend/app/modules/infrastructure/workflows.py) | Step 10: exclusivity, retry identity, cancellation and crash recovery checked for every operation type |
@@ -99,7 +99,7 @@ contract (see "Decisions").
 | Boundary | Value |
 |---|---|
 | Discovery request | 1–32 ranges (CIDR, single IP, or `a.b.c.d-e`); 1–8 ports, default 22; 0.2–10 s per probe, default 1.5 s |
-| Discovery scan | At most 8,192 address/port probes; 128 concurrent; processed in batches of 512, stopping between batches when cancelled. Private, loopback and link-local ranges only, unless `DISCOVERY_ALLOW_PUBLIC_RANGES` is set. No credentials are sent. |
+| Discovery scan | At most 8,192 address/port probes; 128 at once (`DISCOVERY_CONCURRENCY`, 1–128), in rounds of one probe per worker, checking for cancellation between rounds (Step 7; was batches of 512); 1 running scan per user (`DISCOVERY_SCANS_PER_USER`, 1–8; Step 7). Private, loopback and link-local ranges only, unless `DISCOVERY_ALLOW_PUBLIC_RANGES` is set. No credentials are sent. Published at `GET /network-discovery/limits` and on the page. |
 | Connectivity probe | Every 30 s by default (10–300 s); 4 machines probed at once (`MACHINE_PROBE_CONCURRENCY`, 1–32, capped at half the database pool), least recently checked first; no new probe after half the interval (the rest go first next cycle); a cycle that cannot start within one interval expires (Step 6); 5 s connect and 5 s command timeout. A result older than three intervals reads as unknown. The monitor never establishes first trust and never trusts a changed key; it reports `host_key_changed` (recording the presented fingerprint) or `auth_failed` (Step 3). |
 | SSH (Step 3) | Host and client keys: Ed25519, ECDSA (nistp256/384/521), RSA with SHA-2 signatures (`rsa-sha2-256/512`); SHA-1 `ssh-rsa` and DSA disabled. Client private keys: unencrypted Ed25519, ECDSA or RSA. Workflows: 15 s TCP connect, banner and authentication timeouts; the monitor uses 5 s. Commands carry their own timeout (300 s default, 120 s for inspection); keepalive every 30 s. Installer secrets travel on stdin only (the script itself is sent as `bash -s` stdin; password `sudo -S` reads stdin). |
 | Provisioning | 1–20 machines per request. Steps: provision (3 attempts), wait for address (60), wait for SSH (60), connect and pin key (5), inspect (2). |
@@ -111,7 +111,7 @@ in that step's evidence and must not silently weaken the contract.
 
 ## Measurable acceptance checklist
 
-There are twelve groups of four criteria: **48 criteria in total**. **24 are verified** (01a–01d, Step 2; 02a–02d, Step 3; 03a–03d, Step 4; 04a–04d, Step 5; 05a–06d, Step 6).
+There are twelve groups of four criteria: **48 criteria in total**. **28 are verified** (01a–01d, Step 2; 02a–02d, Step 3; 03a–03d, Step 4; 04a–04d, Step 5; 05a–06d, Step 6; 07a–07d, Step 7).
 
 ### P3-01 Machine inventory workspace — Step 2
 
@@ -157,10 +157,10 @@ There are twelve groups of four criteria: **48 criteria in total**. **24 are ver
 
 ### P3-07 Network discovery — Step 7
 
-- [ ] **07a:** The results view lists found SSH servers with port, banner OS hint and any inventory match, and labels a stopped or incomplete scan as partial.
-- [ ] **07b:** A running scan can be cancelled from the UI and stops at the next batch; its state is shown as cancelled with the results so far.
-- [ ] **07c:** Register from a result opens normal registration (trust and inspection as in P3-02); nothing is trusted from the banner.
-- [ ] **07d:** The bounds (private ranges, 8,192 probes, ports, timeouts) are visible and enforced; scans are audited and limited per user.
+- [x] **07a:** The results view lists found SSH servers with port, banner OS hint and any inventory match, and labels a stopped or incomplete scan as partial.
+- [x] **07b:** A running scan can be cancelled from the UI and stops at the next batch; its state is shown as cancelled with the results so far.
+- [x] **07c:** Register from a result opens normal registration (trust and inspection as in P3-02); nothing is trusted from the banner.
+- [x] **07d:** The bounds (private ranges, 8,192 probes, ports, timeouts) are visible and enforced; scans are audited and limited per user.
 
 ### P3-08 Provider connections — Step 8
 
@@ -247,11 +247,11 @@ Consequences for the live run (scope authorized by Thomas on December 14, 2026):
 
 ## Closure boundary and next authorized work
 
-Steps 1–6 are complete and live. Step 3 added migration `0026`; Step 4 needs no migration,
+Steps 1–7 are complete and live. Step 3 added migration `0026`; Step 4 needs no migration,
 and a Level 1 drill on worker1 passed; Step 5 added migration `0027`, applied to the live
 database on December 17, 2026. Step 6 added migration `0028`, applied to the live
-database on December 17, 2026, with Thomas's approval. The next proposed step is
-Step 7 (network discovery); **do not begin it without Thomas's instruction**.
+database on December 17, 2026, with Thomas's approval. Step 7 needs no migration. The next proposed step is
+Step 8 (provider connections); **do not begin it without Thomas's instruction**.
 Phases 1 and 2 stay closed under their contracts. Proxmox and cloud remain preview / future
 development, and production readiness gates stay separate.
 
@@ -935,3 +935,195 @@ tests" organization was used for the failure.
   - Afterwards: 0 active operations, 0 enabled schedules.
   - No live drill: nothing in this step needs a real host beyond that check (see the Step 6
     record in the plan).
+
+## Step 7 completion evidence — December 17, 2026
+
+**Results view (07a):**
+- Every target gets an outcome:
+  - `ssh` (an SSH greeting);
+  - `refused`;
+  - `timed_out`;
+  - `unreachable` (no route or another network error);
+  - `not_ssh` (it accepted the connection but sent no SSH greeting);
+  - `skipped` (not probed).
+
+  Before, only the SSH servers found were kept.
+- The result holds `hosts`, every other target as `address:port` by outcome (`targets`),
+  `counts`, `scanned`, `total` and `complete`.
+- Found servers carry the banner's OS hint (labelled "a hint only") and any inventory match:
+  - **endpoint**: a machine is registered at this address and port;
+  - **address**: the address is known for a machine, reached on another endpoint.
+
+  Each match links to the machine. Before, a match needed the exact SSH endpoint.
+- The page has outcome filters with counts. Other targets are listed (the first 500, with the
+  rest in the operation result).
+- A scan that did not probe every target shows a **Partial** label and "This scan was stopped
+  after 8 of 40 probes. The results below are partial. 32 targets were not probed".
+- Older scans, without outcomes, still display.
+- Tests: `test_every_target_has_an_outcome` (a real SSH greeting, an HTTP server, a silent
+  listener and a closed port on loopback; timeouts and no route simulated) and
+  `test_scan_result_matches_the_inventory`. Vitest: "labels a stopped scan with results as
+  partial, not empty" and "reads scans made before outcomes were recorded".
+
+**Cancellation (07b):**
+- **Found and fixed:**
+  - Cancelling discarded everything the scan had found. The partial result is now stored on
+    the cancelled operation, with `complete: false` and `stopped: "cancelled"`. The log says
+    "Stopped after 8/40 probes (…); the results so far are kept".
+  - The scan checked for cancellation only every 512 probes: with the 10 s timeout, up to about
+    80 s. Probes now run in rounds of one per worker (128), checked between rounds. A scan stops
+    within one round, at most two probe timeouts.
+  - The UI had no cancel. Writers now have **Cancel scan** while a scan runs, which shows
+    "Stopping…" until the scan ends.
+- Tests: `test_stop_request_ends_the_scan_within_one_round` (4 probes at once and a stop after
+  the first round: exactly 4 probed, 16 listed as not probed) and
+  `test_cancelled_scan_keeps_the_results_so_far` (cancelled during the second round of 4: 8 of
+  40 probed, the server found kept, 32 not probed, nothing probed after that round).
+
+**Register from a result (07c):**
+- **Register** opens the normal registration dialog with only the address, port and a name
+  suggested from the reverse DNS name filled in. A note says the banner is not verified,
+  nothing is trusted from it, and the host key is checked at first contact. The expected
+  fingerprint field stays empty.
+- The scan result holds no key material, and the registered machine's key is pinned by its own
+  first contact: `test_registering_a_found_server_trusts_nothing_from_the_scan`.
+- Endpoints already registered have no **Register** button. The column is pinned to the right
+  edge.
+
+**Bounds, audit and per-user limit (07d):**
+- `GET /network-discovery/limits` publishes the bounds:
+  - 8,192 probes, 32 ranges, 8 ports;
+  - a 0.2–10 s timeout (default 1.5 s);
+  - 128 probes at once;
+  - 1 running scan per user;
+  - whether public ranges are allowed;
+  - and that no credentials are sent.
+
+  The page shows them, and estimates the probes before scanning: "254 addresses × 1 port =
+  254 probes". It disables **Scan** above the limit or for a timeout out of range.
+- The server enforces the same bounds:
+  - public ranges and malformed ranges are refused;
+  - so are more than 8,192 probes ("4094 addresses on 3 port(s) make 12282 probes (max 8192)"),
+    33 ranges, 9 ports, port 0, and timeouts of 0.1 s or 11 s;
+  - none of these starts an operation.
+
+  Tests: `test_target_parsing`, `test_bounds_are_enforced` (7 cases) and
+  `test_limits_are_published`.
+- **New:**
+  - `DISCOVERY_CONCURRENCY` (default 128, 1–128).
+  - `DISCOVERY_SCANS_PER_USER` (default 1, 1–8). A second scan is refused with 409: "You
+    already have a scan running ("Network discovery …"). Wait for it to finish or cancel it,
+    then start another (limit: 1 running scan per user)." The details carry
+    `reason: scan_limit`. Requests take turns under a per-user database lock, and other users'
+    scans do not count. Test: `test_one_running_scan_per_user`.
+- The audit record `network.discover` already existed. It now carries the full range list,
+  address and probe counts, ports, timeout and whether public ranges were allowed. Cancelling is
+  audited as `operation.cancel`. Test: `test_scans_are_audited`.
+- Viewers can open the page read-only: the scans, results and limits, with no scan, cancel or
+  register controls. The page used to need `infrastructure.write`. On the server, viewers
+  still cannot start or cancel a scan:
+  `test_viewers_read_scans_but_cannot_start_or_cancel_them`.
+
+**Only the machine's own addresses (planned from the Step 5 drill):**
+- `detect.sh` (now version 3) leaves out addresses on pod-network, tunnel and virtual-bridge
+  interfaces:
+  - Kubernetes CNIs: `cali*`, `tunl*`, `vxlan*`, `flannel*`, `cni*`, `cilium*`, `weave`,
+    `kube-ipvs*`, `kube-bridge`, `nodelocaldns`;
+  - Docker: `docker*`, `br-*`, `veth*`;
+  - libvirt: `virbr*`;
+  - LXC/LXD: `lxcbr*`, `lxdbr*`;
+  - Podman: `podman*`.
+
+  A plain bridge such as `br0` that carries the host's own address is kept. Documented in
+  [`machine-inspection.md`](machine-inspection.md).
+- `test_inspection_records_only_the_machines_own_addresses` runs the script's own function
+  against a stub `ip` listing 17 interfaces. Only the 3 real addresses are recorded.
+- The real `detect.sh` ran again in all 14 OS containers (`scripts/check-phase3-detect.py`):
+  each was classified as before, with no filesystem change.
+- Existing machines keep their recorded addresses until they are next inspected.
+
+**Checks:**
+- **Backend:**
+  - `test_phase3_discovery.py`: 18 tests. `test_scan_finds_ssh_servers_only` was updated for
+    the outcomes.
+  - The affected suites passed: `test_provisioning_api`, `test_infrastructure_providers` and
+    `test_phase3_inspection`.
+  - **Full suite: 1689 passed** (run alone; 1671 before plus the 18 new tests). Ruff, format
+    and Mypy clean.
+- **Frontend:** typecheck, lint, **161 Vitest tests** (6 new in `discovery-model.test.ts`) and
+  the production build. The image `kplatform-test-ui:phase3-step7` passed the same checks in
+  Linux.
+- **Browser:** the new `scripts/check-phase3-discovery.py` passed for platform-admin, operator
+  and viewer at a 1,000 px window. It checks:
+  - the published limits;
+  - a complete scan's servers, OS hints and both kinds of inventory match;
+  - each outcome's targets;
+  - a partial scan's label, counts and the targets never probed;
+  - for writers: the running scan's cancel, the probe estimate and its limit, the timeout
+    bound, a second scan refused with the reason, the pinned **Register** column, and the
+    registration dialog prefilled with only the address and port;
+  - for viewers: no scan, cancel or register controls.
+
+  The first runs failed on three mistakes in the check itself: a button name matched as a
+  substring, Next.js's hidden route announcer counted as a second alert, and the page was
+  write-only for viewers. That last one was a product decision, now changed and recorded
+  above.
+- The connectivity, machines, inspection and credentials checks passed again on the same
+  image.
+- **Local stack (rolled out with Thomas's approval):**
+  - Idle check: 0 active operations and 0 enabled schedules, with the database at `0028`.
+  - The API and worker were restarted: pids 53991 and 53992 (beat 48293 unchanged). Readiness is
+    ok, and `GET /network-discovery/limits` is served (401 without a session).
+  - :3000 now runs `kplatform-test-ui:phase3-step7`. The Help check and the Phase 1 UI suite
+    passed for all roles.
+  - Afterwards: 0 active operations, 0 enabled schedules.
+
+**Level 1 live drill (authorized by Thomas; 33 checks, all passed on the first run):**
+- **A, the machines' own addresses on real hosts:** worker1 and tsnode1 were re-inspected with
+  `detect.sh` v3. This is read-only: the sudo `true` probe and the script.
+  - worker1 dropped Calico's `10.244.235.128`.
+  - tsnode1 dropped libvirt's `virbr0` `192.168.122.1` and Calico's `10.244.192.0`.
+
+  Each now records only its primary address (`192.168.18.8`, `192.168.18.11`), and every own
+  address from before is kept. Both inspections succeeded, not partial. Lifecycle state and host
+  keys are unchanged. The only other change was worker1's free disk on / (1 → 2 GB). The machine
+  details no longer show a pod-network address.
+- **B, a scan of just the two hosts:** a scan of `192.168.18.11` and `192.168.18.8` on port 22,
+  through the live worker:
+  - It was complete (2 of 2 probes) and found both: `SSH-2.0-OpenSSH_10.5` and `_10.6`, hinted
+    "Linux/Unix (OpenSSH)". Fedora's banners name no distribution.
+  - Each was matched to its machine by endpoint.
+  - It was audited with its ranges and probe count of 2.
+  - The page showed both as "Registered at this address and port", linked to the machines, with
+    the published limits.
+
+  The scan read only the SSH greeting: no credential was sent. The scan operation stays in the
+  Default organization's history.
+- **Postflight:** the Default organization's machines (apart from the refreshed addresses),
+  credentials and connections are unchanged. Both nodes are Ready, active pods are unchanged, and
+  there are 0 enabled schedules and 0 active operations. The drill created nothing to clean up.
+- Driver: `.tools/phase3-live/level1_step7.py`, with its report `level1_step7.json` (both
+  gitignored).
+
+**Follow-up: "Existing Kubernetes" knows the platform's own clusters (asked by Thomas after the
+drill):**
+- Both live machines showed "Existing Kubernetes: this machine already belongs to a Kubernetes
+  cluster; it must be reset before joining a new one", although they are nodes of `test-cluster`,
+  which the platform installed (assigned since November 11, unchanged). The check looked only for
+  `kubelet.conf` or `admin.conf`. It was a warning, not an error: both machines stayed ready.
+- The inspection now passes the machine's platform cluster assignment to the check:
+  - **A node of a platform cluster passes**, naming the cluster and role: "worker node of cluster
+    'prod', which the platform manages".
+  - **Kubernetes configuration anywhere else still warns** with the old message, because the
+    machine belongs to a cluster the platform does not manage.
+  - A new cluster still refuses a machine that already has `kubelet.conf` (unchanged).
+- The published rule was updated in `facts.py` and
+  [`machine-inspection.md`](machine-inspection.md). The document test keeps them in step.
+- Tests: `test_phase3_existing_kubernetes.py` (3 tests). They cover the rule, a cluster's nodes
+  passing while a machine joined elsewhere warns and is refused by a new cluster, and
+  re-inspection after joining the platform's cluster.
+- Full backend suite after the change: **1692 passed** (37 min 52 s); Ruff, format and Mypy clean.
+  Deployed December 17: API and worker restarted after an idle check (no active operations).
+- Confirmed live by Thomas: after re-inspection, worker1 and tsnode1 show "Existing Kubernetes"
+  passing as nodes of `test-cluster`.
+- Stored checks change at a machine's next inspection.

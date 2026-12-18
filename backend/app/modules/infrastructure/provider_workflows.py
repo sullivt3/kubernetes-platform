@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -50,6 +50,7 @@ from app.modules.providers.types import (
 from app.orchestration.context import StepContext
 from app.orchestration.models import Operation, OperationStatus
 from app.orchestration.workflow import (
+    OperationCancelledError,
     OperationTarget,
     RetryableStepError,
     StepDefinition,
@@ -518,42 +519,95 @@ workflow_registry.register(
 
 
 class NetworkDiscoverParams(BaseModel):
-    ranges: list[str] = Field(min_length=1, max_length=32)
-    ports: list[int] = Field(default_factory=lambda: [22], min_length=1, max_length=8)
-    timeout_seconds: float = Field(default=1.5, ge=0.2, le=10)
+    ranges: list[str] = Field(min_length=1, max_length=discovery.MAX_RANGES)
+    ports: list[int] = Field(default_factory=lambda: [22], min_length=1, max_length=discovery.MAX_PORTS)
+    timeout_seconds: float = Field(
+        default=discovery.DEFAULT_TIMEOUT, ge=discovery.TIMEOUT_RANGE[0], le=discovery.TIMEOUT_RANGE[1]
+    )
+
+
+def inventory_matches(session: Session, organization_id: uuid.UUID) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Machines by SSH endpoint, and by any address they are known to have."""
+    endpoints: dict[str, Any] = {}
+    addresses: dict[str, Any] = {}
+    rows = session.execute(
+        select(Machine.id, Machine.name, Machine.ssh_host, Machine.ssh_port, Machine.addresses).where(
+            Machine.organization_id == organization_id
+        )
+    ).all()
+    for machine_id, name, host, port, known in rows:
+        ref = {"machine_id": str(machine_id), "name": name}
+        if host:
+            endpoints[discovery.endpoint(host, port)] = ref
+            addresses.setdefault(host, ref)
+        for item in known or []:
+            if item.get("address"):
+                addresses.setdefault(str(item["address"]), ref)
+    return endpoints, addresses
 
 
 def step_scan(ctx: StepContext) -> dict[str, Any]:
     p: NetworkDiscoverParams = ctx.params  # type: ignore[assignment]
-    addresses = discovery.parse_targets(p.ranges, allow_public=get_settings().discovery_allow_public_ranges)
-    ctx.info(f"Probing {len(addresses)} address(es) on port(s) {', '.join(map(str, p.ports))}")
+    settings = get_settings()
+    addresses = discovery.parse_targets(p.ranges, allow_public=settings.discovery_allow_public_ranges)
+    ctx.info(
+        f"Probing {len(addresses)} address(es) on port(s) {', '.join(map(str, p.ports))}, "
+        f"{settings.discovery_concurrency} at a time, {p.timeout_seconds:g} s timeout. No credentials are sent."
+    )
 
     def progress(done: int, total: int) -> None:
         ctx.set_progress(done / total)
-        ctx.info(f"{done}/{total} probes done")
+        if done == total or done % 512 < settings.discovery_concurrency:
+            ctx.info(f"{done}/{total} probes done")
 
-    hosts = discovery.scan(
-        addresses, p.ports, timeout=p.timeout_seconds, on_progress=progress, should_stop=ctx.is_cancel_requested
+    report = discovery.scan(
+        addresses,
+        p.ports,
+        timeout=p.timeout_seconds,
+        concurrency=settings.discovery_concurrency,
+        on_progress=progress,
+        should_stop=ctx.is_cancel_requested,
     )
-    ctx.check_cancelled()
     with ctx.db() as session:
-        registered = {
-            (host, port): name
-            for host, port, name in session.execute(
-                select(Machine.ssh_host, Machine.ssh_port, Machine.name).where(
-                    Machine.organization_id == ctx.organization_id
-                )
-            ).all()
-        }
-    for host in hosts:
-        host["registered_as"] = registered.get((str(host["address"]), int(str(host["port"]))))
+        endpoints, known = inventory_matches(session, ctx.organization_id)
+    for host in report.hosts:
+        address, port = str(host["address"]), int(str(host["port"]))
+        exact = endpoints.get(discovery.endpoint(address, port))
+        match: dict[str, Any] | None = None
+        if exact:
+            match = {**exact, "match": "endpoint"}
+        elif address in known:
+            # The address belongs to a machine, reached on another port or through another address.
+            match = {**known[address], "match": "address"}
+        host["inventory"] = match
+        host["registered_as"] = exact["name"] if exact else None
         ctx.info(
-            f"{host['address']}:{host['port']}  {host['banner']}"
+            f"{address}:{port}  {host['banner']}"
             + (f"  ({host['hostname']})" if host["hostname"] else "")
+            + (f"  [in the inventory as {match['name']}]" if match else "")
         )
-    ctx.set_result({"hosts": hosts, "scanned": len(addresses) * len(p.ports), "ranges": p.ranges, "ports": p.ports})
-    ctx.info(f"Found {len(hosts)} SSH server(s)")
-    return {"found": len(hosts)}
+    result = {
+        "hosts": report.hosts,
+        "targets": report.targets,
+        "counts": report.counts,
+        "scanned": report.probed,
+        "total": report.total,
+        "complete": report.complete,
+        "ranges": p.ranges,
+        "ports": p.ports,
+        "timeout_seconds": p.timeout_seconds,
+    }
+    summary = ", ".join(f"{n} {k.replace('_', ' ')}" for k, n in report.counts.items() if n)
+    if not report.complete:
+        # Stopped by a cancel request: keep the results so far on the cancelled operation.
+        result["stopped"] = "cancelled"
+        with ctx.db() as session:
+            session.execute(update(Operation).where(Operation.id == ctx.operation_id).values(result=result))
+        ctx.warning(f"Stopped after {report.probed}/{report.total} probes ({summary}); the results so far are kept")
+        raise OperationCancelledError()
+    ctx.set_result(result)
+    ctx.info(f"Found {len(report.hosts)} SSH server(s): {summary}")
+    return {"found": len(report.hosts)}
 
 
 def _scan_title(p: NetworkDiscoverParams) -> str:

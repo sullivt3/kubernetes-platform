@@ -52,7 +52,7 @@ A **warning** is shown and logged, and does not block.
 | Network | The IPv4 source address of the default route (ip route get). | A primary IPv4 address exists. | Never. | No default route or no primary IPv4 address. |
 | Package repositories | Whether https://pkgs.k8s.io answers (curl, 5 s). | It answers with any HTTP status. | It does not answer: installation also needs download.docker.com and registry.k8s.io (or mirrors). | Never. |
 | DNS resolvers | Nameservers in /etc/resolv.conf, which cluster DNS forwards to. | At least one real (non-loopback) resolver, or loopback with systemd-resolved active. | Only loopback resolvers without systemd-resolved (cluster DNS would loop), or none at all. | Never. |
-| Existing Kubernetes | Whether /etc/kubernetes/kubelet.conf or admin.conf exists. | No existing Kubernetes configuration. | The machine already belongs to a cluster and must be reset before joining another. | Never. |
+| Existing Kubernetes | Whether /etc/kubernetes/kubelet.conf or admin.conf exists, and whether the machine is a node of a cluster the platform manages. | No existing Kubernetes configuration, or the machine is a node of the platform cluster it is assigned to. | Kubernetes configuration exists but the machine is not a node of a platform cluster: it belongs to another cluster and must be reset before joining one. | Never. |
 
 A value the script could not read is never treated as zero or as the previous value: the check says "could not be determined" and takes its non-pass outcome.
 Installers apply further limits at install time (for example, a control-plane node needs at least 2 CPUs).
@@ -72,6 +72,8 @@ Every machine carries:
 - **Partial:** the facts are replaced. Unreadable ones become empty, and their checks say so. Older values are never kept, so nothing older is shown as current.
 - **Failed** (unreachable host, refused login, changed host key, script error): the earlier facts stay, with their own `inspected_at`. The app says the latest inspection failed and shows how old the facts are.
 - **Address changed:** the facts from the old address are cleared before the new address is inspected.
+
+**Addresses:** the machine's own IPv4 addresses are recorded: the primary address (the source of the default route) and the other global addresses as "internal". Addresses on pod-network, tunnel and virtual-bridge interfaces are left out, because they are not the machine's own: Kubernetes CNIs (`cali*`, `tunl*`, `vxlan*`, `flannel*`, `cni*`, `cilium*`, `weave`, `kube-ipvs*`, `kube-bridge`, `nodelocaldns`), Docker (`docker*`, `br-*`, `veth*`), libvirt (`virbr*`), LXC/LXD (`lxcbr*`, `lxdbr*`) and Podman (`podman*`). A plain Linux bridge such as `br0` that carries the host's own address is kept.
 
 The script prints `inspection_complete=yes` as its last line. If that line is missing, the output was cut short and the inspection counts as partial.
 

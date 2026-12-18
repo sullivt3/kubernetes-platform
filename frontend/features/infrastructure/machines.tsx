@@ -314,10 +314,13 @@ export function RegisterDialog({
   open,
   onOpenChange,
   initial,
+  note,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   initial?: { name?: string; host?: string; port?: string };
+  /** Shown under the description, e.g. where the prefilled address came from. */
+  note?: React.ReactNode;
 }) {
   const router = useRouter();
   const credentials = useCredentials();
@@ -398,6 +401,7 @@ export function RegisterDialog({
             Add an existing Linux server. The platform connects over SSH, records the server&apos;s host key and
             checks it against Kubernetes requirements. Nothing is installed until you create a cluster.
           </DialogDescription>
+          {note && <div className="rounded-md border border-sky-500/30 bg-sky-500/5 p-2 text-xs">{note}</div>}
         </DialogHeader>
         <form
           className="space-y-4"

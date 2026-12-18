@@ -131,9 +131,17 @@ Three independent abstractions:
 
 `network.discover` probes CIDRs, last-octet ranges or single addresses for SSH: a TCP connect plus reading the
 SSH identification banner, which often names the distribution. No credentials are sent. Only private, loopback
-and link-local ranges are accepted unless `DISCOVERY_ALLOW_PUBLIC_RANGES` is set, and a scan is capped at 8192
-probes. Results are the operation's `result.hosts`, marked with any matching inventory machine; registering a host
-runs the normal inspection.
+and link-local ranges are accepted unless `DISCOVERY_ALLOW_PUBLIC_RANGES` is set; a scan is capped at 8192
+probes (32 ranges, 8 ports, 0.2–10 s timeout), runs `DISCOVERY_CONCURRENCY` probes at once (default 128), and
+each user may run `DISCOVERY_SCANS_PER_USER` scans at once (default 1; 409 `scan_limit` otherwise). Scans are
+audited (`network.discover`, with the ranges, ports, probe count and timeout).
+
+Every target gets an outcome: SSH found, refused, timed out, unreachable, no SSH greeting, or not probed. Probes run
+in rounds of one per worker and the scan checks for cancellation between rounds, so a cancelled scan stops within
+one round and keeps what it found, marked `complete: false` (shown as partial). Found servers carry any inventory
+match: a machine registered at that endpoint, or one known to have that address. Registering a found server is the
+normal registration: only the address and port are taken from the scan, and the host key is checked at first
+contact. `GET /network-discovery/limits` publishes the bounds.
 
 ### Adding a provider
 

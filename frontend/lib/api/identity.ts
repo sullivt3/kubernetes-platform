@@ -40,7 +40,8 @@ export function pagePermission(path: string): string {
   if (path === "/administration/audit-log") return "audit.read";
   if (path.startsWith("/administration")) return "system.read";
   if (["/kubernetes/create", "/kubernetes/import", "/kubernetes/apply", "/kubernetes/upgrades"].includes(path)) return "clusters.write";
-  if (["/infrastructure/provisioning", "/infrastructure/discovery"].includes(path)) return "infrastructure.write";
+  // Discovery is readable by viewers (scan results, no scan/cancel/register controls); provisioning is not.
+  if (path === "/infrastructure/provisioning") return "infrastructure.write";
   if (["/workloads/deployments/new", "/workloads/pods/new", "/workloads/replicasets/new", "/workloads/statefulsets/new", "/workloads/daemonsets/new", "/workloads/jobs/new", "/workloads/cronjobs/new", "/networking/services/new", "/configuration/configmaps/new", "/configuration/secrets/new"].includes(path)) return "clusters.write";
   if (path.startsWith("/infrastructure")) return "infrastructure.read";
   if (path.startsWith("/security/credentials")) return "credentials.read";

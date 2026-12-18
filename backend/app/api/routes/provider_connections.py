@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
@@ -15,6 +15,7 @@ from app.api.routes.machines import MachineOut
 from app.api.routes.operations import OperationDetail
 from app.api.schemas import ApiModel
 from app.core.principal import Principal
+from app.modules.infrastructure import discovery
 from app.modules.infrastructure.connections import ProviderConnectionService
 from app.modules.infrastructure.models import ProviderConnection
 from app.modules.providers.registry import provider_registry
@@ -101,9 +102,15 @@ class ImportRequest(BaseModel):
 
 
 class NetworkScanRequest(BaseModel):
-    ranges: list[str] = Field(min_length=1, max_length=32, description="CIDRs, single IPs or 10.0.0.10-20 ranges")
-    ports: list[int] = Field(default_factory=lambda: [22], min_length=1, max_length=8)
-    timeout_seconds: float = Field(default=1.5, ge=0.2, le=10)
+    ranges: list[str] = Field(
+        min_length=1, max_length=discovery.MAX_RANGES, description="CIDRs, single IPs or 10.0.0.10-20 ranges"
+    )
+    ports: list[Annotated[int, Field(ge=1, le=65535)]] = Field(
+        default_factory=lambda: [22], min_length=1, max_length=discovery.MAX_PORTS
+    )
+    timeout_seconds: float = Field(
+        default=discovery.DEFAULT_TIMEOUT, ge=discovery.TIMEOUT_RANGE[0], le=discovery.TIMEOUT_RANGE[1]
+    )
 
 
 @router.get("/provider-connections", response_model=list[ConnectionOut])
@@ -244,13 +251,25 @@ def import_machine(
     )
 
 
+@router.get("/network-discovery/limits")
+def network_discovery_limits(principal: Principal = Depends(get_principal)) -> dict[str, object]:
+    """The bounds every scan runs under: ranges, probes, ports, timeout, concurrency, per-user scans."""
+    return ProviderConnectionService.discovery_limits()
+
+
 @router.post("/network-discovery", response_model=OperationDetail, status_code=202)
 def scan_network(
     body: NetworkScanRequest,
     principal: Principal = Depends(get_principal),
     service: ProviderConnectionService = Depends(get_connection_service),
 ) -> OperationDetail:
-    """Probe address ranges for SSH servers; results are in the operation's `result.hosts`."""
+    """Probe address ranges for SSH servers.
+
+    The operation's result lists the servers found (`hosts`, each with any `inventory` match),
+    every other target by outcome (`targets`), `counts`, and `complete`. A cancelled scan keeps
+    the results so far, with `complete: false` and `stopped: "cancelled"`. 409 (`scan_limit`)
+    while the user already has `DISCOVERY_SCANS_PER_USER` scans running.
+    """
     return OperationDetail.model_validate(
         service.scan_network(principal, ranges=body.ranges, ports=body.ports, timeout_seconds=body.timeout_seconds)
     )

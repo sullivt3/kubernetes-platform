@@ -3,7 +3,7 @@
 # Output: one KEY=VALUE per line (values never contain newlines). Parsed by facts.py.
 set -u
 kv() { printf '%s=%s\n' "$1" "$(printf '%s' "${2:-}" | tr '\n' ' ' | sed 's/[[:space:]]*$//')"; }
-kv detect_version 2
+kv detect_version 3
 
 if [ -r /etc/os-release ]; then
   # shellcheck disable=SC1091
@@ -22,10 +22,21 @@ kv cpu_cores "$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN)"
 kv memory_mb "$(awk '/^MemTotal:/ {printf "%d", $2/1024}' /proc/meminfo)"
 kv swap_mb "$(awk '/^SwapTotal:/ {printf "%d", $2/1024}' /proc/meminfo)"
 
+# The machine's own IPv4 addresses. Pod-network, tunnel and virtual-bridge interfaces
+# (Kubernetes CNIs, Docker, libvirt, LXC, Podman) carry addresses that are not the machine's.
+# BEGIN own_ipv4
+own_ipv4() {
+  ip -4 -o addr show scope global 2>/dev/null | awk '
+    { name = $2; sub(/@.*/, "", name) }
+    name ~ /^(cali|tunl|vxlan|flannel|cni|cilium|docker|br-|veth|virbr|kube-ipvs|kube-bridge|weave|lxcbr|lxdbr|podman|nodelocaldns)/ { next }
+    { split($4, a, "/"); printf "%s ", a[1] }'
+}
+# END own_ipv4
+
 primary_ip=""
 if command -v ip >/dev/null 2>&1; then
   primary_ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="src") {print $(i+1); exit}}')"
-  kv all_ipv4 "$(ip -4 -o addr show scope global 2>/dev/null | awk '{split($4,a,"/"); printf "%s ", a[1]}')"
+  kv all_ipv4 "$(own_ipv4)"
 fi
 kv primary_ip "$primary_ip"
 

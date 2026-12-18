@@ -173,7 +173,8 @@ for pinned resource and machine destination routes.
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/network-discovery` | `{ranges[], ports=[22], timeout_seconds=1.5}` (202) → `network.discover`. `result.hosts`: `{address, port, banner, os_hint, hostname, registered_as}`. Public ranges are rejected unless allowed by configuration. |
+| GET | `/network-discovery/limits` | The bounds every scan runs under: `{max_probes, max_ranges, max_ports, default_ports, timeout_seconds: {min, max, default}, concurrency, scans_per_user, public_ranges_allowed, credentials_sent: false}`. |
+| POST | `/network-discovery` | `{ranges[≤32], ports[≤8]=[22], timeout_seconds=1.5 (0.2–10)}` (202) → `network.discover`. 422 for public ranges (unless allowed by configuration), malformed ranges or more than 8192 probes. 409 while the user already has `DISCOVERY_SCANS_PER_USER` scans running (details `{reason: "scan_limit", limit, operation_id, operation_title}`). Audited. Result: `hosts` (`{address, port, banner, os_hint, hostname, inventory: {machine_id, name, match: endpoint\|address} \| null, registered_as}`), `targets` (every other target as `address:port`, by outcome: `refused`, `timed_out`, `unreachable`, `not_ssh`, `skipped`), `counts` (including `ssh`), `scanned`, `total`, `complete`, `ranges`, `ports`, `timeout_seconds`. A cancelled scan stops within one round of probes and keeps its result with `complete: false` and `stopped: "cancelled"`; cancel with `POST /operations/{id}/cancel`. |
 
 ### Clusters
 

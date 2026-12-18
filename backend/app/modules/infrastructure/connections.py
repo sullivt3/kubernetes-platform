@@ -3,6 +3,7 @@ power, destroy). Every change is audited; long-running work is an operation."""
 
 from __future__ import annotations
 
+import hashlib
 import re
 import uuid
 from typing import Any
@@ -40,6 +41,7 @@ from app.modules.infrastructure.workflows import MACHINE_INSPECT
 from app.modules.providers.base import InfrastructureProvider
 from app.modules.providers.registry import provider_registry
 from app.modules.providers.types import ImplementationStatus, PowerAction, ProviderCapability, ProviderType
+from app.orchestration.models import ACTIVE_STATUSES as ACTIVE_OPERATION_STATUSES
 from app.orchestration.models import Operation
 from app.orchestration.service import OperationService
 
@@ -529,21 +531,83 @@ class ProviderConnectionService:
         from app.core.config import get_settings
         from app.modules.infrastructure import discovery
 
+        settings = get_settings()
         cleaned = [r.strip() for r in ranges if r.strip()]
-        addresses = discovery.parse_targets(cleaned, allow_public=get_settings().discovery_allow_public_ranges)
-        if len(addresses) * len(ports) > discovery.MAX_PROBES:
-            raise ValidationFailedError(f"Scan too large (max {discovery.MAX_PROBES} address/port probes)")
+        addresses = discovery.parse_targets(cleaned, allow_public=settings.discovery_allow_public_ranges)
+        probes = len(addresses) * len(ports)
+        if probes > discovery.MAX_PROBES:
+            raise ValidationFailedError(
+                f"Scan too large: {len(addresses)} addresses on {len(ports)} port(s) make {probes} probes "
+                f"(max {discovery.MAX_PROBES})"
+            )
+        # One user's scans at once are limited; the lock makes concurrent requests take turns.
+        lock = int.from_bytes(hashlib.sha256(f"discovery:{principal.subject}".encode()).digest()[:8], "big") >> 1
+        self.session.execute(select(func.pg_advisory_xact_lock(lock)))
+        running = self.session.scalars(
+            select(Operation)
+            .where(
+                Operation.organization_id == principal.organization_id,
+                Operation.type == wf.NETWORK_DISCOVER,
+                Operation.requested_by_subject == principal.subject,
+                Operation.status.in_(ACTIVE_OPERATION_STATUSES),
+            )
+            .order_by(Operation.created_at)
+        ).all()
+        if len(running) >= settings.discovery_scans_per_user:
+            first = running[0]
+            limit = settings.discovery_scans_per_user
+            raise ConflictError(
+                f"You already have {'a scan' if limit == 1 else f'{len(running)} scans'} running "
+                f'("{first.title}"). Wait for it to finish or cancel it, then start another '
+                f"(limit: {limit} running scan{'' if limit == 1 else 's'} per user).",
+                details={
+                    "reason": "scan_limit",
+                    "limit": limit,
+                    "operation_id": str(first.id),
+                    "operation_title": first.title,
+                },
+            )
         audit.record(
             self.session,
             principal=principal,
             action="network.discover",
             resource_type="network",
             resource_name=", ".join(cleaned)[:255],
-            details={"addresses": len(addresses), "ports": ports},
+            details={
+                "ranges": cleaned,
+                "addresses": len(addresses),
+                "ports": ports,
+                "probes": probes,
+                "timeout_seconds": timeout_seconds,
+                "public_ranges_allowed": settings.discovery_allow_public_ranges,
+            },
         )
-        self.session.commit()
+        # Submitting commits the audit record and the operation together, releasing the lock.
         return self.operations.submit(
             principal,
             wf.NETWORK_DISCOVER,
             {"ranges": cleaned, "ports": ports, "timeout_seconds": timeout_seconds},
         )
+
+    @staticmethod
+    def discovery_limits() -> dict[str, object]:
+        """The bounds a network scan runs under, for the UI to show before a scan."""
+        from app.core.config import get_settings
+        from app.modules.infrastructure import discovery
+
+        settings = get_settings()
+        return {
+            "max_probes": discovery.MAX_PROBES,
+            "max_ranges": discovery.MAX_RANGES,
+            "max_ports": discovery.MAX_PORTS,
+            "default_ports": [22],
+            "timeout_seconds": {
+                "min": discovery.TIMEOUT_RANGE[0],
+                "max": discovery.TIMEOUT_RANGE[1],
+                "default": discovery.DEFAULT_TIMEOUT,
+            },
+            "concurrency": settings.discovery_concurrency,
+            "scans_per_user": settings.discovery_scans_per_user,
+            "public_ranges_allowed": settings.discovery_allow_public_ranges,
+            "credentials_sent": False,
+        }

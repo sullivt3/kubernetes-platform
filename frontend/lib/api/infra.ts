@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api, apiRequest } from "./client";
 import { queryKeys } from "./hooks";
-import type { Machine, OperationDetail, ProviderConnection } from "./types";
+import type { Machine, NetworkDiscoveryLimits, OperationDetail, ProviderConnection } from "./types";
 
 export const infraKeys = {
   connections: ["provider-connections"] as const,
@@ -155,6 +155,14 @@ export function useNetworkScan() {
     mutationFn: (body: { ranges: string[]; ports: number[]; timeout_seconds?: number }) =>
       api.post<OperationDetail>("/network-discovery", body),
     onSuccess: invalidate,
+  });
+}
+
+export function useNetworkDiscoveryLimits() {
+  return useQuery({
+    queryKey: ["network-discovery", "limits"],
+    queryFn: () => api.get<NetworkDiscoveryLimits>("/network-discovery/limits"),
+    staleTime: 5 * 60_000,
   });
 }
 

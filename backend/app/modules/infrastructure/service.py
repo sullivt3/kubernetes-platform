@@ -372,6 +372,16 @@ class MachineService:
         self.session.commit()
 
 
+def platform_cluster_of(session: Session, machine_id: uuid.UUID) -> tuple[str, str] | None:
+    """(cluster name, role) of the platform cluster the machine is assigned to, if any."""
+    row = session.execute(
+        select(Cluster.name, ClusterMachine.role)
+        .join(ClusterMachine, ClusterMachine.cluster_id == Cluster.id)
+        .where(ClusterMachine.machine_id == machine_id)
+    ).first()
+    return (row[0], row[1].value) if row else None
+
+
 def cluster_member_conflict(
     name: str, cluster_id: uuid.UUID, cluster: str | None, role: str | None, action: str
 ) -> ConflictError:

@@ -479,7 +479,39 @@ export interface NetworkHost {
   banner: string;
   os_hint: string | null;
   hostname: string | null;
+  /** The SSH endpoint's machine (older scans only have this). */
   registered_as: string | null;
+  /** A machine registered at this endpoint, or known to have this address. */
+  inventory?: { machine_id: string; name: string; match: "endpoint" | "address" } | null;
+}
+
+export type ScanOutcome = "ssh" | "refused" | "timed_out" | "unreachable" | "not_ssh" | "skipped";
+
+/** `result` of a `network.discover` operation. */
+export interface NetworkScanResult {
+  hosts: NetworkHost[];
+  /** Every target that is not an SSH server, as "address:port", by outcome (newer scans). */
+  targets?: Partial<Record<Exclude<ScanOutcome, "ssh">, string[]>>;
+  counts?: Partial<Record<ScanOutcome, number>>;
+  scanned: number;
+  total?: number;
+  complete?: boolean;
+  stopped?: "cancelled";
+  ranges: string[];
+  ports: number[];
+  timeout_seconds?: number;
+}
+
+export interface NetworkDiscoveryLimits {
+  max_probes: number;
+  max_ranges: number;
+  max_ports: number;
+  default_ports: number[];
+  timeout_seconds: { min: number; max: number; default: number };
+  concurrency: number;
+  scans_per_user: number;
+  public_ranges_allowed: boolean;
+  credentials_sent: boolean;
 }
 
 export interface MachineRegister {

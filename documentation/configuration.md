@@ -22,6 +22,8 @@ All settings are validated at startup. Unsafe combinations make the process refu
 | `AUTH_SESSION_SECONDS` | `28800` | Absolute local browser session lifetime (300–86400 seconds); no silent provider-token refresh. |
 | `SECRET_ENCRYPTION_KEYS` | — (**required**) | `key_id:fernet_key[,key_id:fernet_key…]`. The first key encrypts new secrets; the others only decrypt. Generate with `python -m app.cli generate-key --key-id k1`. |
 | `DISCOVERY_ALLOW_PUBLIC_RANGES` | `false` | Network discovery only scans private, loopback and link-local addresses unless this is enabled. |
+| `DISCOVERY_CONCURRENCY` | `128` | Probes a scan runs at once (1–128). A cancelled scan stops after the probes in flight. |
+| `DISCOVERY_SCANS_PER_USER` | `1` | Scans one user may run at once (1–8); another is refused with the running scan's name. |
 | `MACHINE_PROBE_INTERVAL_SECONDS` | `30` | Background authenticated SSH connection checks (10–300 seconds). Requires Celery worker and beat. Results older than three intervals display as unknown; machine responses expose that TTL as `connectivity_stale_after_seconds` for dashboard cache aging. Restart API, workers and beat together after changing this. |
 | `MACHINE_PROBE_CONCURRENCY` | `4` | Machines checked at once by each cycle (1–32). Capped at half of `DATABASE_POOL_SIZE`, so operations keep database connections. A cycle starts no new probe after half the interval; the remaining machines (oldest results first) are checked first in the next cycle. Restart the worker after changing this. |
 | `DOCKER_HOST` | system default | Docker daemon used by Local provider connections that do not set `docker_host` themselves. Workers need access to it; access to the Docker daemon is equivalent to root on that host. |
