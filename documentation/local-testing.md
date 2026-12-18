@@ -6,14 +6,34 @@ Docker's built-in Kubernetes is not needed for automated tests or OIDC validatio
 
 ## Installed tooling on this checkout
 
-- Docker Desktop is installed in `/Applications/Docker.app`.
-- Python 3.13 lives in `.tools/runtime/`; the official Node 24 distribution lives
-  in `.tools/node/`. Both directories are ignored by Git.
-- Backend development dependencies and Playwright live in `backend/.venv/`.
-- Playwright Chromium lives in `.tools/playwright-browsers/`.
-- Frontend dependencies live in `frontend/node_modules/`.
+Docker Desktop (`/Applications/Docker.app` on macOS) is installed separately. Everything
+else is installed into the checkout, ignored by Git, from the pinned versions and
+checksums in [`scripts/tools.lock`](../scripts/tools.lock):
 
-From the repository root, use Bash and activate the project tools:
+```sh
+bash scripts/install-tools.sh --with-deps   # tools, backend/.venv, npm ci, Playwright Chromium
+bash scripts/install-tools.sh --check       # compare what is installed with the lock; changes nothing
+```
+
+| Tool | Version | Location |
+|---|---|---|
+| Python (python-build-standalone) | 3.13.18 | `.tools/runtime/` |
+| Node | 24.24.0 | `.tools/node/` |
+| kubectl (with Kustomize 5.8.1) | 1.37.2 | `.tools/kubectl/bin/` |
+| Helm | 4.3.2 | `.tools/helm/bin/` |
+| age | 1.3.2 | `.tools/age/bin/` |
+| PostgreSQL client | 17 | `.tools/postgres-client/bin/`, linked from Homebrew `postgresql@17` on macOS or the system package on Linux |
+
+The versions are exact on purpose. GitOps rendering and the Helm runtime refuse any
+Helm, kubectl or Kustomize other than the pinned one, and age 1.4 generates
+post-quantum recipients by default, which the platform backup does not accept.
+`backend/tests/test_tools_lock.py` fails if the lock and the backend's pins differ.
+Backend development dependencies and Playwright live in `backend/.venv/`, Playwright
+Chromium in `.tools/playwright-browsers/`, and frontend dependencies in
+`frontend/node_modules/`.
+
+From the repository root, use Bash (not zsh: `dev-env.sh` relies on `BASH_SOURCE`)
+and activate the project tools:
 
 ```sh
 source scripts/dev-env.sh
@@ -26,10 +46,11 @@ bash scripts/test-services.sh ps
 `frontend/.env.local` with private file permissions, preserving existing files.
 These files are ignored by Git. Keep `backend/.env` and its encryption key when
 retaining application data; generating a different key cannot decrypt old data.
-To recreate the setup on another machine, install Python 3.13/Node 24/Docker,
-create `backend/.venv`, install `backend[dev,browser]`, and run `npm ci` in
-`frontend/`. On this Intel Mac the cryptography wheel was selected with
-`pip install --only-binary=cryptography -e './backend[dev,browser]'`.
+To recreate the setup on another machine, install Docker and run
+`bash scripts/install-tools.sh --with-deps`; see [working requirements](requirements.md)
+for what else to carry over. (On the earlier Intel Mac the cryptography wheel had to
+be selected with `pip install --only-binary=cryptography -e './backend[dev,browser]'`;
+the Apple Silicon setup on December 18, 2026 needed no such step.)
 
 | Service | Host address | Purpose |
 |---|---|---|

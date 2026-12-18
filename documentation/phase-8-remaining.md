@@ -59,6 +59,8 @@ The user can steer the proposed sequence below.
 | 15 | Generate/package/deploy CRD conversion services | Implemented for explicit reversible scalar mappings between two versions; reviewed source/image, TLS lifecycle, scaling, rollback and guarded cleanup; 37 final converter cases and full live Fedora lifecycle/CA-cutover/orphan cleanup passed; application-specific transforms remain separate |
 | 16 | External alert notifications | Implemented; local SMTP/HTTPS delivery and authorization validated |
 | 17 | Observability host-loss recovery | Implemented bounded cold recovery; destructive drill verified data/dashboards; reviewed Grafana tuning, capacity and diagnostics implemented; fresh browser/API/worker drill passed RPO (14m18s) and RTO (~2m35s); broader deployment certification remains |
+| 18 | Backend-provisioned pinned GitOps/Helm tools | Planned (added December 18, 2026); see [18–19](#1819-pinned-tool-provisioning) |
+| 19 | One Helm version across the platform | Planned (added December 18, 2026); see [18–19](#1819-pinned-tool-provisioning) |
 
 ## 1. Scoped operator interactive sessions
 
@@ -259,6 +261,29 @@ daily/weekday cold-backup schedules, pause/reapproval, source binding and overla
 safeguards, backup-age visibility and outbox failure/staleness notifications are
 implemented; see [scheduled backups](observability-schedules.md). Retention remains manual.
 See [recovery guide](observability-recovery.md) and [drill evidence](observability-recovery-plan.md).
+
+## 18–19. Pinned tool provisioning
+
+Planned, added December 18, 2026, after moving the project to a new machine. GitOps
+rendering and the Helm runtime require exact versions on the API and worker host
+(Helm 4.3.2, kubectl 1.37.2 with Kustomize 5.8.1) and refuse anything else. The exact
+versions stay: a different Helm or Kustomize can render the same source differently,
+which shows up as drift or wrong pruning. Today a host gets them from
+`scripts/install-tools.sh` and `scripts/tools.lock` (development machines only);
+`backend/tests/test_tools_lock.py` keeps the lock and the code in step.
+
+- **18. Backend-provisioned tools.** Have the backend fetch the pinned binaries
+  itself, as the CNI step already does for its Helm (`cni_steps.py`: download,
+  checksum, cache under `~/.cache/kubernetes-platform/tools/`). GitOps rendering, the
+  Helm runtime and the Command Center would then work on a fresh host or in the
+  backend container with no manual install. Needs: checksums per platform in one
+  place shared with `tools.lock`, an offline or air-gapped option (a pre-seeded cache
+  or a configured mirror), concurrency-safe caching shared by API and worker, and an
+  honest error when the download is unavailable.
+- **19. One Helm version.** CNI installs pin Helm 3.19.0 (`cni_steps.py`) while GitOps
+  and the Helm runtime pin 4.3.2. Settle on one version unless a tested reason
+  requires both; re-verify CNI install, GitOps Helm rendering and Helm releases on
+  the live Fedora cluster afterwards.
 
 ## Validation and operational boundaries still open
 

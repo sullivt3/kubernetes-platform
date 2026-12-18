@@ -4,7 +4,7 @@
 > Read this file before starting work and update it only when a milestone, step, or authorization state changes.
 > Never treat historical dated snapshots in [`documentation/handoffs/`](handoffs/2026-11-to-12.md) as active authorization.
 
-**Last updated:** December 17, 2026
+**Last updated:** December 18, 2026
 **Git baseline:** branch `claude` (Phase 2 Steps 4–14 and 8b, and Phase 3 Steps 1–7, committed and pushed; not merged); parent of Phase 2 Step 4 is `5cf571c`
 **Alembic migration head:** `0028` (machine connectivity source; applied to the live database)
 
@@ -69,9 +69,10 @@ See [`README.md`](../README.md) for product overview/setup and [`documentation/a
     - Bounds published and shown (`GET /network-discovery/limits`); 1 running scan per user; fuller scan audit; viewers can read scans; Register opens normal registration and trusts nothing from the banner.
     - Inspection no longer records pod-network, tunnel or bridge addresses (`detect.sh` v3). No migration. Rolled out live (API, worker and UI) with Thomas's approval after an idle check. A Level 1 drill passed 33 checks: re-inspecting worker1 and tsnode1 dropped their Calico and `virbr0` addresses; a scan of just their two addresses found both, matched by endpoint.
     - Follow-up: the "Existing Kubernetes" check now passes for nodes of a cluster the platform manages, naming the cluster and role, and still warns for machines in any other cluster. Deployed; worker1 and tsnode1 confirmed after re-inspection.
-  - Local stack:
-    - The live DB is at `0028`.
-    - :3000 runs `kplatform-test-ui:phase3-step7`; API 58123 and worker 58124 run Step 7 code with the follow-up, and beat 48293 runs Step 6 code (no Step 7 change affects it).
+  - Local stack (moved to a new machine, an Apple Silicon Mac, on December 18, 2026; see [`requirements.md`](requirements.md)):
+    - The live DB was restored from a dump taken on the old machine and is at `0028`; stored credentials decrypt with the carried-over key, and worker1, tsnode1 and `test-cluster` are reachable from the new machine.
+    - :3000 runs `kplatform-test-ui:phase3-step7` (rebuilt on the new machine); API 10444, worker 10445 and beat 10446 run commit `01519f7` (Step 7 code with the follow-up).
+    - Tooling was reinstalled, now from `scripts/install-tools.sh` and the pinned versions and checksums in `scripts/tools.lock`: Python 3.13.18, Node 24.24.0, kubectl 1.37.2 (Kustomize 5.8.1) and Helm 4.3.2, the versions GitOps rendering pins; age 1.3.2 (1.4 generates post-quantum keys by default, which the backup recipient check rejects); PostgreSQL 17 client.
     - Backup schedules stay paused.
 
 ## 4. What Still Needs To Be Done
